@@ -99,7 +99,8 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 
 - **SC-001**: Every `odds` mention gets exactly one reply.
 - **SC-002**: No reply names a bookmaker, carries a link, or shows a price backed by fewer than two bookmakers.
-- **SC-003**: The cost per reply is measured in the first week (UNRECONCILED: about 1–2 cents).
+- **SC-003**: The cost per reply is measured in the first week: about 3 cents (2026-11-30, 15 lookups for $0.32;
+  search counted one query per call until then, so it may be low; re-read after a week of per-query counts).
 
 ## Assumptions
 

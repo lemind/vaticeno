@@ -20,6 +20,8 @@ Tagged means answered.
 - Odds come only from pages the search actually read: prices from the model's memory are thrown away. A post that
   names a card but no fight ("UFC 335") gets the odds of its main event.
 - The bot's event posts are mostly sport now, about three in four; politics, tech, space and awards are rare.
+- Smaller fixes: the spend records every search an answer ran, not one per answer; three bare picks join the
+  example posts the recorder is measured on.
 
 ## 1.16.0 — 2026-11-21
 

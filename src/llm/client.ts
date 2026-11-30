@@ -275,12 +275,15 @@ export function createLlmClient(options: {
       });
     }
     const costs: CallCost[] = [modelCost(call.model, 'search', usage)];
-    costs.push({
-      provider: 'google_search',
-      operation: 'search',
-      units: 1,
-      usdCost: SEARCH_QUERY_USD,
-    });
+    // Billed per query the model ran, as groundedSearch records it; no query, no search charge.
+    if (queries.length > 0) {
+      costs.push({
+        provider: 'google_search',
+        operation: 'search',
+        units: queries.length,
+        usdCost: queries.length * SEARCH_QUERY_USD,
+      });
+    }
     return { text, urls, sites, queries, costs };
   }
 
