@@ -48,6 +48,13 @@
   main market, latest prices (owner 2026-11-19, after an answer differed from Grok's).
 - [x] T611 Review fixes: no bare domain in a reply; too long shortens, never "no prices"; past 100:1 as N:1; no
   posts read under a recorded prediction; a lenient answer schema.
+- [x] T615 Live 2026-11-28, prices Grok found and we did not (Susurkaev v Pinas): the second search names the event
+  with "odds"; each lookup logs its queries and pages read (`odds.v4`, `src/llm/client.ts`).
+- [x] T616 Live 2026-11-28, invented odds under a UFC 335 poster (Oliveira v Lopes, no page read): prices or a status
+  only from pages the search read, else searched again, then none; a card with no fight named means its main event
+  (`odds.v5`, `src/bot/odds.ts`). Test: `tests/integration/bot.test.ts`.
+- [x] T617 Tagged means answered (owner 2026-11-26, 001 FR-008a): T613's conversation memory is removed; every
+  mention is answered, Grok's excepted, and `odds` anywhere in a short post is the command.
 
 ## Dependencies
 

@@ -56,7 +56,8 @@ reported.
    lock), or a deadline more than 10 years away,
    **When** it is evaluated, **Then** it is rejected with that reason.
 5. **Given** a text that is not a prediction ("love this thread"), **When** it is evaluated, **Then**
-   it is rejected as not a prediction.
+   it is rejected as not a prediction. A bare pick is one ("Van win 😎" under a fight post, owner 2026-11-26):
+   no "will", slang or emoji makes it an opinion, and the post above names the other side and the date.
 6. **Given** the proposal step returns malformed output, **When** it is evaluated, **Then** it is
    retried once and, if still malformed, the outcome is needs info — never a crash.
 7. **Given** a source post that already has a claim, **When** it is evaluated again, **Then** it is
