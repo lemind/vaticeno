@@ -1,7 +1,7 @@
 @AGENTS.md
 
 <!-- SPECKIT START -->
-**Constitution**: `.specify/memory/constitution.md` (v2.11.0) — principles every plan must pass.
+**Constitution**: `.specify/memory/constitution.md` (v2.12.0) — principles every plan must pass.
 
 **Active plan**: `specs/007-usdt-tron/plan.md` — USDT on Tron, a fourth real-money market (ADR 010). Before it:
 `specs/006-odds-command/plan.md` — `@vaticeno odds` (ADR 009). Before that: `specs/004-evidence-gates/plan.md` (001's plan, research, data-model and contracts/ stay the reference for the claim pipeline).
