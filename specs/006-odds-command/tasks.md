@@ -59,6 +59,8 @@
   mention is answered, Grok's excepted, and `odds` anywhere in a short post is the command.
 - [x] T618 Review 2026-11-28: a grounded answer records one search charge per query the model ran, as a grounded
   search does (`src/llm/client.ts`).
+- [x] T619 2026-12-03: `groundedAnswer` says `searched` from its prompt tokens when the model lists no pages, so odds
+  answer again; a reply whose typed text asks @grok and not the bot gets no reply (`src/bot/mentions.ts`).
 
 ## Dependencies
 
