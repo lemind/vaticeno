@@ -3,13 +3,21 @@
 import { createHash } from 'node:crypto';
 import { VERSION } from '../version.js';
 import type { ReplayStore } from '../llm/replay.js';
+import { PdfUnreadable, pdfText } from './pdf-text.js';
+import { assertPublicUrl, HostRefused } from './public-host.js';
 import { simhash } from './similarity.js';
+import { hostOf, registrableDomain } from './trust.js';
 
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 3_000_000;
+const PDF_MAX_BYTES = 20_000_000; // counted as the bytes arrive, never from Content-Length (009 plan "Limits")
+const MAX_REDIRECTS = 5;
+const MAX_DOCUMENTS = 3;
 export const MAX_TEXT_CHARS = 40_000; // what the judge reads; keeps a judge call around a cent
-// Names visibleText's rules: a recorded hash is reproducible only by the extractor that made it (003 FR-019a).
-export const EXTRACTOR_VERSION = 'visible-text.v1';
+// Names the extractors' rules: a recorded hash is reproducible only by the extractor that made it (003 FR-019a).
+export const HTML_EXTRACTOR = 'visible-text.v1';
+export const PDF_EXTRACTOR = 'pdf-text.v1';
+export const EXTRACTOR_VERSION = `${HTML_EXTRACTOR}+${PDF_EXTRACTOR}`;
 
 // transient = network error, timeout, 429 or 5xx: retry later. Otherwise the page answered but can't be
 // read (404, 403, not HTML, empty) — a real "nothing here", not an outage.
@@ -34,6 +42,8 @@ export type FetchedPage = {
   sha256: string;
   simhash: string | null;
   retrievedAt: Date;
+  extractor: string; // which of HTML_EXTRACTOR / PDF_EXTRACTOR made the text
+  documents: string[]; // PDF links of an HTML page on its own site, absolute (009 FR-902); [] for a PDF
 };
 
 export function createPageFetcher(options: {
@@ -59,6 +69,8 @@ export function createPageFetcher(options: {
         sha256: entry.sha256,
         simhash: entry.simhash,
         retrievedAt: new Date(entry.retrieved_at),
+        extractor: entry.extractor ?? HTML_EXTRACTOR,
+        documents: entry.documents ?? [],
       };
     }
 
@@ -66,21 +78,31 @@ export function createPageFetcher(options: {
     let finalUrl = url;
     let status = 0;
     let text = '';
+    let extractor = HTML_EXTRACTOR;
+    let documents: string[] = [];
     try {
-      const response = await fetch(url, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,text/plain' },
-      });
-      finalUrl = response.url || url;
+      const response = await fetchPublic(url);
+      finalUrl = response.url;
       status = response.status;
       const type = response.headers.get('content-type') ?? '';
       if (response.ok && /text\/(html|plain)|application\/xhtml/.test(type)) {
-        text = visibleText(await readCapped(response));
+        const html = new TextDecoder().decode(await readCapped(response, MAX_BYTES));
+        text = visibleText(html);
+        documents = documentLinks(html, finalUrl);
+      } else if (response.ok && /application\/pdf/.test(type)) {
+        extractor = PDF_EXTRACTOR;
+        const bytes = await readCapped(response, PDF_MAX_BYTES);
+        // A cut PDF cannot be parsed, so too big is unreadable, like scanned, locked or corrupt (009 FR-901).
+        if (bytes.byteLength > PDF_MAX_BYTES) status = 413;
+        else text = await pdfText(bytes, MAX_TEXT_CHARS).catch(unreadablePdf);
       } else if (response.ok) {
-        status = 415; // PDFs, images…: not readable as a page here
+        status = 415; // images and other types: not readable as a page here
       }
     } catch (error) {
+      if (error instanceof HostRefused)
+        throw new SourceUnavailable(`fetch ${url}: ${error.message}`, {
+          transient: false,
+        });
       if (mode === 'record')
         await store.put(
           'fetch',
@@ -113,6 +135,8 @@ export function createPageFetcher(options: {
           simhash: fingerprint,
           retrieved_at: retrievedAt.toISOString(),
           status,
+          extractor,
+          documents,
         },
       );
     }
@@ -126,25 +150,81 @@ export function createPageFetcher(options: {
       sha256,
       simhash: fingerprint,
       retrievedAt,
+      extractor,
+      documents,
     };
   };
 }
 
+// Redirects followed by hand, so every hop is checked to be on the public internet (009 T901a).
+async function fetchPublic(url: string): Promise<Response> {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicUrl(current);
+    const response = await fetch(current, {
+      redirect: 'manual',
+      signal,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,text/plain,application/pdf',
+      },
+    });
+    const location = response.headers.get('location');
+    if (response.status >= 300 && response.status < 400 && location) {
+      await response.body?.cancel().catch(() => {});
+      current = new URL(location, current).toString();
+      continue;
+    }
+    Object.defineProperty(response, 'url', { value: current }); // a manual redirect leaves url empty
+    return response;
+  }
+  throw new HostRefused(`more than ${MAX_REDIRECTS} redirects from ${url}`);
+}
+
+// Unreadable means "nothing here" (never retried); anything else still throws.
+function unreadablePdf(error: unknown): string {
+  if (error instanceof PdfUnreadable) return '';
+  throw error;
+}
+
+// PDF links of an HTML page on the page's own registrable domain, absolute, deduplicated (009 FR-902).
+export function documentLinks(html: string, pageUrl: string): string[] {
+  const host = hostOf(pageUrl);
+  if (!host) return [];
+  const site = registrableDomain(host);
+  const found = new Set<string>();
+  for (const match of html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)) {
+    let link: URL;
+    try {
+      link = new URL(match[1]!.replace(/&amp;/g, '&'), pageUrl);
+    } catch {
+      continue;
+    }
+    if (!/\.pdf$/i.test(link.pathname) || !/^https?:$/.test(link.protocol)) continue;
+    if (registrableDomain(link.hostname) !== site) continue;
+    found.add(link.toString());
+    if (found.size >= MAX_DOCUMENTS) break;
+  }
+  return [...found];
+}
+
 export type PageFetcher = ReturnType<typeof createPageFetcher>;
 
-async function readCapped(response: Response): Promise<string> {
+// The body up to `cap` bytes, counted as they arrive; reading stops once past it, so a longer body shows.
+async function readCapped(response: Response, cap: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
-  if (!reader) return '';
+  if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (size < MAX_BYTES) {
+  while (size <= cap) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
     size += value.byteLength;
   }
   await reader.cancel().catch(() => {});
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 // Visible text of an HTML page: no scripts, styles or tags; entities decoded; whitespace collapsed.

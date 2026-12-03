@@ -4,6 +4,15 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.0 — 2026-12-03
+
+Reports in PDF are read.
+
+- A source document in PDF is read like any page. When the contract's own source page has no answer, the bot also
+  reads up to two reports that page links on the same site. A prediction about a Swedish industry report went
+  VOID because its figure sat in such a PDF.
+- Smaller fixes: pages are fetched only from public addresses, checked at every redirect.
+
 ## 1.16.2 — 2026-12-03
 
 A VOID waits for a person.

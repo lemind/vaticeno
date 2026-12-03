@@ -76,6 +76,7 @@ type WebPage = {
   identity?: EventIdentity;
   basis?: 'record' | 'absence';
   winner?: string | null;
+  documents?: string[]; // the page's own PDF links (009 FR-902)
 };
 
 function deps(
@@ -174,6 +175,8 @@ function deps(
       sha256: `sha-${url}`,
       simhash: null,
       retrievedAt: AFTER,
+      extractor: 'visible-text.v1',
+      documents: page.documents ?? [],
     };
   };
   const resolverDeps: ResolverDeps = {
@@ -591,6 +594,58 @@ describe('web claims', () => {
       [null, 'needs_human', 'void proposed: insufficient_evidence'],
     );
     assert.notEqual((await claimRow(claim.id)).status, 'void');
+  });
+});
+
+// 009 FR-902: 2remg went VOID while the issuer's page linked the report that held the figure.
+describe("the issuer's linked report (009 FR-902)", () => {
+  const fda = 'https://www.fda.gov/approvals';
+  const report = 'https://www.fda.gov/files/approvals-2026.pdf';
+  const quote = 'FDA approved drug X for condition Y';
+  const silent = (documents: string[]) => ({
+    says: 'irrelevant',
+    quote: null,
+    event_date: null,
+    text: 'Our annual report is out.',
+    documents,
+  });
+  const answer = {
+    says: 'hit',
+    quote,
+    event_date: '2026-10-03',
+    text: `On 3 October the ${quote}.`,
+  };
+
+  test("the issuer's page has no answer, the report it links does → HIT", async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const pages = { [fda]: silent([report]), [report]: answer };
+    assert.equal((await resolveDueClaims(deps({ pages }).deps, AFTER)).final, 1);
+    assert.equal((await resolutionRow(claim.id))!.outcome, 'hit');
+  });
+
+  test("another site's linked report is not followed", async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const other = 'https://www.reuters.com/fda-roundup';
+    const pages = { [fda]: silent([]), [other]: silent([report]), [report]: answer };
+    await resolveDueClaims(deps({ search: [other], pages }).deps, AFTER);
+    const urls = await t.sql`select url from evidences where claim_id = ${claim.id}`;
+    assert.ok(!urls.some((row) => row.url === report));
+  });
+
+  test('at most two reports per run; an unreadable one is nothing here, never an outage', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const links = ['a', 'b', 'c'].map((n) => `https://www.fda.gov/files/${n}.pdf`);
+    const pages = { [fda]: silent(links), [links[1]!]: silent([]) }; // a.pdf unreadable, c.pdf over budget
+    const summary = await resolveDueClaims(
+      deps({ pages, blocked: [links[0]!] }).deps,
+      AFTER,
+    );
+    assert.equal(summary.outage, 0);
+    const urls = (
+      await t.sql`select url from evidences where claim_id = ${claim.id}`
+    ).map((row) => row.url);
+    assert.ok(urls.includes(links[1]));
+    assert.ok(!urls.includes(links[2]));
   });
 });
 

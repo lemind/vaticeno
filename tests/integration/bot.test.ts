@@ -362,6 +362,8 @@ async function bot(
       sha256: 'x',
       simhash: null,
       retrievedAt: NOW,
+      extractor: 'visible-text.v1',
+      documents: [],
     }),
     postReply: async (to, text) => {
       replies.push({ to, text });

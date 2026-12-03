@@ -20,7 +20,11 @@ import type { Candle, Coinbase } from '../feeds/coinbase.js';
 import { createLlmClient } from '../llm/client.js';
 import { createReplayStore } from '../llm/replay.js';
 import { CLAIM_BUDGET_USD } from '../llm/prices.js';
-import { createPageFetcher, EXTRACTOR_VERSION } from '../resolve/fetch.js';
+import {
+  createPageFetcher,
+  HTML_EXTRACTOR,
+  PDF_EXTRACTOR,
+} from '../resolve/fetch.js';
 import { type ResolverDeps, resolveClaim } from '../resolve/resolver.js';
 import { cliArgs, printJson, runCli } from './run.js';
 
@@ -141,7 +145,11 @@ await runCli('seeds', async (config) => {
             gates: e.gates,
             url: e.url,
             sha256: e.contentSha256,
-            extractor: EXTRACTOR_VERSION,
+            // Evidence rows keep no extractor; a document is followed only by a .pdf path (fetch.ts documentLinks).
+            extractor:
+              e.url && /\.pdf$/i.test(new URL(e.url).pathname)
+                ? PDF_EXTRACTOR
+                : HTML_EXTRACTOR,
           });
       }
     }

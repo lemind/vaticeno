@@ -32,21 +32,42 @@ const FetchEntry = z.object({
   simhash: z.string().nullable(), // near-duplicate fingerprint, not content
   retrieved_at: z.string(),
   status: z.number(),
+  extractor: z.string().optional(), // recordings before 009 are HTML
+  documents: z.array(z.string()).optional(), // the page's own PDF links, so a replay follows the same ones
 });
-const CoinbaseEntry = z.object({ kind: z.literal('coinbase'), response: z.unknown() });
+const CoinbaseEntry = z.object({
+  kind: z.literal('coinbase'),
+  response: z.unknown(),
+});
 
-export const ReplayEntrySchema = z.discriminatedUnion('kind', [ModelEntry, SearchEntry, FetchEntry, CoinbaseEntry]);
+export const ReplayEntrySchema = z.discriminatedUnion('kind', [
+  ModelEntry,
+  SearchEntry,
+  FetchEntry,
+  CoinbaseEntry,
+]);
 export type ReplayEntry = z.infer<typeof ReplayEntrySchema>;
 
-const FORBIDDEN_KEYS = new Set(['text', 'quote', 'body', 'html', 'content', 'page_text']);
+const FORBIDDEN_KEYS = new Set([
+  'text',
+  'quote',
+  'body',
+  'html',
+  'content',
+  'page_text',
+]);
 
 export function replayKey(kind: ReplayKind, identity: unknown): string {
-  return createHash('sha256').update(JSON.stringify({ kind, identity })).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify({ kind, identity }))
+    .digest('hex');
 }
 
 export class ReplayMiss extends Error {
   constructor(kind: ReplayKind, key: string) {
-    super(`no recorded ${kind} response for key ${key.slice(0, 12)}… (run with LLM_MODE=record)`);
+    super(
+      `no recorded ${kind} response for key ${key.slice(0, 12)}… (run with LLM_MODE=record)`,
+    );
     this.name = 'ReplayMiss';
   }
 }
@@ -66,7 +87,11 @@ export function createReplayStore(dir: string = DEFAULT_DIR) {
       return ReplayEntrySchema.parse(JSON.parse(raw));
     },
 
-    async put(kind: ReplayKind, identity: unknown, entry: ReplayEntry): Promise<void> {
+    async put(
+      kind: ReplayKind,
+      identity: unknown,
+      entry: ReplayEntry,
+    ): Promise<void> {
       const parsed = ReplayEntrySchema.parse(entry);
       assertNoContent(parsed);
       const file = pathFor(kind, replayKey(kind, identity));
@@ -84,7 +109,10 @@ export function assertNoContent(value: unknown, path = '$'): void {
     value.forEach((item, i) => assertNoContent(item, `${path}[${i}]`));
   } else if (value !== null && typeof value === 'object') {
     for (const [key, child] of Object.entries(value)) {
-      if (FORBIDDEN_KEYS.has(key)) throw new Error(`replay entry must not contain content field ${path}.${key}`);
+      if (FORBIDDEN_KEYS.has(key))
+        throw new Error(
+          `replay entry must not contain content field ${path}.${key}`,
+        );
       assertNoContent(child, `${path}.${key}`);
     }
   }
