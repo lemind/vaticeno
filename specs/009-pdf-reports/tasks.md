@@ -4,16 +4,18 @@
 
 ## Phase 1: the issuer's report
 
-- [ ] T901 `unpdf@2.2.1` added; `pdfText` in `src/resolve/fetch.ts`: content-type branch, the limits in plan.md
+- [x] T901 `unpdf@2.2.1` added; `pdfText` in `src/resolve/fetch.ts`: content-type branch, the limits in plan.md
   (bytes counted as read, page by page, 60 pages, `maxImageSize`, 10 s, one at a time), stop at `MAX_TEXT_CHARS`;
   `extractor` per page (seeds, shadow, page-text CLI read it from the page).
-- [ ] T901a Every fetch refuses private, loopback and link-local addresses, at each redirect; a document's final
+- [x] T901a Every fetch refuses private, loopback and link-local addresses, at each redirect; a document's final
   URL off the locator's domain is dropped.
-- [ ] T902 `documents` on `FetchedPage`: same-site PDF links of an HTML page, absolute, at most 3; kept in replay.
-- [ ] T903 `gatherWebEvidence` follows the locator site's documents when its page did not settle, at most 2.
-- [ ] T904 Tests: the unit and integration cases in plan.md.
-- [ ] T905 Peak memory measured on the 13 MB report; the number written here.
-- [ ] T906 Docs: README (PDFs are read), CHANGELOG entry for this pull request.
+- [x] T902 `documents` on `FetchedPage`: same-site PDF links of an HTML page, absolute, at most 3; kept in replay.
+- [x] T903 `gatherWebEvidence` follows the locator site's documents when its page did not settle, at most 2.
+- [x] T904 Tests: the unit and integration cases in plan.md.
+- [x] T905 Peak memory measured on the 13 MB report, 2026-12-03, locally: the process at 81 MB rose to 152 MB
+  peak (about 70 MB for the document), 0.37 s, 39,583 characters read, the figure at character 8,044. Not yet
+  measured on the server during a resolver run; the server has about 140 MB free.
+- [x] T906 Docs: README (PDFs are read), CHANGELOG entry for this pull request.
 
 ## Phase 2: 2remg
 

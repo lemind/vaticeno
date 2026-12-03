@@ -17,9 +17,9 @@
 
 ## Phase 2a: review 2026-12-03
 
-- [ ] T805 The rule holds where the verdict is posted, not only in the resolver: `deliverVerdicts`
+- [x] T805 The rule holds where the verdict is posted, not only in the resolver: `deliverVerdicts`
   (`src/bot/verdicts.ts`) never posts a VOID unless a person decided it (`decided_by` human), whatever wrote the
-  row; anything else is held and alerted. The test runs the posting path, not only the resolver.
+  row; anything else is held and alerted (`verdict.void_held`). The test runs the posting path, not only the resolver.
 
 ## Phase 3: ship
 

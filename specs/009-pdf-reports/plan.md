@@ -7,7 +7,8 @@
 - **PDF reading (FR-901)**, `src/resolve/fetch.ts`: branch on content type. HTML → `visibleText` (as today);
   `application/pdf` → `pdfText`, read page by page, stopping at `MAX_TEXT_CHARS`, so a large report never loads
   whole. PDF download cap 20 MB (HTML stays 3 MB). `FetchedPage` gains `extractor` (`visible-text.v1` |
-  `pdf-text.v1`), replacing the one `EXTRACTOR_VERSION` in seeds, shadow and the page-text CLI.
+  `pdf-text.v1`): the page-text CLI and the seeds output name each page's own; the shadow candidate names both
+  (`EXTRACTOR_VERSION` = `visible-text.v1+pdf-text.v1`), so its go-live count starts again.
 - **The issuer's documents (FR-902)**: `FetchedPage` gains `documents`: PDF links on an HTML page, absolute, same
   registrable domain, deduplicated, at most 3; replay entries record them. `src/resolve/web-evidence.ts`: after
   judging a page on the locator's domain that did not settle, queue its documents, at most 2 per run, outside
