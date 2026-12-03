@@ -30,7 +30,9 @@ the weekly race post's top-five-and-range code.
   an outage (`LlmUnavailable`) is thrown, so the mention is retried and never answered with a guess.
   Keep outcomes with ≥2 prices; show their range (fractional, decimals beside); log the prices and source sites
   (`groundedAnswer` returns the sources' site names, since its URLs are search redirects). Instruction `odds.v2`:
-  the main market and the latest prices only.
+  the main market and the latest prices only. Now `odds.v5`: always search, a card means its main event. No page
+  read → the prices are memory: none. "No prices" for an upcoming event → one second search that names it
+  (`searchFor: "<event> odds"`); each lookup logs its queries and pages read (T615-T616).
 - `src/bot/odds-format.ts` (new, pure): decimal → nearest price on the common fractional ladder (its own ladder, not
   race-post's `oddsText`, which keeps prices like 27:10), plus the decimal to two places; the reply text; the race
   shape (five shortest + a range, both ends on the ladder), with its own `TOP = 5`; names are shortened, then a race names fewer runners, until the reply fits.
@@ -40,10 +42,11 @@ the weekly race post's top-five-and-range code.
   replies.
 - `src/web/home-page.ts`: a row in the command table.
 - Costs: `odds` joins `COST_OPERATIONS` (migration `0029_odds_cost`: the `cost_events_operation_check` constraint,
-  reversible); `src/bot/odds.ts` records the grounded call's rows under `odds`, so no client change is needed.
+  reversible); `src/bot/odds.ts` records the grounded call's rows under `odds`. `groundedAnswer` charges one
+  search per query the model ran, none when it ran none (T618).
 
 ## Tests
 
-- Unit: fractional rounding ladder and the decimal beside it; averaging and the two-bookmaker rule; the race shape;
+- Unit: fractional rounding ladder and the decimal beside it; the range and the two-bookmaker rule; the race shape;
   every reply fits a post and carries no link or bookmaker name; command matching (`odds`, `odds pls`, "odds are BTC hits 100k" is not).
 - Integration: one mention → one reply; the search down → no reply, retried, never twice.

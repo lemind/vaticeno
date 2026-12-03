@@ -69,7 +69,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | Sports: the event and its competitor must exist (web search), competition filled in, a match or fight names both sides, recordable until the start | |
 | Database: lock and verdict rules enforced by Postgres, locally and on Supabase | Backups: scripts in `deploy/`, not installed (owner's call) |
 | Verdicts after the deadline: Coinbase daily close, the account's follower count from X, or AI reading web pages behind code gates; human review; a per-claim spending ceiling with an alert | |
-| Own feed (specs 002, 005), live: one event repost a day found by search, own event posts with a poster every free day, the weekend's Hong Kong race with its odds on Fridays, the Monday list and the Friday record, one verdict reply of a listed author reposted a day, the owner's dated queue; caps and "never twice" enforced by Postgres; run by systemd timers | |
+| Own feed (specs 002, 005), live: one event repost a day found by search, own event posts with a poster every free day (about three in four on sport: topics are drawn by weight), the weekend's Hong Kong race with its odds on Fridays, the Monday list and the Friday record, one verdict reply of a listed author reposted a day, the owner's dated queue; caps and "never twice" enforced by Postgres; run by systemd timers | |
 | Site visits counted with Cloudflare Web Analytics, cookie-free (spec 005) | |
 | Claim and author pages, public on [vaticeno.n30sk.cc](https://vaticeno.n30sk.cc) at `/claim/<slug>` (old `/c/` links forward) | |
 | Testnet wagers (spec 003): escrow contract on Base Sepolia, source verified; the worker that signs and settles; `wager` on X → one link per claim → a page where your own wallet offers, accepts, pays out or refunds; a browser wager settled and paid out (2026-10-26) | |
@@ -77,7 +77,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | Verdicts decide on the right event (spec 004): a page must name the event the contract does before it counts, a site speaks through its best page rather than its first, silence proves nothing, and no verdict contradicts its own evidence | |
 | A verdict that was wrong is corrected (spec 004): the original is never edited, the correction is a separate record posted once in the claim's thread on its own; the Monday recheck writes one when today's rules decide a HIT or MISS differently; a match nobody can place in time is refused rather than recorded | |
 | Local verifier (spec 003): our own model, published on Hugging Face, reads each web verdict's pages in shadow and records what it would conclude; person-confirmed outcomes counted on the status page | Parked: going live saves no paid call |
-| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; each lookup's prices logged | Cost per reply measured after a week (T609a) |
+| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; prices only from pages the search read, never the model's memory; a card with no fight named gets its main event; each lookup's prices, queries and pages logged | Cost per reply measured after a week (T609a) |
 | Error tracking, logs and alerts (Sentry, production only); an email when a scheduled job fails, with the reason, and a warning when one finds nothing to do; tests on every pull request | |
 
 ## Commands (on X)
@@ -86,9 +86,10 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 |---|---|
 | `@vaticeno <prediction with a date>` | RECORDED · #slug, or NOT RECORDED with what's missing and an example |
 | `@vaticeno` as a reply to your own post | records that post |
-| a reply under the bot's answer, with `@vaticeno` typed in it | a fix (within 15 min of RECORDED; anytime within 24 h of NOT RECORDED) |
+| a bare pick under a match or fight post (`Van win 😎`) | recorded as that event's prediction; the post above names the other side and the date |
+| a reply under the bot's answer | a fix (within 15 min of RECORDED; anytime within 24 h of NOT RECORDED) |
 | `@vaticeno help` | the list of actions |
-| `@vaticeno odds` (or `Spivac odds`: the word anywhere in a short post) under a post about a match or a race | the bookmakers' range, up to three of them, and nothing else, e.g. `City 6:5 (2.20) · Arsenal 2:1–9:4 (3.00–3.25)`; a race's five favourites and a range for the rest; no in-play odds |
+| `@vaticeno odds` (or `Spivac odds`: the word anywhere in a short post) under a post about a match, a fight card or a race | the bookmakers' range, up to three of them, and nothing else, e.g. `City 6:5 (2.20) · Arsenal 2:1–9:4 (3.00–3.25)`; a race's five favourites and a range for the rest; no in-play odds |
 | a question, anywhere it is tagged | an answer — see below |
 | `@vaticeno quote` | a sourced quote from Wikiquote about bets, luck, risk, sport, bitcoin |
 | `@vaticeno selfpromo` (or promote, show off, flex, brag, who are you…) | a motto + a joke |
@@ -110,12 +111,8 @@ an event is, where and when, who won) is looked up on the web and answered from 
 answer, it reads further up and looks it up regardless (owner, 2026-11-11). One reply, no links, never a pick
 of its own, and it says it could not confirm something rather than inventing it.
 
-**It answers only where it was addressed.** X puts the handles of everyone in a thread at the front of every
-reply there, so once the bot has answered once, later replies arrive looking tagged even when two other people
-are talking to each other. Those get nothing. **No tag, no answer** (owner, 2026-11-11): under the bot's own
-post or in a thread it is in, a reply reaches it only when you typed `@vaticeno` yourself, a fix included; X's
-prefix alone is not a tag. A post of your own naming it, `@vaticeno` under your own post, and a tag that pulls it
-into a thread it was not in still reach it. STOP is recorded wherever it appears, addressed or not.
+**Tagged means answered** (owner, 2026-11-26): every mention gets one reply in its thread, wherever it is, a reply
+under the bot's own answer included. Only the bot's own posts, reposts and Grok's posts get none.
 
 ## Run locally
 
@@ -146,7 +143,7 @@ the lite model that parses predictions; everything else stays on the lite model.
 | `npm run db:migrate` | apply database migrations (uses `DATABASE_URL`) |
 | `npm run content:tick -- pool\|original\|digest\|record\|event` | run one feed job by hand (`content:job` is what the timers run) |
 | `npm run content:queue -- add "…" [--on YYYY-MM-DD] [--source https://… --checked YYYY-MM-DD]` / `list` / `remove <id>` | the owner's queue of own posts, optionally on a date (spec 005) |
-| `npm run content:topic [-- --last <id>]` | draw an event topic: random, in season, never the last |
+| `npm run content:topic [-- --last <id>]` | draw an event topic: by weight (sport first), in season, never the last |
 | `npm run growth:week [-- --quotes N]` | the Friday review from the database: claims, active and first-time authors, posts by kind (free) |
 | `npm run verdict:recheck -- [--slug X] [--rejudge] [--correct "why"]` | re-decide past verdicts from stored evidence (free; `--rejudge` reads the pages again, paid); `--correct` writes the correction, which then posts itself |
 | `npm run verdict:recheck -- --slug X --outcome hit\|miss --correct "why" --deciding-evidence <id>` | decide a standing verdict by hand, naming the stored row it rests on |

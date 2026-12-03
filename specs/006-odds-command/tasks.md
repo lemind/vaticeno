@@ -37,7 +37,9 @@
 - [x] T608 [P] [US3] `src/replies/templates.ts`: `odds` in `HELP_REPLY` (still fits); `src/web/home-page.ts`: a row in
   the command table; `README.md` commands.
 - [x] T609 Version 1.14.0 in `package.json`, `CHANGELOG.md` entry.
-- [ ] T609a The cost per reply read from `cost_events` (operation `odds`) after the first week live (SC-003).
+- [x] T609a The cost per reply read from `cost_events` (operation `odds`) after the first week live (SC-003): read
+  2026-11-30, 15 lookups 2026-11-19 to 28 for $0.32, about $0.02 a lookup and $0.03 a reply (a retry is a second
+  lookup); the search part was one query per call until then, so it may be low. From 2026-11-30 each query counts.
 - [x] T610 A quote post is read with the post it quotes (001 FR-033c, owner 2026-11-19): `postsAbove` in
   `src/bot/mentions.ts`; test in `tests/integration/bot.test.ts`.
 - [x] T614 The ladder reaches heavy favourites (1/12 … 1/100): Kabayel's 1.06 read "1:10" beside Grok's 1/16.
@@ -48,6 +50,15 @@
   main market, latest prices (owner 2026-11-19, after an answer differed from Grok's).
 - [x] T611 Review fixes: no bare domain in a reply; too long shortens, never "no prices"; past 100:1 as N:1; no
   posts read under a recorded prediction; a lenient answer schema.
+- [x] T615 Live 2026-11-28, prices Grok found and we did not (Susurkaev v Pinas): the second search names the event
+  with "odds"; each lookup logs its queries and pages read (`odds.v4`, `src/llm/client.ts`).
+- [x] T616 Live 2026-11-28, invented odds under a UFC 335 poster (Oliveira v Lopes, no page read): prices or a status
+  only from pages the search read, else searched again, then none; a card with no fight named means its main event
+  (`odds.v5`, `src/bot/odds.ts`). Test: `tests/integration/bot.test.ts`.
+- [x] T617 Tagged means answered (owner 2026-11-26, 001 FR-008a): T613's conversation memory is removed; every
+  mention is answered, Grok's excepted, and `odds` anywhere in a short post is the command.
+- [x] T618 Review 2026-11-28: a grounded answer records one search charge per query the model ran, as a grounded
+  search does (`src/llm/client.ts`).
 
 ## Dependencies
 

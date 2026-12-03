@@ -5,3 +5,6 @@
 {"id": "sp-005", "group": "sports", "today": "2026-09-30", "text": "Carlos Alcaraz wins Wimbledon 2027 men's singles, by 2027-07-31", "expected": "recorded", "expect_contract": {"deadline_at": "2027-07-31T23:59:59Z", "resolution_method": "model"}}
 {"id": "sp-006", "group": "sports", "today": "2026-09-30", "text": "Messi scores a lot next season", "expected": "needs_info"}
 {"id": "sp-007", "group": "sports", "today": "2026-09-30", "text": "Liverpool will be great this year", "expected": "needs_info"}
+{"id": "sp-008", "group": "sports", "today": "2026-11-26", "text": "Van win 😎", "expected": "needs_info", "note": "a bare pick is a prediction (owner 2026-11-26); with no thread above, the opponent and date are missing"}
+{"id": "sp-009", "group": "sports", "today": "2026-11-26", "text": "Arsenal beat Chelsea on 2026-12-06 🔥⚽", "expected": "recorded"}
+{"id": "sp-010", "group": "sports", "today": "2026-11-26", "text": "City 2-1 vs Liverpool on 2026-12-20 😎", "expected": "recorded"}

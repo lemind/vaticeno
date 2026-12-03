@@ -95,7 +95,7 @@ posted id, like a pool repost.
 
 `src/content/event-run.ts`, every day after the queue run, only when the day's original slot is still free:
 
-1. `drawTopic(month, lastEventTopic)` from `src/content/topics.ts`.
+1. `drawTopic(month, lastEventTopic)` from `src/content/topics.ts`: by weight, sport first (`pickWeighted`, T524).
 2. One grounded model call (`event.v1`, the search the resolver already uses): the nearest major scheduled event
    3–10 days ahead — name, UTC date, place, 2–4 URLs. Zod-validated; malformed → no event.
 3. The code reads each URL with the existing page reader and accepts only when two pages on different hosts both
