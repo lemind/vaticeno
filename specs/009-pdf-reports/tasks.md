@@ -19,5 +19,10 @@
 
 ## Phase 2: 2remg
 
-- [ ] T907 Deploy; `verdict:recheck --slug 2remg --rejudge` (paid, ~3¢) → HIT; the correction written and posted.
+- [x] T907 Deploy; `verdict:recheck --slug 2remg --rejudge` (paid, ~3¢) → HIT; the correction written and posted.
   Checked 2026-12-03: 2remg has no wager markets (no settlement rows), so nothing settled on-chain as VOID.
+  Done 2026-12-03 after T908: the report PDF passed every gate, HIT 220 billion SEK; correction posted (reply
+  2128578049599824379). Three rejudges, about 25¢.
+- [x] T908 judge.v8: a report's `event_date` is its publication date (month only → the first day), never the
+  period its figures cover. judge.v7 read the PDF's HIT but dated it 2025-12-31 (the tax year), so `in_window`
+  dropped it.
