@@ -24,6 +24,13 @@ Reports in PDF are read.
   2026 report.
 - Smaller fixes: pages are fetched only from public addresses, checked at every redirect.
 
+## 1.16.3 — 2026-12-03
+
+A VOID is held where it is posted.
+
+- A VOID reaches X only after a person decided it, checked at the moment of posting, so no other path can send
+  one on its own.
+
 ## 1.16.2 — 2026-12-03
 
 A VOID waits for a person.
