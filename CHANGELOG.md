@@ -8,8 +8,7 @@ then the small ones together in one line; versions deployed while it was open sh
 
 A VOID waits for a person.
 
-- A VOID is never posted on its own any more: a person checks it first. One went out while the answer sat in the
-  report's PDF.
+- A VOID is never posted on its own any more: a person checks it first.
 - A prediction that something won't happen is recorded that way round. "Elon doesn't answer" was recorded as
   "Elon replies", so being right would have read as a MISS. A price that won't get somewhere ("BTC won't hit 150k
   by the end of the year") now means every daily close stays below it.

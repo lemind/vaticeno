@@ -4,7 +4,7 @@ import { renderStatement } from '../contract/render.js';
 import { ContractSchema, type PriceTerms } from '../contract/schema.js';
 import { comparePriceWindow } from './price-evidence.js';
 
-// "BTC won't hit 150k by EOY" (008 FR-805): every close must stay below.
+// "BTC won't hit 150k by EOY" (008 FR-803): every close must stay below.
 const wontHit: PriceTerms = {
   provider: 'coinbase',
   product_id: 'BTC-USD',

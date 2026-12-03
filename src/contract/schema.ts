@@ -18,7 +18,7 @@ export const PriceSchema = z.object({
     .regex(/^[A-Z0-9]{2,12}-[A-Z]{3,5}$/, 'product_id like BTC-USD'),
   comparison: z.enum(['CLOSE_ABOVE', 'CLOSE_BELOW']), // strict: equal is a MISS
   threshold: z.number().positive(),
-  // every_day: no close in the window may miss the terms — "BTC won't hit 150k by EOY" (008 FR-805).
+  // every_day: no close in the window may miss the terms — "BTC won't hit 150k by EOY" (008 FR-803).
   window_mode: z.enum(['at_deadline', 'any_time_before', 'every_day']),
 });
 
