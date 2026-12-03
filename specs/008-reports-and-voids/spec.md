@@ -20,6 +20,14 @@ is in the PDF it links. The bot refuses PDFs and never opens a page's links. The
   documents it links on that same site are read too, at most two per run. They pass every gate as any page does.
   Documents on other sites are not followed.
 
+- **FR-804**: The recorded criterion is the author's call, its "not" included, so HIT means the author was right.
+  4eq45 ("Elon doesn't answer by the end of the year") was recorded as "Elon Musk replies to the author":
+  the instructions never said which side the criterion takes, and the author is always recorded as agreeing.
+
+- **FR-805**: A crypto price that won't get somewhere ("BTC won't hit 150k by EOY") is recorded as every daily
+  close in the window staying on the author's side: one close past the line is a MISS, HIT needs every close.
+  Before, the price terms said "closes above 150k", whatever the criterion text said, and only they are judged.
+
 ## Success criteria
 
 - **SC-801**: No VOID reaches X without the operator's decision.

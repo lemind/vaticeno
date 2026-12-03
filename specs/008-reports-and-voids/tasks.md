@@ -5,7 +5,16 @@
 ## Phase 1: VOIDs a person checks
 
 - [x] T801 A final VOID is flagged `needs_human` with "void proposed: <reason>" (`src/resolve/resolver.ts`); seeds
-  score it as void (`src/cli/seeds.ts`); the resolver test asserts it never publishes. Uncommitted, tests pass.
+  score it as void (`src/cli/seeds.ts`); the resolver test asserts it never publishes.
+
+## Phase 1a: the author's side
+
+- [x] T809 `normalize.v8.md`: the criterion is the author's call with its "not" (FR-804); `NORMALIZE_VERSION`
+  v8.
+- [x] T810 Review of T809: a price claim is judged from its price terms, never the criterion text, so "won't hit"
+  stayed "closes above". New `window_mode` `every_day` (`src/contract/schema.ts`, `src/resolve/price-evidence.ts`,
+  `src/contract/render.ts`), the v8 rule for it, and a neutral example in place of a real handle. Tests in
+  `src/resolve/price-evidence.test.ts`.
 
 ## Phase 2: the issuer's report
 

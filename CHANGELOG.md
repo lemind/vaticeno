@@ -10,6 +10,9 @@ A VOID waits for a person.
 
 - A VOID is never posted on its own any more: a person checks it first. One went out while the answer sat in the
   report's PDF.
+- A prediction that something won't happen is recorded that way round. "Elon doesn't answer" was recorded as
+  "Elon replies", so being right would have read as a MISS. A price that won't get somewhere ("BTC won't hit 150k
+  by the end of the year") now means every daily close stays below it.
 
 ## 1.16.1 — 2026-11-26
 
