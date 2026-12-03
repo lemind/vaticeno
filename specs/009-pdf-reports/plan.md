@@ -14,6 +14,17 @@
   `MAX_PAGES`; judged and gated unchanged.
 - No judge instruction change unless a test shows the date window fails on a report.
 
+## Limits (review 2026-12-03)
+
+- **Resources**: the 20 MB cap counts bytes as they arrive, never `Content-Length`. Pages are read one at a time
+  with `getPage` and text content, never `extractText` (it reads every page), stopping at `MAX_TEXT_CHARS` or 60
+  pages; `maxImageSize` set and no image decoding; 10 s per document; one PDF parsed at a time in the process.
+- **Redirects**: a linked document is checked again at its final URL: off the locator's registrable domain, it is
+  dropped. Every fetch, page or document, refuses a host that resolves to a private, loopback or link-local
+  address, at each redirect; the fetcher had no such check.
+- **Unreadable is not an outage**: a scanned PDF with no text layer, a password-protected one and a corrupt one
+  are unreadable, as an empty page is. HTTP errors, timeouts and dropped connections keep today's retry.
+
 ## Dependency
 
 `unpdf` 2.2.1, pinned exact, no dependencies of its own. Reason: Node cannot read PDF text and the server has no
@@ -21,10 +32,13 @@ PDF tool.
 
 ## Risk
 
-Memory: the server has about 140 MB free; TechSverige's report is 13 MB. Peak RSS is measured before deploy.
+Memory: the server has about 140 MB free; TechSverige's report is 13 MB. Peak RSS is measured before deploy, on
+that report while a normal resolver run is going, not on one extraction alone.
 
 ## Tests
 
-Unit: a small committed PDF read; an empty PDF unreadable; link extraction (relative, other site dropped, cap).
+Unit: a small committed PDF read; empty, scanned (no text layer), password-protected and corrupt PDFs each
+unreadable, never an outage; the byte cap with a lying `Content-Length`; the page cap; link extraction (relative,
+other site dropped, cap); a redirect off the site dropped; a private address refused.
 Integration: issuer page silent + linked PDF HIT → HIT; another site's PDF not followed; an unreadable document
 is no outage; the budget of 2.

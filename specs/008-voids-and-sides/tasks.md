@@ -15,6 +15,12 @@
   `src/contract/render.ts`), the v8 rule for it, and a neutral example in place of a real handle. Tests in
   `src/resolve/price-evidence.test.ts`.
 
+## Phase 2a: review 2026-12-03
+
+- [ ] T805 The rule holds where the verdict is posted, not only in the resolver: `deliverVerdicts`
+  (`src/bot/verdicts.ts`) never posts a VOID unless a person decided it (`decided_by` human), whatever wrote the
+  row; anything else is held and alerted. The test runs the posting path, not only the resolver.
+
 ## Phase 3: ship
 
 - [ ] T804 Deploy; 4eq45 (locked the wrong way round) handled as the owner decides.
