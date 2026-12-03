@@ -17,7 +17,7 @@ behind a password. On X: [@vaticeno](https://x.com/vaticeno).
 **Live on X (testing):** tag the bot under your prediction (or put it in the mention): it records it and
 answers once in the thread; reply under its answer with @vaticeno to fix it within 15 min. After the deadline the verdict
 (HIT / MISS / VOID) is posted as a reply in the same thread, with the result it was decided on — the
-closing price, or the score in one line. Ask it something in that thread and it answers.
+closing price, or the score in one line. A VOID waits for a person to check it first. Ask it something in that thread and it answers.
 Spec and tasks: [spec](specs/001-stage0-contract-core/spec.md),
 [tasks](specs/001-stage0-contract-core/tasks.md). How it runs: one service with seven timed jobs (mentions
 and lock every minute, expire every 10 min, resolve hourly, verdicts and their corrections every 5 min,

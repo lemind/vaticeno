@@ -579,18 +579,18 @@ describe('web claims', () => {
     assert.equal(cost!.n, 1);
   });
 
-  test('nothing found twice, 24 h apart → VOID insufficient evidence, never MISS', async () => {
+  test('nothing found twice, 24 h apart → VOID proposed to a human, never MISS, never published', async () => {
     const claim = await lockedClaim(WEB_CONTRACT);
     const d = deps({ search: [] }).deps; // the locator also fails to load
     assert.equal((await resolveDueClaims(d, AFTER)).waiting, 1);
     const next = new Date((await claimRow(claim.id)).next_check_at);
-    assert.equal((await resolveDueClaims(d, next)).final, 1);
+    assert.equal((await resolveDueClaims(d, next)).needs_human, 1);
     const resolution = await resolutionRow(claim.id);
     assert.deepEqual(
-      [resolution!.outcome, resolution!.void_reason],
-      ['void', 'insufficient_evidence'],
+      [resolution!.outcome, resolution!.review_status, resolution!.arbiter_notes],
+      [null, 'needs_human', 'void proposed: insufficient_evidence'],
     );
-    assert.equal((await claimRow(claim.id)).status, 'void');
+    assert.notEqual((await claimRow(claim.id)).status, 'void');
   });
 });
 

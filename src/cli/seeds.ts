@@ -196,10 +196,13 @@ async function runSeed(
       .from(resolutions)
       .where(eq(resolutions.claimId, claim!.id));
     if (resolution) {
+      // A VOID waits for a person before it publishes (resolver.ts); the pipeline's answer is still void.
       const actual: Outcome =
-        resolution.reviewStatus === 'needs_human'
-          ? 'needs_human'
-          : resolution.outcome!;
+        resolution.reviewStatus !== 'needs_human'
+          ? resolution.outcome!
+          : resolution.arbiterNotes?.startsWith('void proposed:')
+            ? 'void'
+            : 'needs_human';
       return { actual, runs, usd: await spent(deps, claim!.id), claimId: claim!.id };
     }
     const [after] = await deps.db
