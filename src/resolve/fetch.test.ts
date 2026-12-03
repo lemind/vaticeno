@@ -1,23 +1,20 @@
 // The page fetcher (009): PDFs, the issuer's document links, byte caps and redirects off the internet.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterEach, test } from 'node:test';
+import { test } from 'node:test';
 import { createReplayStore } from '../llm/replay.js';
 import { createPageFetcher, documentLinks, SourceUnavailable } from './fetch.js';
 
 const PUBLIC = 'https://93.184.216.34'; // an IP literal: no DNS in tests
-const realFetch = globalThis.fetch;
-afterEach(() => {
-  globalThis.fetch = realFetch;
+let routes: Record<string, () => Response> = {};
+const serve = (next: Record<string, () => Response>) => {
+  routes = next;
+};
+const fetchPage = createPageFetcher({
+  mode: 'live',
+  store: createReplayStore(),
+  get: async (url) => routes[url]?.() ?? new Response('missing', { status: 404 }),
 });
-const fetchPage = createPageFetcher({ mode: 'live', store: createReplayStore() });
-
-function serve(routes: Record<string, () => Response>) {
-  globalThis.fetch = (async (input: string | URL) => {
-    const route = routes[String(input)];
-    return route ? route() : new Response('missing', { status: 404 });
-  }) as typeof fetch;
-}
 
 test('PDF links of a page: absolute, own site only, deduplicated, at most 3', () => {
   const html = `

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { VERSION } from '../version.js';
 import type { ReplayStore } from '../llm/replay.js';
 import { PdfUnreadable, pdfText } from './pdf-text.js';
-import { assertPublicUrl, HostRefused } from './public-host.js';
+import { assertPublicUrl, type Get, getPublic, HostRefused } from './public-host.js';
 import { simhash } from './similarity.js';
 import { hostOf, registrableDomain } from './trust.js';
 
@@ -49,8 +49,9 @@ export type FetchedPage = {
 export function createPageFetcher(options: {
   mode: 'live' | 'record' | 'replay';
   store: ReplayStore;
+  get?: Get; // tests pass a stub; live fetches connect only to public addresses (public-host.ts)
 }) {
-  const { mode, store } = options;
+  const { mode, store, get = getPublic } = options;
 
   return async function fetchPage(url: string): Promise<FetchedPage> {
     if (mode === 'replay') {
@@ -81,7 +82,7 @@ export function createPageFetcher(options: {
     let extractor = HTML_EXTRACTOR;
     let documents: string[] = [];
     try {
-      const response = await fetchPublic(url);
+      const response = await fetchPublic(url, get);
       finalUrl = response.url;
       status = response.status;
       const type = response.headers.get('content-type') ?? '';
@@ -157,26 +158,23 @@ export function createPageFetcher(options: {
 }
 
 // Redirects followed by hand, so every hop is checked to be on the public internet (009 T901a).
-async function fetchPublic(url: string): Promise<Response> {
+async function fetchPublic(url: string, get: Get): Promise<Response> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicUrl(current);
-    const response = await fetch(current, {
-      redirect: 'manual',
+    assertPublicUrl(current); // the scheme, and a host given as an IP, which no lookup sees
+    const response = await get(
+      current,
+      { 'User-Agent': USER_AGENT, Accept: 'text/html,text/plain,application/pdf' },
       signal,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,text/plain,application/pdf',
-      },
-    });
+    );
     const location = response.headers.get('location');
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel().catch(() => {});
       current = new URL(location, current).toString();
       continue;
     }
-    Object.defineProperty(response, 'url', { value: current }); // a manual redirect leaves url empty
+    Object.defineProperty(response, 'url', { value: current }); // a built Response has no url of its own
     return response;
   }
   throw new HostRefused(`more than ${MAX_REDIRECTS} redirects from ${url}`);
