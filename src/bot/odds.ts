@@ -38,6 +38,7 @@ export type OddsDeps = {
       urls: string[];
       sites?: string[];
       queries?: string[];
+      searched?: boolean;
       costs: CallCost[];
     }>;
   };
@@ -126,8 +127,9 @@ async function askOnce(
     pages: answer.urls.length,
     queries: answer.queries ?? [],
   });
-  // No page read: prices or a status from the model's memory, never a bookmaker's (odds.v5). Searched again, then none.
-  if (answer.urls.length === 0) return none('no_prices', true, parsed.data.event);
+  // No search run: prices or a status from the model's memory, never a bookmaker's (odds.v5). Searched again, then none.
+  if (!(answer.searched ?? answer.urls.length > 0))
+    return none('no_prices', true, parsed.data.event);
   if (parsed.data.status === 'live') return none('live');
   if (parsed.data.status === 'finished') return none('no_prices');
   const text = oddsText(parsed.data.event, averaged(outcomes));

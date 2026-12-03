@@ -4,6 +4,15 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.1 — 2026-12-03
+
+Odds answer again, and a post asking Grok is left to Grok.
+
+- `odds` had answered "no odds" every time since 2026-11-28. Prices count only after a real search, and the bot
+  judged that by the pages the search listed; the search ran but listed none. It now tells a search by what came back.
+- A reply asking Grok ("@grok odds" under the bot's answer) is for Grok: the bot stays out of it. Every other mention
+  is still answered.
+
 ## 1.17.0 — 2026-12-03
 
 Reports in PDF are read.

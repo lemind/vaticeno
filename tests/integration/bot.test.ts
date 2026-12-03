@@ -1073,6 +1073,33 @@ describe('every tag is answered', () => {
       ['160', '162'],
     );
   });
+
+  test('a reply asking Grok is Grok\'s: "@grok odds" under our answer gets nothing, "cc @friend" gets its answer', async () => {
+    const forGrok = mention('163', '@vaticeno @grok odds', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 20],
+    });
+    const forUs = mention('164', '@vaticeno @vaticeno help', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 24],
+    });
+    const ccFriend = mention('165', '@vaticeno help cc @friend', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 25],
+    });
+    const { deps, replies } = await bot([[forGrok, forUs, ccFriend]]);
+    await pollMentions(deps, NOW);
+    assert.deepEqual(
+      replies.map((r) => r.to),
+      ['164', '165'],
+    );
+  });
 });
 
 describe('unclear mentions: the model reads the thread', () => {
@@ -2113,7 +2140,7 @@ describe('a refusal is not a dead end (FR-033)', () => {
 describe('odds', () => {
   const answering = (
     deps: BotDeps,
-    answer: () => Promise<{ text: string; urls?: string[] }>,
+    answer: () => Promise<{ text: string; urls?: string[]; searched?: boolean }>,
   ) => {
     deps.llm = {
       ...deps.llm,
@@ -2206,13 +2233,14 @@ describe('odds', () => {
     );
   });
 
-  test('prices with no page read are memory: searched again, then no odds', async () => {
+  test('prices with no search run are memory: searched again, then no odds', async () => {
     const calls: string[] = [];
     const { deps, replies } = await bot([[mention('147', '@vaticeno give odds')]]);
     answering(deps, async () => {
       calls.push('search');
       return {
         urls: [],
+        searched: false,
         text: JSON.stringify({
           found: true,
           event: 'Oliveira v Lopes',
@@ -2229,6 +2257,24 @@ describe('odds', () => {
       replies[0]!.text,
       'No odds for this one — finished, too far off, or nobody prices it.',
     );
+  });
+
+  test('a search that lists no pages still counts: the answer model never lists them', async () => {
+    const { deps, replies } = await bot([[mention('148', '@vaticeno give odds')]]);
+    answering(deps, async () => ({
+      urls: [],
+      searched: true,
+      text: JSON.stringify({
+        found: true,
+        event: 'Abu Dhabi Grand Prix',
+        outcomes: [
+          { name: 'Verstappen', prices: [2.5, 2.75] },
+          { name: 'Antonelli', prices: [3, 2.8] },
+        ],
+      }),
+    }));
+    await pollMentions(deps, NOW);
+    assert.match(replies[0]!.text, /Verstappen/);
   });
 
   test('a live event gets the in-play reply; an upcoming one with no prices is searched once more', async () => {

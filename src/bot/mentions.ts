@@ -102,6 +102,17 @@ function forModel(text: string): string {
     .trim();
 }
 
+// A post asking Grok: the text the author typed (after X's reply prefix, display_text_range) tags @grok, not us.
+function asksGrokOnly(mention: Mention, botHandle: string): boolean {
+  const start = mention.display_text_range?.[0] ?? 0;
+  const typed = Array.from(mention.text).slice(start).join('').toLowerCase();
+  const ours = botHandle.replace(/^@/, '').toLowerCase();
+  return (
+    /(?<![\w@])@grok\b/.test(typed) &&
+    !new RegExp(`(?<![\\w@])@${escapeRegExp(ours)}\\b`).test(typed)
+  );
+}
+
 // Grok's account (@grok), seen in our mentions since 2026-11-19.
 const GROK_USER_ID = '1720665183188922368';
 
@@ -118,14 +129,21 @@ export async function routeMention(
   const body = cleanBody(mention.text);
   const command = resolveCommand(body); // a bare command, matched in code: no model call
 
-  // Tagged means answered (owner 2026-11-26): X can't tell a typed tag from the one it adds, so every mention is.
-  // Grok is the one exception: two bots tagging each other would never stop.
+  // Tagged means answered (owner 2026-11-26), Grok excepted: two bots tagging each other would never stop.
   if (mention.author_id === GROK_USER_ID) {
     log('info', 'mention from Grok; no reply', {
       event: 'mention.from_grok',
       tweet_id: mention.id,
     });
     return { action: 'ignored_grok', reply: null };
+  }
+  // "@grok odds" under our answer is asking Grok, not us (2026-12-03): any other post keeps its answer.
+  if (asksGrokOnly(mention, deps.botHandle)) {
+    log('info', 'mention asks Grok, not us; no reply', {
+      event: 'mention.for_grok',
+      tweet_id: mention.id,
+    });
+    return { action: 'ignored_for_grok', reply: null };
   }
 
   // "I wager BTC hits 100k" under no claim is a prediction to record, not a request for a wager link.
