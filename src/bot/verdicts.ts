@@ -58,6 +58,11 @@ export async function deliverVerdicts(
   let posted = 0;
   const perAuthor = new Map<string, number>();
   for (const claim of due) {
+    // A VOID goes out only once a person decided it, whatever wrote the row (008 FR-801, T805).
+    if (claim.outcome === 'void' && claim.decidedBy !== 'human') {
+      alert('verdict.void_held', { slug: claim.slug, decided_by: claim.decidedBy });
+      continue;
+    }
     // Same gates as mention replies: the allowlist, and the per-author hourly cap within one run.
     const authorCount = perAuthor.get(claim.authorId) ?? 0;
     if (
