@@ -11,6 +11,8 @@ Reports in PDF are read.
 - A source document in PDF is read like any page. When the contract's own source page has no answer, the bot also
   reads up to two reports that page links on the same site. A prediction about a Swedish industry report went
   VOID because its figure sat in such a PDF.
+- A report counts on the day it was published, not the year its figures cover: a 2026 report on 2025 taxes is a
+  2026 report.
 - Smaller fixes: pages are fetched only from public addresses, checked at every redirect.
 
 ## 1.16.2 — 2026-12-03

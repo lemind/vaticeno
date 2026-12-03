@@ -10,7 +10,8 @@ import { loadInstruction } from './instructions.js';
 export const SEARCH_VERSION = 'search.v2';
 // judge.v6: a predicted entrant who did not take part makes the page irrelevant, never a miss (owner, 2026-11-16).
 // judge.v7: "absent" counts only from a page listing the whole field; one naming the winner alone still shows a miss.
-export const JUDGE_VERSION = 'judge.v7';
+// judge.v8: a report's event date is when it was published, not the period its figures cover (009 T908).
+export const JUDGE_VERSION = 'judge.v8';
 // The seeded claims were recorded with v2 (no event_start); they replay with it — no paid re-record.
 export const SEEDS_JUDGE_VERSION = 'judge.v2';
 export const ARBITRATE_VERSION = 'arbitrate.v1';
