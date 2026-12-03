@@ -4,6 +4,15 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.16.2 — 2026-12-03
+
+A VOID waits for a person.
+
+- A VOID is never posted on its own any more: a person checks it first.
+- A prediction that something won't happen is recorded that way round. "Elon doesn't answer" was recorded as
+  "Elon replies", so being right would have read as a MISS. A price that won't get somewhere ("BTC won't hit 150k
+  by the end of the year") now means every daily close stays below it.
+
 ## 1.16.1 — 2026-11-26
 
 Tagged means answered.

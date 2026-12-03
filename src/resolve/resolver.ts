@@ -387,6 +387,18 @@ async function applyDecision(
     return 'waiting';
   }
 
+  // A VOID is never published unread: a person checks it first (owner 2026-12-03; #2remg went out VOID
+  // while the figure sat in the report's PDF). review:list shows it, resolve:manual decides it.
+  if (decision.kind === 'final' && decision.outcome === 'void') {
+    await flagForHuman(
+      db,
+      claim,
+      { ...base, arbiterNotes: `void proposed: ${decision.voidReason}` },
+      'void_review',
+    );
+    return 'needs_human';
+  }
+
   if (decision.kind === 'final') {
     // An admissible absence disagreed with the records that decided it (004 FR-008): the records stand and
     // we are told, because this is the case that would make escalating worth building.
@@ -402,9 +414,7 @@ async function applyDecision(
       decidedBy: 'evidence',
       reviewStatus: 'final',
       decidedAt: now,
-      ...(decision.outcome === 'void'
-        ? { voidReason: decision.voidReason }
-        : { decidingEvidenceId: decision.decidingEvidenceId }),
+      decidingEvidenceId: decision.decidingEvidenceId,
     });
     return 'final';
   }

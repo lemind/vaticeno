@@ -18,7 +18,8 @@ export const PriceSchema = z.object({
     .regex(/^[A-Z0-9]{2,12}-[A-Z]{3,5}$/, 'product_id like BTC-USD'),
   comparison: z.enum(['CLOSE_ABOVE', 'CLOSE_BELOW']), // strict: equal is a MISS
   threshold: z.number().positive(),
-  window_mode: z.enum(['at_deadline', 'any_time_before']),
+  // every_day: no close in the window may miss the terms — "BTC won't hit 150k by EOY" (008 FR-803).
+  window_mode: z.enum(['at_deadline', 'any_time_before', 'every_day']),
 });
 
 // A follower count read from the X API at the deadline (004 T419–T420). Set by code at recording, never by the model.
