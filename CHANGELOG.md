@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.16.3 — 2026-12-03
+
+A VOID is held where it is posted.
+
+- A VOID reaches X only after a person decided it, checked at the moment of posting, so no other path can send
+  one on its own.
+
 ## 1.16.2 — 2026-12-03
 
 A VOID waits for a person.

@@ -1,6 +1,6 @@
 {
   "name": "vaticeno",
-  "version": "1.16.2",
+  "version": "1.16.3",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "format": "scripts/format-changed.sh",
