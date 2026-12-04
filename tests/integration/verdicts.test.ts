@@ -68,7 +68,7 @@ test('a final verdict is posted once under the summon, with the price proof, and
 });
 
 // 008 T805: the rule holds where the verdict is posted, whatever wrote the row.
-test('a VOID goes out only when a person decided it; one written any other way is held', async () => {
+test('a VOID goes out only when a person decided it; a machine one is never posted and takes no slot', async () => {
   const held = await insertClaim(t.sql, 'void', { summon_tweet_id: '501' });
   await t.sql`insert into resolutions ${t.sql({ claim_id: held.id, review_status: 'final', outcome: 'void', void_reason: 'insufficient_evidence', decided_by: 'evidence', decided_at: '2027-01-01T01:00:00Z' })}`;
   const decided = await insertClaim(t.sql, 'void', { summon_tweet_id: '502' });
@@ -82,11 +82,7 @@ test('a VOID goes out only when a person decided it; one written any other way i
   assert.deepEqual(posts, ['502']);
   const [row] =
     await t.sql`select verdict_reply_at from claims where id = ${held.id}`;
-  assert.equal(
-    row!.verdict_reply_at,
-    null,
-    'held, not marked: it goes out once a person decides',
-  );
+  assert.equal(row!.verdict_reply_at, null, 'never posted, never marked');
 });
 
 // 2026-10-07 00:05 UTC: the token file was unreadable, two verdicts were marked, and both were lost —

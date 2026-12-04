@@ -20,11 +20,7 @@ import type { Candle, Coinbase } from '../feeds/coinbase.js';
 import { createLlmClient } from '../llm/client.js';
 import { createReplayStore } from '../llm/replay.js';
 import { CLAIM_BUDGET_USD } from '../llm/prices.js';
-import {
-  createPageFetcher,
-  HTML_EXTRACTOR,
-  PDF_EXTRACTOR,
-} from '../resolve/fetch.js';
+import { createPageFetcher } from '../resolve/fetch.js';
 import { type ResolverDeps, resolveClaim } from '../resolve/resolver.js';
 import { cliArgs, printJson, runCli } from './run.js';
 
@@ -97,10 +93,18 @@ await runCli('seeds', async (config) => {
       apiKey: config.GEMINI_API_KEY,
       store,
     });
+    const fetchPage = createPageFetcher({ mode: config.LLM_MODE, store });
+    const extractors = new Map<string, string>();
     const base: Omit<ResolverDeps, 'coinbase'> = {
       db: scratch.db,
       llm,
-      fetchPage: createPageFetcher({ mode: config.LLM_MODE, store }),
+      // Which extractor read each URL, as the fetcher decided it (by content type), for --verbose below.
+      fetchPage: async (url: string) => {
+        const page = await fetchPage(url);
+        extractors.set(url, page.extractor);
+        extractors.set(page.url, page.extractor);
+        return page;
+      },
       judgeModelA: config.JUDGE_MODEL_A,
       judgeModelB: config.JUDGE_MODEL_B,
       arbiterModel: config.ARBITER_MODEL,
@@ -145,11 +149,7 @@ await runCli('seeds', async (config) => {
             gates: e.gates,
             url: e.url,
             sha256: e.contentSha256,
-            // Evidence rows keep no extractor; a document is followed only by a .pdf path (fetch.ts documentLinks).
-            extractor:
-              e.url && /\.pdf$/i.test(new URL(e.url).pathname)
-                ? PDF_EXTRACTOR
-                : HTML_EXTRACTOR,
+            extractor: (e.url && extractors.get(e.url)) ?? null, // null: no page was read for this row
           });
       }
     }

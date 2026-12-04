@@ -411,8 +411,8 @@ shown but never count as a contradiction.
   recorded and acknowledged; it holds in the conversation it was said in, and a tag anywhere else resumes.
 - **FR-009**: All replies MUST fit within X's post length limit and contain no link card; the public
   page link is plain text.
-- **FR-010**: Amends — any reply from the claim's author directly under the bot's reply, the claim's post,
-  the summon or an earlier fix (however deep the thread), no command word —
+- **FR-010**: Amends — any reply from the claim's author that tags @vaticeno (FR-008a), directly under the bot's
+  reply, the claim's post, the summon or an earlier fix (however deep the thread), no command word —
   MUST be accepted in needs info and in draft; replies from anyone else are ignored; the first
   successful amend from needs info MUST NOT count against the limit; at most two successful amends
   from draft; a failed amend MUST NOT consume an attempt.

@@ -1,6 +1,6 @@
 # Feature Specification: The issuer's report is read
 
-**Created**: 2026-12-03 · **Status**: Draft (owner review)
+**Created**: 2026-12-03 · **Status**: Shipped 2026-12-03
 
 **Input**: Owner, 2026-12-03, on 2remg: "fix code so same void next time get hit".
 

@@ -1,5 +1,5 @@
-// Fetch one source page and extract its visible text, in memory only (FR-029). Replay files keep the
-// fingerprint (final URL, sha256, simhash, time, status) — never the text.
+// Fetch one source page or PDF and extract its text, in memory only (FR-029). Replay files keep the fingerprint
+// (final URL, sha256, simhash, time, status, extractor, PDF links) — never the text.
 import { createHash } from 'node:crypto';
 import { VERSION } from '../version.js';
 import type { ReplayStore } from '../llm/replay.js';
@@ -8,11 +8,15 @@ import { assertPublicUrl, type Get, getPublic, HostRefused } from './public-host
 import { simhash } from './similarity.js';
 import { hostOf, registrableDomain } from './trust.js';
 
+// One deadline for every hop and the body (001 T052). A 13.6 MB PDF downloaded in 0.84 s on the server (2026-12-04).
 const TIMEOUT_MS = 15_000;
-const MAX_BYTES = 3_000_000;
-const PDF_MAX_BYTES = 20_000_000; // counted as the bytes arrive, never from Content-Length (009 plan "Limits")
+const MAX_BYTES = 3_000_000; // HTML (001 T052)
+// Counted as bytes arrive. Measured 2026-12-04 on the server: a 13.6 MB PDF took peak memory 79 → 148 MB, with 177 MB
+// available. UNRECONCILED: 20 MB (~100 MB, scaled from that) is not measured itself. See specs/009-pdf-reports/plan.md.
+export const PDF_MAX_BYTES = 20_000_000;
+// UNRECONCILED: chosen, not measured; a search redirect plus a site's own redirect take two (009 plan "Limits").
 const MAX_REDIRECTS = 5;
-const MAX_DOCUMENTS = 3;
+const MAX_DOCUMENT_LINKS = 3; // PDF links kept from one page (009 T902); web-evidence follows at most two
 export const MAX_TEXT_CHARS = 40_000; // what the judge reads; keeps a judge call around a cent
 // Names the extractors' rules: a recorded hash is reproducible only by the extractor that made it (003 FR-019a).
 export const HTML_EXTRACTOR = 'visible-text.v1';
@@ -20,7 +24,7 @@ export const PDF_EXTRACTOR = 'pdf-text.v1';
 export const EXTRACTOR_VERSION = `${HTML_EXTRACTOR}+${PDF_EXTRACTOR}`;
 
 // transient = network error, timeout, 429 or 5xx: retry later. Otherwise the page answered but can't be
-// read (404, 403, not HTML, empty) — a real "nothing here", not an outage.
+// read (404, 403, not HTML or PDF, empty) — a real "nothing here", not an outage.
 // The real version and a host that resolves: a site operator who looks us up should find something.
 const USER_AGENT = `Mozilla/5.0 (compatible; vaticeno/${VERSION}; +https://vaticeno.n30sk.cc)`;
 
@@ -202,7 +206,7 @@ export function documentLinks(html: string, pageUrl: string): string[] {
     if (!/\.pdf$/i.test(link.pathname) || !/^https?:$/.test(link.protocol)) continue;
     if (registrableDomain(link.hostname) !== site) continue;
     found.add(link.toString());
-    if (found.size >= MAX_DOCUMENTS) break;
+    if (found.size >= MAX_DOCUMENT_LINKS) break;
   }
   return [...found];
 }

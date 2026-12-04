@@ -13,8 +13,9 @@
 - [x] T903 `gatherWebEvidence` follows the locator site's documents when its page did not settle, at most 2.
 - [x] T904 Tests: the unit and integration cases in plan.md.
 - [x] T905 Peak memory measured on the 13 MB report, 2026-12-03, locally: the process at 81 MB rose to 152 MB
-  peak (about 70 MB for the document), 0.37 s, 39,583 characters read, the figure at character 8,044. Not yet
-  measured on the server during a resolver run; the server has about 140 MB free.
+  peak (about 70 MB for the document), 0.37 s, 39,583 characters read, the figure at character 8,044. On the server
+  2026-12-04 (after deploy, not before as the plan asked): 79 → 148 MB peak, about 1.5 s, download 0.84 s, 177 MB
+  available. Not measured during a resolver run.
 - [x] T906 Docs: README (PDFs are read), CHANGELOG entry for this pull request.
 
 ## Phase 2: 2remg
@@ -26,3 +27,6 @@
 - [x] T908 judge.v8: a report's `event_date` is its publication date (month only → the first day), never the
   period its figures cover. judge.v7 read the PDF's HIT but dated it 2025-12-31 (the tax year), so `in_window`
   dropped it.
+- [x] T909 Review 2026-12-04: an IPv4 address written as IPv6 (`[::ffff:7f00:1]`) passed the address check, now a
+  `BlockList`; a PDF timeout destroys the parse; each limit says where its number comes from or is UNRECONCILED; a
+  machine VOID never takes a verdict slot; seeds take the extractor from the fetcher.

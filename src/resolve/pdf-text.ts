@@ -1,8 +1,10 @@
 // Text of a PDF source document, read page by page and bounded in pages, time and concurrency (009 FR-901,
 // plan "Limits"). Never extractText: it reads every page at once.
-import { getDocumentProxy } from 'unpdf';
+import { getResolvedPDFJS } from 'unpdf';
 
+// UNRECONCILED: the plan's ceiling, not measured; the 40,000-character budget usually stops reading first (009 plan "Limits").
 export const PDF_MAX_PAGES = 60;
+// A 13.6 MB report opened and read in about 1.5 s on the server (2026-12-04); 10 s leaves room for a slower one.
 export const PDF_TIMEOUT_MS = 10_000;
 
 // A document that yields no text: scanned with no text layer, password-protected, corrupt, or too slow.
@@ -23,21 +25,17 @@ export function pdfText(bytes: Uint8Array, maxChars: number): Promise<string> {
 
 async function readBounded(bytes: Uint8Array, maxChars: number): Promise<string> {
   const deadline = Date.now() + PDF_TIMEOUT_MS;
-  let pdf;
+  const { getDocument } = await getResolvedPDFJS();
+  // The loading task is kept so a timeout destroys the parse itself: the next PDF starts only after this one stops.
+  const task = getDocument({
+    data: bytes,
+    disableFontFace: true,
+    useSystemFonts: false,
+    maxImageSize: 1, // text only: no image is ever decoded
+    verbosity: 0, // errors only: pdf.js warns about fonts on every document
+  });
   try {
-    pdf = await withDeadline(
-      getDocumentProxy(bytes, {
-        disableFontFace: true,
-        useSystemFonts: false,
-        maxImageSize: 1, // text only: no image is ever decoded
-        verbosity: 0, // errors only: pdf.js warns about fonts on every document
-      }),
-      deadline,
-    );
-  } catch (error) {
-    throw new PdfUnreadable(`pdf not opened: ${String(error)}`, { cause: error });
-  }
-  try {
+    const pdf = await withDeadline(task.promise, deadline);
     let text = '';
     const pages = Math.min(pdf.numPages, PDF_MAX_PAGES);
     for (let n = 1; n <= pages && text.length < maxChars; n++) {
@@ -49,14 +47,14 @@ async function readBounded(bytes: Uint8Array, maxChars: number): Promise<string>
       page.cleanup();
     }
     return text
-      .replace(/[ \t\f\v ]+/g, ' ')
+      .replace(/[ \t\f\v\u00a0]+/g, ' ')
       .replace(/\s*\n\s*/g, '\n')
       .trim()
       .slice(0, maxChars);
   } catch (error) {
     throw new PdfUnreadable(`pdf not read: ${String(error)}`, { cause: error });
   } finally {
-    await pdf.loadingTask.destroy();
+    await task.destroy();
   }
 }
 

@@ -18,7 +18,8 @@ Reports in PDF are read, and odds answer again.
 - Tagged means answered: a post gets a reply when its author typed `@vaticeno`. The name X puts in front of every
   reply under the bot's answer is not a tag, so "@grok odds" there is left to Grok.
 - Smaller fixes: a VOID reaches X only after a person decided it, checked at the moment of posting; pages are
-  fetched only from public addresses, checked at every redirect.
+  fetched only from public addresses, in any spelling, checked at every redirect; a PDF that takes too long is
+  stopped, not left reading in the background.
 
 ## 1.16.2 — 2026-12-03
 

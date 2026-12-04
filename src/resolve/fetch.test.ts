@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createReplayStore } from '../llm/replay.js';
-import { createPageFetcher, documentLinks, SourceUnavailable } from './fetch.js';
+import {
+  createPageFetcher,
+  documentLinks,
+  PDF_MAX_BYTES,
+  SourceUnavailable,
+} from './fetch.js';
 
 const PUBLIC = 'https://93.184.216.34'; // an IP literal: no DNS in tests
 let routes: Record<string, () => Response> = {};
@@ -65,7 +70,7 @@ test('an unreadable PDF is "nothing here", never an outage', async () => {
 test('the PDF byte cap counts what arrives, whatever Content-Length says', async () => {
   serve({
     [`${PUBLIC}/big.pdf`]: () =>
-      new Response(new Uint8Array(20_000_001), {
+      new Response(new Uint8Array(PDF_MAX_BYTES + 1), {
         headers: { 'content-type': 'application/pdf', 'content-length': '100' },
       }),
   });

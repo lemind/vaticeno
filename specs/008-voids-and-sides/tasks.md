@@ -19,7 +19,8 @@
 
 - [x] T805 The rule holds where the verdict is posted, not only in the resolver: `deliverVerdicts`
   (`src/bot/verdicts.ts`) never posts a VOID unless a person decided it (`decided_by` human), whatever wrote the
-  row; anything else is held and alerted (`verdict.void_held`). The test runs the posting path, not only the resolver.
+  row. The query leaves any other one out, so it takes no slot and alerts nothing; since the resolver sends every
+  VOID to review first, such a row predates it and is never posted (review 2026-12-04). The test runs the posting path.
 
 ## Phase 3: ship
 

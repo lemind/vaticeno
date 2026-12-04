@@ -1,11 +1,9 @@
-// A fetch goes only to the public internet: http(s), and a host that resolves to no private, loopback or
-// link-local address, checked again at every redirect (009 T901a). The fetcher had no such check.
-// The address is checked in the lookup the connection itself uses, so DNS cannot change between the check
-// and the connect (rebinding, 009 review).
+// A fetch goes only to the public internet: http(s), every address public, checked at each redirect (009 T901a).
+// The address is checked in the lookup the connection itself uses, so DNS cannot change in between (rebinding).
 import { lookup } from 'node:dns/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { isIP, type LookupFunction } from 'node:net';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 
 export class HostRefused extends Error {
@@ -104,26 +102,31 @@ export function assertPublicUrl(url: string): void {
     throw new HostRefused(`${parsed.hostname} is not a public address`);
 }
 
+// Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges (RFC 6890). BlockList also
+// matches an IPv4 address written as IPv6 (::ffff:7f00:1 is 127.0.0.1), which a pattern on the text misses.
+const PRIVATE = new BlockList();
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+  ['224.0.0.0', 3],
+] as const)
+  PRIVATE.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [
+  ['::', 96], // unspecified, loopback and the old IPv4-compatible form
+  ['64:ff9b::', 96], // NAT64: an IPv4 address behind a gateway
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const)
+  PRIVATE.addSubnet(network, prefix, 'ipv6');
+
 export function isPrivateAddress(address: string): boolean {
-  const mapped = address.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  const ip = mapped ? mapped[1]! : address.toLowerCase();
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a >= 224 // multicast and reserved
-    );
-  }
-  return (
-    ip === '::' ||
-    ip === '::1' ||
-    /^f[cd]/.test(ip) || // unique local fc00::/7
-    /^fe[89ab]/.test(ip) // link-local fe80::/10
-  );
+  const family = isIP(address);
+  if (family === 0) return false;
+  return PRIVATE.check(address, family === 4 ? 'ipv4' : 'ipv6');
 }

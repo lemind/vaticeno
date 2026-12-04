@@ -21,6 +21,11 @@ test('private, loopback, link-local and reserved addresses are refused', () => {
     'fd00::1',
     'fe80::1',
     '::ffff:127.0.0.1',
+    '::ffff:7f00:1', // how the URL parser writes [::ffff:127.0.0.1]
+    '::ffff:a9fe:a9fe', // 169.254.169.254
+    '::7f00:1',
+    '64:ff9b::7f00:1',
+    'ff02::1',
   ])
     assert.ok(isPrivateAddress(ip), ip);
   for (const ip of ['8.8.8.8', '172.32.0.1', '2a00:1450::1'])
@@ -30,6 +35,8 @@ test('private, loopback, link-local and reserved addresses are refused', () => {
 test('a URL is refused for its scheme or a private IP written in it', () => {
   assert.throws(() => assertPublicUrl('http://127.0.0.1/admin'), HostRefused);
   assert.throws(() => assertPublicUrl('http://[::1]/'), HostRefused);
+  assert.throws(() => assertPublicUrl('http://[::ffff:127.0.0.1]/'), HostRefused);
+  assert.throws(() => assertPublicUrl('http://[::ffff:a9fe:a9fe]/'), HostRefused);
   assert.throws(() => assertPublicUrl('file:///etc/passwd'), HostRefused);
   assertPublicUrl('https://93.184.216.34/');
   assertPublicUrl('https://example.com/');
