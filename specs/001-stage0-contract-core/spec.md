@@ -405,12 +405,10 @@ shown but never count as a contradiction.
   evaluated through the same proposal and checks as a real amend; failing ones are discarded and
   regenerated once; if none survive, the reply uses a fixed generic example. An unchecked example
   is never sent.
-- **FR-008a**: Every mention X delivers is answered, once, in its thread (owner decision 2026-11-26: "tagged →
-  answered", nothing more). X cannot tell a typed tag from the one it adds to replies in a thread, and every rule
-  that tried to cost real people their answers. The bot's own posts, reposts and Grok's posts are not answered (two
-  bots tagging each other would never stop), and neither is a reply whose own typed text (after X's reply prefix)
-  tags @grok and not the bot: it is asking Grok (2026-12-03, "@grok odds" under the bot's answer). STOP is recorded and acknowledged; it holds in the conversation it was
-  said in, where X keeps tagging the bot on that person's replies, and a tag anywhere else resumes.
+- **FR-008a**: Tagged means answered (owner 2026-12-04): a post is answered, once, in its thread, when its author
+  typed @vaticeno. The handles X puts in front of a reply (before its `display_text_range`) are not tags. The bot's
+  own posts, reposts and Grok's posts are not answered (two bots tagging each other would never stop). STOP is
+  recorded and acknowledged; it holds in the conversation it was said in, and a tag anywhere else resumes.
 - **FR-009**: All replies MUST fit within X's post length limit and contain no link card; the public
   page link is plain text.
 - **FR-010**: Amends — any reply from the claim's author directly under the bot's reply, the claim's post,

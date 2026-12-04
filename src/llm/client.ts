@@ -227,7 +227,6 @@ export function createLlmClient(options: {
     urls: string[];
     sites: string[];
     queries: string[];
-    searched: boolean; // the model ran a search, whether or not it listed what it read
     costs: CallCost[];
   }> {
     const identity = {
@@ -239,14 +238,7 @@ export function createLlmClient(options: {
       const entry = await store.get('search', identity);
       if (entry.kind !== 'search')
         throw new LlmSchemaError('replay entry is not a search result');
-      return {
-        text: '',
-        urls: entry.urls,
-        sites: [],
-        queries: [],
-        searched: entry.urls.length > 0,
-        costs: [],
-      };
+      return { text: '', urls: entry.urls, sites: [], queries: [], costs: [] };
     }
     let text: string;
     let urls: string[];
@@ -292,13 +284,7 @@ export function createLlmClient(options: {
         usdCost: queries.length * SEARCH_QUERY_USD,
       });
     }
-    // HACK(gemini): OBSERVED 2026-12-03, gemini-3.8-flash sends no groundingMetadata after a search; the results show
-    // as prompt tokens (741 unsearched, 1.5k–10k searched). See specs/006-odds-command/spec.md (Edge Cases).
-    // REVISIT: when the model returns groundingChunks again.
-    const ownTokens = (call.system.length + call.input.length) / 4;
-    const searched =
-      urls.length > 0 || queries.length > 0 || usage.input_tokens > ownTokens * 1.8;
-    return { text, urls, sites, queries, searched, costs };
+    return { text, urls, sites, queries, costs };
   }
 
   return { mode, generateJson, groundedSearch, groundedAnswer };

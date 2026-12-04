@@ -112,8 +112,8 @@ an event is, where and when, who won) is looked up on the web and answered from 
 answer, it reads further up and looks it up regardless (owner, 2026-11-11). One reply, no links, never a pick
 of its own, and it says it could not confirm something rather than inventing it.
 
-**Tagged means answered** (owner, 2026-11-26): every mention gets one reply in its thread, wherever it is, a reply
-under the bot's own answer included. Only the bot's own posts, reposts and Grok's posts get none.
+**Tagged means answered** (owner, 2026-12-04): a post whose author typed `@vaticeno` gets one reply in its thread.
+The handles X puts in front of a reply are not a tag. The bot's own posts, reposts and Grok's posts get none.
 
 ## Run locally
 

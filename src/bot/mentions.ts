@@ -102,15 +102,12 @@ function forModel(text: string): string {
     .trim();
 }
 
-// A post asking Grok: the text the author typed (after X's reply prefix, display_text_range) tags @grok, not us.
-function asksGrokOnly(mention: Mention, botHandle: string): boolean {
+// Tagged means the author typed @vaticeno: X's reply prefix (before display_text_range) is not a tag (owner 2026-12-04).
+function taggedUs(mention: Mention, botHandle: string): boolean {
   const start = mention.display_text_range?.[0] ?? 0;
-  const typed = Array.from(mention.text).slice(start).join('').toLowerCase();
-  const ours = botHandle.replace(/^@/, '').toLowerCase();
-  return (
-    /(?<![\w@])@grok\b/.test(typed) &&
-    !new RegExp(`(?<![\\w@])@${escapeRegExp(ours)}\\b`).test(typed)
-  );
+  const typed = Array.from(mention.text).slice(start).join('');
+  const ours = escapeRegExp(botHandle.replace(/^@/, ''));
+  return new RegExp(`(?<![\\w@])@${ours}\\b`, 'i').test(typed);
 }
 
 // Grok's account (@grok), seen in our mentions since 2026-11-19.
@@ -129,7 +126,7 @@ export async function routeMention(
   const body = cleanBody(mention.text);
   const command = resolveCommand(body); // a bare command, matched in code: no model call
 
-  // Tagged means answered (owner 2026-11-26), Grok excepted: two bots tagging each other would never stop.
+  // Grok gets no answer even when it tags us: two bots tagging each other would never stop.
   if (mention.author_id === GROK_USER_ID) {
     log('info', 'mention from Grok; no reply', {
       event: 'mention.from_grok',
@@ -137,13 +134,12 @@ export async function routeMention(
     });
     return { action: 'ignored_grok', reply: null };
   }
-  // "@grok odds" under our answer is asking Grok, not us (2026-12-03): any other post keeps its answer.
-  if (asksGrokOnly(mention, deps.botHandle)) {
-    log('info', 'mention asks Grok, not us; no reply', {
-      event: 'mention.for_grok',
+  if (!taggedUs(mention, deps.botHandle)) {
+    log('info', 'not tagged; no reply', {
+      event: 'mention.untagged',
       tweet_id: mention.id,
     });
-    return { action: 'ignored_for_grok', reply: null };
+    return { action: 'ignored_untagged', reply: null };
   }
 
   // "I wager BTC hits 100k" under no claim is a prediction to record, not a request for a wager link.

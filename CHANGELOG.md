@@ -14,8 +14,9 @@ Reports in PDF are read, and odds answer again.
 - A report counts on the day it was published, not the year its figures cover: a 2026 report on 2025 taxes is a
   2026 report.
 - `odds` had answered "no odds" every time since 2026-11-28: the search ran but listed no pages, and the bot took
-  that for prices from memory. It now tells a search by what came back.
-- A reply asking Grok ("@grok odds" under the bot's answer) is for Grok: the bot stays out of it.
+  that for prices from memory. An answer is no longer dropped for that.
+- Tagged means answered: a post gets a reply when its author typed `@vaticeno`. The name X puts in front of every
+  reply under the bot's answer is not a tag, so "@grok odds" there is left to Grok.
 - Smaller fixes: a VOID reaches X only after a person decided it, checked at the moment of posting; pages are
   fetched only from public addresses, checked at every redirect.
 
