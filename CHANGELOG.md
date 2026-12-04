@@ -4,32 +4,20 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
-## 1.17.1 — 2026-12-03
-
-Odds answer again, and a post asking Grok is left to Grok.
-
-- `odds` had answered "no odds" every time since 2026-11-28. Prices count only after a real search, and the bot
-  judged that by the pages the search listed; the search ran but listed none. It now tells a search by what came back.
-- A reply asking Grok ("@grok odds" under the bot's answer) is for Grok: the bot stays out of it. Every other mention
-  is still answered.
-
 ## 1.17.0 — 2026-12-03
 
-Reports in PDF are read.
+Reports in PDF are read, and odds answer again.
 
 - A source document in PDF is read like any page. When the contract's own source page has no answer, the bot also
   reads up to two reports that page links on the same site. A prediction about a Swedish industry report went
-  VOID because its figure sat in such a PDF.
+  VOID because its figure sat in such a PDF; it is now a HIT.
 - A report counts on the day it was published, not the year its figures cover: a 2026 report on 2025 taxes is a
   2026 report.
-- Smaller fixes: pages are fetched only from public addresses, checked at every redirect.
-
-## 1.16.3 — 2026-12-03
-
-A VOID is held where it is posted.
-
-- A VOID reaches X only after a person decided it, checked at the moment of posting, so no other path can send
-  one on its own.
+- `odds` had answered "no odds" every time since 2026-11-28: the search ran but listed no pages, and the bot took
+  that for prices from memory. It now tells a search by what came back.
+- A reply asking Grok ("@grok odds" under the bot's answer) is for Grok: the bot stays out of it.
+- Smaller fixes: a VOID reaches X only after a person decided it, checked at the moment of posting; pages are
+  fetched only from public addresses, checked at every redirect.
 
 ## 1.16.2 — 2026-12-03
 
