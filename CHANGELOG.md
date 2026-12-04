@@ -4,6 +4,23 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.0 — 2026-12-03
+
+Reports in PDF are read, and odds answer again.
+
+- A source document in PDF is read like any page. When the contract's own source page has no answer, the bot also
+  reads up to two reports that page links on the same site. A prediction about a Swedish industry report went
+  VOID because its figure sat in such a PDF; it is now a HIT.
+- A report counts on the day it was published, not the year its figures cover: a 2026 report on 2025 taxes is a
+  2026 report.
+- `odds` had answered "no odds" every time since 2026-11-28: the search ran but listed no pages, and the bot took
+  that for prices from memory. An answer is no longer dropped for that.
+- Tagged means answered: a post gets a reply when its author typed `@vaticeno`. The name X puts in front of every
+  reply under the bot's answer is not a tag, so "@grok odds" there is left to Grok.
+- Smaller fixes: a VOID reaches X only after a person decided it, checked at the moment of posting; pages are
+  fetched only from public addresses, in any spelling, checked at every redirect; a PDF that takes too long is
+  stopped, not left reading in the background.
+
 ## 1.16.2 — 2026-12-03
 
 A VOID waits for a person.

@@ -102,6 +102,25 @@ function forModel(text: string): string {
     .trim();
 }
 
+// Tagged means the author typed @vaticeno: X's reply prefix (before display_text_range) is not a tag (owner 2026-12-04).
+// HACK(x): OBSERVED 2026-12-03/04, four replies under our answer kept a typed tag inside display_text_range and the
+// prefix before it. See specs/001-stage0-contract-core/spec.md FR-008a.
+// REVISIT: if a tagged reply goes unanswered with `mention.untagged`, or a reply arrives without the range.
+function taggedUs(mention: Mention, botHandle: string): boolean {
+  const isReply = mention.referenced_tweets?.some(
+    (ref) => ref.type === 'replied_to',
+  );
+  if (isReply && !mention.display_text_range)
+    log('warn', 'reply without display_text_range; whole text read', {
+      event: 'mention.no_text_range',
+      tweet_id: mention.id,
+    });
+  const start = mention.display_text_range?.[0] ?? 0;
+  const typed = Array.from(mention.text).slice(start).join('');
+  const ours = escapeRegExp(botHandle.replace(/^@/, ''));
+  return new RegExp(`(?<![\\w@])@${ours}\\b`, 'i').test(typed);
+}
+
 // Grok's account (@grok), seen in our mentions since 2026-11-19.
 const GROK_USER_ID = '1720665183188922368';
 
@@ -118,14 +137,20 @@ export async function routeMention(
   const body = cleanBody(mention.text);
   const command = resolveCommand(body); // a bare command, matched in code: no model call
 
-  // Tagged means answered (owner 2026-11-26): X can't tell a typed tag from the one it adds, so every mention is.
-  // Grok is the one exception: two bots tagging each other would never stop.
+  // Grok gets no answer even when it tags us: two bots tagging each other would never stop.
   if (mention.author_id === GROK_USER_ID) {
     log('info', 'mention from Grok; no reply', {
       event: 'mention.from_grok',
       tweet_id: mention.id,
     });
     return { action: 'ignored_grok', reply: null };
+  }
+  if (!taggedUs(mention, deps.botHandle)) {
+    log('info', 'not tagged; no reply', {
+      event: 'mention.untagged',
+      tweet_id: mention.id,
+    });
+    return { action: 'ignored_untagged', reply: null };
   }
 
   // "I wager BTC hits 100k" under no claim is a prediction to record, not a request for a wager link.
@@ -149,7 +174,7 @@ export async function routeMention(
   const readAbove = () => (aboveRead ??= postsAbove(deps, repliedTo, quoted));
   let askedModel = false; // one assessment per mention, whichever path asks for it (owner decision 2026-10-07)
 
-  // A reply in a claim's thread is the author's fix (FR-010, no keyword); anyone else is ignored, and a closed
+  // A tagged reply in a claim's thread is the author's fix (FR-010, no keyword); anyone else is ignored, and a closed
   // claim gets the refusal — no model call either way.
   const claim = body ? await claimInThread(deps, mention, repliedTo) : null;
   if (claim) {
@@ -950,12 +975,12 @@ export async function pollMentions(
       )
     ) {
       // already answered (or a post was attempted), or an edit of an answered mention: never again
-    } else if (cap) {
+    } else if (cap && taggedUs(mention, deps.botHandle)) {
       alert('reply.cap_reached', { tweet_id: mention.id, cap }); // before routing: nothing recorded without a reply
     } else {
       let routed: Routed;
       try {
-        // STOP holds in the thread it was said in: a reply there carries our handle without asking (constitution IV).
+        // STOP holds in the thread it was said in until the author tags us elsewhere (constitution IV, 001 FR-008a).
         const stoppedHere =
           !!mention.conversation_id &&
           state.stopped_in[mention.author_id] === mention.conversation_id;

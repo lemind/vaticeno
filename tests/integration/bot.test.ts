@@ -362,6 +362,8 @@ async function bot(
       sha256: 'x',
       simhash: null,
       retrievedAt: NOW,
+      extractor: 'visible-text.v1',
+      documents: [],
     }),
     postReply: async (to, text) => {
       replies.push({ to, text });
@@ -1050,7 +1052,7 @@ describe('selfpromo and quote', () => {
 
 // Tagged means answered (owner 2026-11-26), Grok excepted: two bots tagging each other would never stop.
 describe('every tag is answered', () => {
-  test('a reply in a thread we answered gets its answer, typed tag or not; Grok gets none', async () => {
+  test('a reply in a thread we answered that tags us gets its answer; Grok gets none', async () => {
     const summon = mention('160', '@vaticeno help', { author_id: '400' });
     const grok = mention('161', '@Lemind @vaticeno help', {
       author_id: '1720665183188922368',
@@ -1069,6 +1071,39 @@ describe('every tag is answered', () => {
     assert.deepEqual(
       replies.map((r) => r.to),
       ['160', '162'],
+    );
+  });
+
+  test('only a typed @vaticeno is a tag: "@grok odds", "cc @friend" and a bare reply under our answer get nothing', async () => {
+    const forGrok = mention('163', '@vaticeno @grok odds', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 20],
+    });
+    const forUs = mention('164', '@vaticeno @vaticeno help', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 24],
+    });
+    const ccFriend = mention('165', '@vaticeno help cc @friend', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 25],
+    });
+    const bare = mention('166', '@vaticeno thanks', {
+      author_id: '400',
+      in_reply_to_user_id: BOT,
+      referenced_tweets: [{ type: 'replied_to', id: 'r-160' }],
+      display_text_range: [10, 16],
+    });
+    const { deps, replies } = await bot([[forGrok, forUs, ccFriend, bare]]);
+    await pollMentions(deps, NOW);
+    assert.deepEqual(
+      replies.map((r) => r.to),
+      ['164'],
     );
   });
 });
@@ -2204,29 +2239,21 @@ describe('odds', () => {
     );
   });
 
-  test('prices with no page read are memory: searched again, then no odds', async () => {
-    const calls: string[] = [];
-    const { deps, replies } = await bot([[mention('147', '@vaticeno give odds')]]);
-    answering(deps, async () => {
-      calls.push('search');
-      return {
-        urls: [],
-        text: JSON.stringify({
-          found: true,
-          event: 'Oliveira v Lopes',
-          outcomes: [
-            { name: 'Oliveira', prices: [1.6, 1.67] },
-            { name: 'Lopes', prices: [2.4, 2.3] },
-          ],
-        }),
-      };
-    });
+  test('an answer is not dropped for listing no pages: the answer model never lists them', async () => {
+    const { deps, replies } = await bot([[mention('148', '@vaticeno give odds')]]);
+    answering(deps, async () => ({
+      urls: [],
+      text: JSON.stringify({
+        found: true,
+        event: 'Abu Dhabi Grand Prix',
+        outcomes: [
+          { name: 'Verstappen', prices: [2.5, 2.75] },
+          { name: 'Antonelli', prices: [3, 2.8] },
+        ],
+      }),
+    }));
     await pollMentions(deps, NOW);
-    assert.equal(calls.length, 2, 'the second search, before giving up');
-    assert.equal(
-      replies[0]!.text,
-      'No odds for this one — finished, too far off, or nobody prices it.',
-    );
+    assert.match(replies[0]!.text, /Verstappen/);
   });
 
   test('a live event gets the in-play reply; an upcoming one with no prices is searched once more', async () => {

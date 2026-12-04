@@ -75,9 +75,10 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | Testnet wagers (spec 003): escrow contract on Base Sepolia, source verified; the worker that signs and settles; `wager` on X → one link per claim → a page where your own wallet offers, accepts, pays out or refunds; a browser wager settled and paid out (2026-10-26) | |
 | **Real money (Stage 4)**: contract v2, no fee, in USDC on Base and Arbitrum One and USDT0 on Arbitrum One, sources verified; one worker per market; testnet runs on both networks first; the first real wager paid out (2026-11-06) | Parked: wallet links (one X account, one wallet). **USDT on Tron** ([spec 007](specs/007-usdt-tron/spec.md)): built and proven on Nile, merged switched off (`ENABLE_TRON`), paused before mainnet (2026-11-21); minimum 5 USDT; next, a contract version where users pay every fee, the verdict included (T715–T716) |
 | Verdicts decide on the right event (spec 004): a page must name the event the contract does before it counts, a site speaks through its best page rather than its first, silence proves nothing, and no verdict contradicts its own evidence | |
+| Reports in PDF are read (spec 009): a PDF is judged like a page, and when the contract's own source page has no answer, up to two reports it links on the same site are read too; fetches go only to public addresses | |
 | A verdict that was wrong is corrected (spec 004): the original is never edited, the correction is a separate record posted once in the claim's thread on its own; the Monday recheck writes one when today's rules decide a HIT or MISS differently; a match nobody can place in time is refused rather than recorded | |
 | Local verifier (spec 003): our own model, published on Hugging Face, reads each web verdict's pages in shadow and records what it would conclude; person-confirmed outcomes counted on the status page | Parked: going live saves no paid call |
-| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; prices only from pages the search read, never the model's memory; a card with no fight named gets its main event; each lookup's prices, queries and pages logged | Cost per reply measured after a week (T609a) |
+| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; an answer counts when two bookmakers price it (the search lists no pages, so none is required); a card with no fight named gets its main event; each lookup's prices logged | Cost per reply measured after a week (T609a) |
 | Error tracking, logs and alerts (Sentry, production only); an email when a scheduled job fails, with the reason, and a warning when one finds nothing to do; tests on every pull request | |
 
 ## Commands (on X)
@@ -111,8 +112,8 @@ an event is, where and when, who won) is looked up on the web and answered from 
 answer, it reads further up and looks it up regardless (owner, 2026-11-11). One reply, no links, never a pick
 of its own, and it says it could not confirm something rather than inventing it.
 
-**Tagged means answered** (owner, 2026-11-26): every mention gets one reply in its thread, wherever it is, a reply
-under the bot's own answer included. Only the bot's own posts, reposts and Grok's posts get none.
+**Tagged means answered** (owner, 2026-12-04): a post whose author typed `@vaticeno` gets one reply in its thread.
+The handles X puts in front of a reply are not a tag. The bot's own posts, reposts and Grok's posts get none.
 
 ## Run locally
 

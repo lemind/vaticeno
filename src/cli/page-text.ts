@@ -2,7 +2,7 @@
 // per stdin line, one JSON line per page on stdout. The text goes only down this pipe, never to a file or log.
 import { createInterface } from 'node:readline';
 import { createReplayStore } from '../llm/replay.js';
-import { createPageFetcher, EXTRACTOR_VERSION } from '../resolve/fetch.js';
+import { createPageFetcher } from '../resolve/fetch.js';
 
 const fetchPage = createPageFetcher({ mode: 'live', store: createReplayStore() });
 
@@ -14,7 +14,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const answer = {
       url,
       sha256: page.sha256,
-      extractor: EXTRACTOR_VERSION,
+      extractor: page.extractor,
       text: page.text,
     };
     process.stdout.write(JSON.stringify(answer) + '\n');

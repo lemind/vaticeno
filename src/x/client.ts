@@ -5,7 +5,7 @@ const X_API_BASE = 'https://api.x.com/2';
 // Field names are the long-standing v2 ones. The current docs page shows `post.fields` /
 // `referenced_posts`; if X rejects these, the 400 body names the valid values.
 const MENTION_TWEET_FIELDS =
-  'created_at,conversation_id,author_id,in_reply_to_user_id,referenced_tweets,edit_controls,edit_history_tweet_ids';
+  'created_at,conversation_id,author_id,in_reply_to_user_id,referenced_tweets,edit_controls,edit_history_tweet_ids,display_text_range';
 
 const XUserSchema = z.object({
   id: z.string(),
@@ -32,6 +32,8 @@ const MentionSchema = z.object({
   edit_controls: z
     .object({ editable_until: z.string(), edits_remaining: z.number() })
     .optional(),
+  // Where the typed text starts: the handles before it are X's reply prefix, not tags the author wrote.
+  display_text_range: z.tuple([z.number(), z.number()]).optional(),
 });
 
 const MentionsResponseSchema = z.object({

@@ -1,6 +1,6 @@
 // Verdict replies on X (owner decision 2026-10-04, constitution VI 2.3.0): when a claim gets its final
 // verdict, the bot replies once in the claim's thread, under the author's summon. Never retried.
-import { and, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { ContractSchema } from '../contract/schema.js';
 import { renderStatement } from '../contract/render.js';
 import {
@@ -51,6 +51,9 @@ export async function deliverVerdicts(
         eq(resolutions.reviewStatus, 'final'),
         isNull(claims.verdictReplyAt),
         gt(resolutions.decidedAt, since),
+        // A VOID goes out only once a person decided it, whatever wrote the row (008 FR-801, T805). The resolver sends
+        // every VOID to review first (resolver.ts), so a machine one is a row from before that and is never posted.
+        or(ne(resolutions.outcome, 'void'), eq(resolutions.decidedBy, 'human')),
       ),
     )
     .limit(MAX_PER_RUN);
