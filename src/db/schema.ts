@@ -10,6 +10,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  pgView,
   real,
   text,
   timestamp,
@@ -142,6 +143,8 @@ export const claims = pgTable(
     // The verdict reply on X: marked BEFORE posting, never retried (INIT_SPEC §6.7); the posted id after.
     verdictReplyAt: utc('verdict_reply_at'),
     verdictReplyTweetId: text('verdict_reply_tweet_id'),
+    // Set with verdictReplyAt when the verdict is deliberately not posted (ADR 014): the audit does not count it owed.
+    verdictWithheld: text('verdict_withheld', { enum: ['stopped'] }),
     createdAt: utc('created_at').notNull().defaultNow(),
   },
   (t) => [
@@ -152,6 +155,7 @@ export const claims = pgTable(
       oneOf(t.resolutionMethod, RESOLUTION_METHODS),
     ),
     check('claims_amend_count_check', sql`${t.amendCount} between 0 and 2`),
+    check('claims_verdict_withheld_check', sql`${t.verdictWithheld} in ('stopped')`),
     index('claims_due_idx')
       .on(t.nextCheckAt)
       .where(sql`${t.status} in ('locked', 'resolving')`),
@@ -271,12 +275,31 @@ export const resolutions = pgTable(
       'resolutions_final_complete_check',
       sql`${t.reviewStatus} <> 'final' or (${t.outcome} is not null and ${t.decidedBy} is not null and ${t.decidedAt} is not null)`,
     ),
+    // A final VOID needs a person (008 FR-801). NOT VALID in 0031: rows before 2026-12-03 are kept as published.
+    check(
+      'resolutions_void_needs_human_check',
+      sql`${t.reviewStatus} <> 'final' or ${t.outcome} is distinct from 'void' or ${t.decidedBy} = 'human'`,
+    ),
     check(
       'resolutions_verifier_confidence_check',
       sql`${t.verifierConfidence} is null or ${t.verifierConfidence} between 0 and 1`,
     ),
   ],
 );
+
+// The published verdict: the final resolution, replaced by its correction (drizzle/0031, ADR 013). Every surface
+// that shows, counts or pays on a verdict reads this, never resolutions + corrections itself.
+export const publishedVerdicts = pgView('published_verdicts', {
+  claimId: uuid('claim_id').notNull(),
+  resolutionId: uuid('resolution_id').notNull(),
+  outcome: text('outcome', { enum: OUTCOMES }).notNull(),
+  decidedOutcome: text('decided_outcome', { enum: OUTCOMES }).notNull(),
+  corrected: boolean('corrected').notNull(),
+  decidedBy: text('decided_by', { enum: DECIDED_BY }).notNull(),
+  decidedAt: utc('decided_at').notNull(),
+  voidReason: text('void_reason', { enum: VOID_REASONS }),
+  decidingEvidenceId: uuid('deciding_evidence_id'),
+}).existing();
 
 // A verdict that was wrong is corrected by a new row, never by editing the frozen one (001 FR-035).
 export const corrections = pgTable(

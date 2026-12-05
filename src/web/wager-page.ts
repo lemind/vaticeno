@@ -4,7 +4,13 @@ import { eq } from 'drizzle-orm';
 import { renderStatement } from '../contract/render.js';
 import { ContractSchema } from '../contract/schema.js';
 import type { Db } from '../db/client.js';
-import { claims, corrections, resolutions, settlementOutbox } from '../db/schema.js';
+import {
+  claims,
+  corrections,
+  publishedVerdicts,
+  resolutions,
+  settlementOutbox,
+} from '../db/schema.js';
 import type { WagerNetwork } from '../wager/networks.js';
 import { toTronAddress } from '../wager/tron-address.js';
 import { wagerKind } from '../wager/terms.js';
@@ -44,10 +50,15 @@ export async function wagerPage(
     .limit(1);
   if (!claim?.contract) return null;
   const contract = ContractSchema.parse(claim.contract);
-  const [rows, [resolution], [correction]] = await Promise.all([
+  const [rows, [resolution], [correction], [published]] = await Promise.all([
     db.select().from(settlementOutbox).where(eq(settlementOutbox.claimId, claim.id)),
     db.select().from(resolutions).where(eq(resolutions.claimId, claim.id)).limit(1),
     db.select().from(corrections).where(eq(corrections.claimId, claim.id)).limit(1),
+    db
+      .select()
+      .from(publishedVerdicts)
+      .where(eq(publishedVerdicts.claimId, claim.id))
+      .limit(1),
   ]);
   const withRow = networks.filter((n) => rows.some((row) => row.network === n.key));
   // Real money first: the bot's link names the mainnet, so a plain link opens on it, not on the testnet.
@@ -96,9 +107,8 @@ export async function wagerPage(
     now < outbox.authorizedUntil
       ? outbox.openAuthorization
       : null;
-  const final = resolution?.reviewStatus === 'final' ? resolution : null;
-  // A corrected verdict is what holds now, as on the claim page (001 FR-035).
-  const verdict = correction?.toOutcome ?? final?.outcome ?? null;
+  // The published verdict: a corrected one is what holds now (001 FR-035, ADR 013).
+  const verdict = published?.outcome ?? null;
   // Until the script has read the chain it claims nothing; it replaces this line or hides it (FR-043).
   const opening =
     kind === 'not_locked'

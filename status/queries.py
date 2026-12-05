@@ -75,7 +75,7 @@ def verdict_counts(conn: Connection) -> dict[str, int]:
         conn,
         """
         select coalesce(outcome, 'undecided') as outcome, count(*)::int as n
-        from resolutions where review_status = 'final' group by 1
+        from published_verdicts group by 1
         """,
     )
     return {row["outcome"]: row["n"] for row in rows}

@@ -1,8 +1,8 @@
 // GET / — the public front page: is it running, what version, how many claims and verdicts. Operational
 // detail (spend, which job, verdicts we know are wrong) stays on the private status page (003 FR-004).
-import { count, eq, isNotNull } from 'drizzle-orm';
+import { count, isNotNull } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { claims, jobState, resolutions } from '../db/schema.js';
+import { claims, jobState, publishedVerdicts } from '../db/schema.js';
 import { CHANGELOG_URL, VERSION } from '../version.js';
 import { html, layout, safeHref, utc } from './html.js';
 
@@ -37,10 +37,10 @@ export async function homePage(
     publicHealth(db, now),
     db.select({ n: count() }).from(claims).where(isNotNull(claims.contract)),
     db
-      .select({ outcome: resolutions.outcome, n: count() })
-      .from(resolutions)
-      .where(eq(resolutions.reviewStatus, 'final'))
-      .groupBy(resolutions.outcome),
+      // The published verdicts: a corrected claim counts as what it is now (ADR 013).
+      .select({ outcome: publishedVerdicts.outcome, n: count() })
+      .from(publishedVerdicts)
+      .groupBy(publishedVerdicts.outcome),
   ]);
 
   const claimCount = claimRows[0]?.n ?? 0;
@@ -122,7 +122,9 @@ export async function homePage(
         </tr>
         <tr>
           <td><code>@${handle} odds</code></td>
-          <td>under a post about a match or a race: the bookmakers' odds, as a range</td>
+          <td>
+            under a post about a match or a race: the bookmakers' odds, as a range
+          </td>
         </tr>
         <tr>
           <td><code>@${handle} help</code></td>

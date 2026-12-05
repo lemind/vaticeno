@@ -11,7 +11,7 @@ import { amendClaim, type ClaimDeps, submitClaim } from '../lifecycle/claims.js'
 import type { SourceReader } from '../lifecycle/source-reader.js';
 import { log } from '../log.js';
 import { type Command, commandWordIn, resolveCommand } from './commands.js';
-import { escapeRegExp } from '../commands/parse.js';
+import { escapeRegExp, readPost } from '../lifecycle/post-text.js';
 import { ContractSchema } from '../contract/schema.js';
 import { renderStatement } from '../contract/render.js';
 import { type Intent, type ThreadPost, classifyIntent } from '../llm/intent.js';
@@ -34,7 +34,8 @@ import {
   weightedLength,
   X_MAX_CHARS,
 } from '../replies/templates.js';
-import { type Mention, PostNotSent, XApiError, type XClient } from '../x/client.js';
+import type { Mention, XClient } from '../x/client.js';
+import { postInThread } from './reply.js';
 import { X_POST_READ_USD } from '../x/prices.js';
 
 export type BotDeps = ExtrasDeps &
@@ -79,38 +80,6 @@ const QUOTE_RETRY_MINUTES = [1, 5, 30, 120]; // polls a failing mention is retri
 const POINTS_AT_PARENT =
   /^(this|that|it|this one|that one|above|here|[^\p{L}\p{N}]*)$/iu;
 
-// What the bot reads a mention as: handles off, nothing else. Routing keys on this, so a command, the
-// addressing check and "this" under a post must all see the text they always saw.
-function cleanBody(text: string): string {
-  return text.replace(/@\w+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-// A t.co link, with its query string when the app added one, up to the punctuation that ends the
-// sentence; and the same link when brackets hold nothing else, so no empty pair is left behind.
-const TCO_LINK = /\bhttps?:\/\/t\.co\/\w+(?:\?\S*?)?(?=[\s)\].,!?]|$)/gi;
-const LINK_IN_BRACKETS = /\(\s*https?:\/\/t\.co\/\w+(?:\?\S*?)?\s*\)/gi;
-
-// HACK(x,gemini): OBSERVED 2026-10-17 — X rewrites links as t.co, and a dated result carrying one reads
-// to the normalizer as a news headline, so two real predictions were refused (004 T428). Only the text
-// the model judges is stripped; routing keeps the body as posted.
-// REVISIT: drop this if the normalizer stops treating a bare link as a mark of news.
-// The author's own words keep the handles they typed: a handle names whom a claim is about (004 T439).
-// X's reply prefix (before `typedFrom`) and our own handle are not part of the prediction.
-function forModel(text: string, botHandle: string, typedFrom = 0): string {
-  const ours = new RegExp(
-    `(?<![\\w@])@${escapeRegExp(botHandle.replace(/^@/, ''))}\\b`,
-    'gi',
-  );
-  return Array.from(text)
-    .slice(typedFrom)
-    .join('')
-    .replace(ours, ' ')
-    .replace(LINK_IN_BRACKETS, ' ') // the brackets too, when they held only the link
-    .replace(TCO_LINK, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 // Tagged means the author typed @vaticeno: X's reply prefix (before display_text_range) is not a tag (owner 2026-12-04).
 // HACK(x): OBSERVED 2026-12-03/04, four replies under our answer kept a typed tag inside display_text_range and the
 // prefix before it. See specs/001-stage0-contract-core/spec.md FR-008a.
@@ -143,7 +112,13 @@ export async function routeMention(
     return { action: 'ignored_self', reply: null };
   if (mention.referenced_tweets?.some((ref) => ref.type === 'retweeted'))
     return { action: 'ignored_repost', reply: null };
-  const body = cleanBody(mention.text);
+  // The one reading of this mention: routing keys on `body`, the model reads `forModel` (ADR 012).
+  const reading = readPost(
+    mention.text,
+    mention.display_text_range?.[0],
+    deps.botHandle,
+  );
+  const body = reading.body;
   const command = resolveCommand(body); // a bare command, matched in code: no model call
 
   // Grok gets no answer even when it tags us: two bots tagging each other would never stop.
@@ -195,8 +170,7 @@ export async function routeMention(
       {
         slug: claim.slug,
         authorId: mention.author_id,
-        text: body,
-        posted: mention.text,
+        post: reading,
         now,
         context: own,
       },
@@ -209,8 +183,7 @@ export async function routeMention(
           {
             slug: claim.slug,
             authorId: mention.author_id,
-            text: body,
-            posted: mention.text,
+            post: reading,
             now,
             context,
           },
@@ -262,8 +235,7 @@ export async function routeMention(
     const post = await deps.reader.readVersion(repliedTo);
     // The summon's own words are context for the parent post ("@vaticeno this, by next month").
     const result = await submitClaim(deps, {
-      text: forModel(post.text, deps.botHandle, post.typedFrom),
-      posted: post.text,
+      post: readPost(post.text, post.typedFrom, deps.botHandle),
       context: [body],
       authorId: mention.author_id,
       sourceTweetId: repliedTo,
@@ -294,15 +266,7 @@ export async function routeMention(
   const latest = mention.edit_history_tweet_ids?.at(-1) ?? mention.id;
   const current =
     latest === mention.id
-      ? {
-          versionId: mention.id,
-          text: forModel(
-            mention.text,
-            deps.botHandle,
-            mention.display_text_range?.[0],
-          ),
-          posted: mention.text,
-        }
+      ? { versionId: mention.id, post: reading }
       : await currentVersion(deps, mention.id);
   // An edit of the mention gets a new id: the claim is keyed on the first version, so edits never record twice.
   const original = mention.edit_history_tweet_ids?.[0] ?? mention.id;
@@ -310,8 +274,7 @@ export async function routeMention(
   const context =
     repliedTo || quoted ? (await readAbove()).map((post) => post.text) : [];
   const result = await submitClaim(deps, {
-    text: current.text,
-    posted: current.posted,
+    post: current.post,
     context,
     authorId: mention.author_id,
     sourceTweetId: original,
@@ -328,7 +291,7 @@ export async function routeMention(
     const assessed = await assess(
       deps,
       mention,
-      current.text,
+      current.post.forModel,
       repliedTo,
       now,
       notPrediction
@@ -346,15 +309,11 @@ export async function routeMention(
   };
 }
 
-async function currentVersion(
-  deps: BotDeps,
-  tweetId: string,
-): Promise<{ versionId: string; text: string; posted: string }> {
+async function currentVersion(deps: BotDeps, tweetId: string) {
   const post = await deps.reader.readVersion(tweetId);
   return {
     versionId: post.versionId,
-    text: forModel(post.text, deps.botHandle, post.typedFrom),
-    posted: post.text,
+    post: readPost(post.text, post.typedFrom, deps.botHandle),
   };
 }
 
@@ -407,7 +366,7 @@ async function runCommand(
     const found = await lookUpOdds(deps, {
       prediction,
       conversation: posts.map((post) => `${post.from}: ${post.text}`),
-      request: cleanBody(mention.text),
+      request: readPost(mention.text, 0, deps.botHandle).body,
     });
     await saveCosts(deps, found.costs);
     if (found.outcome === 'odds') return { action: 'odds', reply: found.text };
@@ -1051,12 +1010,14 @@ export async function pollMentions(
           conversation_id: mention.conversation_id,
         });
       }
+      // Only threads the bot answered in: the mention and the reply join the claim's thread (src/bot/reply.ts).
       const replyId = routed.reply
-        ? await sendReply(deps, state, mention, routed.reply, now, routed.onNotSent)
+        ? await sendReply(deps, state, mention, routed.reply, now, {
+            onNotSent: routed.onNotSent,
+            slug: routed.slug ?? undefined,
+          })
         : null;
       if (replyId) replies++;
-      if (routed.slug && replyId)
-        await rememberThread(deps, routed.slug, [mention.id, replyId]); // only threads the bot answered in
       else if (routed.slug && routed.discloses)
         await withholdLock(deps, routed.slug);
     }
@@ -1162,36 +1123,39 @@ async function sendReply(
   mention: Mention,
   text: string,
   now: Date,
-  onNotSent?: () => Promise<void>,
+  opts: { onNotSent?: () => Promise<void>; slug?: string } = {},
 ): Promise<string | null> {
-  state.replied_tweet_ids = [...state.replied_tweet_ids, mention.id].slice(
-    -REPLIED_IDS_KEPT,
-  );
-  state.reply_log = [
-    ...state.reply_log,
-    { author_id: mention.author_id, at: now.toISOString() },
-  ];
-  await writeIngestState(state, deps.statePath);
-  try {
-    const posted = await deps.postReply(mention.id, text);
+  const outcome = await postInThread(deps, {
+    inReplyTo: mention.id,
+    text,
+    authorId: mention.author_id,
+    kind: 'answer',
+    slug: opts.slug,
+    thread: [mention.id],
+    mark: async () => {
+      state.replied_tweet_ids = [...state.replied_tweet_ids, mention.id].slice(
+        -REPLIED_IDS_KEPT,
+      );
+      state.reply_log = [
+        ...state.reply_log,
+        { author_id: mention.author_id, at: now.toISOString() },
+      ];
+      await writeIngestState(state, deps.statePath);
+      return true;
+    },
+  });
+  if ('posted' in outcome) {
     log('info', 'reply posted', {
       event: 'reply.posted',
       tweet_id: mention.id,
-      reply_tweet_id: posted.id,
+      reply_tweet_id: outcome.posted,
       reply_chars: text.length,
     });
-    return posted.id;
-  } catch (error) {
-    // The reply never left the machine (no usable token): the account is failing to post at all, so this
-    // is an alert, not a log line. The claim's lock is withheld below, so nothing locks unseen.
-    if (error instanceof PostNotSent) {
-      alert('reply.not_sent', { tweet_id: mention.id });
-      await onNotSent?.();
-    }
-    const detail = error instanceof XApiError ? { status: error.status } : {};
-    captureError(error, { event: 'reply.failed', tweet_id: mention.id, ...detail });
-    return null;
+    return outcome.posted;
   }
+  // The claim's lock is withheld by the caller, so nothing locks unseen; what routing recorded is undone.
+  if ('notSent' in outcome) await opts.onNotSent?.();
+  return null;
 }
 
 // The 15 minutes cannot start before the author can read the contract (INIT_SPEC §4, §6.6): a draft with
@@ -1207,25 +1171,6 @@ async function withholdLock(deps: BotDeps, slug: string) {
   } catch (error) {
     // Never thrown: the mention is already marked answered, and a throw here would replay it (INIT_SPEC §6.7).
     captureError(error, { event: 'claim.lock_withheld_failed', slug });
-  }
-}
-
-// The mention and the bot's reply join the claim's thread, so a reply under either is a fix, however deep the
-// thread is (the conversation root can be an older, unrelated post).
-async function rememberThread(deps: BotDeps, slug: string, known: string[]) {
-  try {
-    await deps.db
-      .update(claims)
-      .set({
-        threadTweetIds: sql`array(select distinct unnest(${claims.threadTweetIds} || array[${sql.join(
-          known.map((id) => sql`${id}`),
-          sql`, `,
-        )}]::text[]))`,
-      })
-      .where(eq(claims.slug, slug));
-  } catch (error) {
-    // Never thrown: the reply is already posted, and a throw here would replay the mention (INIT_SPEC §6.7).
-    captureError(error, { event: 'thread.save_failed', slug });
   }
 }
 

@@ -4,6 +4,8 @@ import type { ExtrasDeps } from './extras.js';
 import { log } from '../log.js';
 import { createXClient, PostNotSent, postReply, XApiError } from '../x/client.js';
 import { humanDates, weightedLength, X_MAX_CHARS } from '../replies/templates.js';
+import { getLockSql } from '../db/client.js';
+import { withBlockingLock } from '../jobs/lock.js';
 import { getValidAccessToken } from '../x/oauth.js';
 import type { BotDeps } from './mentions.js';
 import { createXSourceReader } from './x-source-reader.js';
@@ -67,12 +69,16 @@ export function buildBotDeps(claimDeps: ExtrasDeps): BotDeps {
 // No token, no request: the live defect of 2026-10-06/07, when the token file became unreadable and every
 // caller treated "never sent" as "may have landed". PostNotSent says it provably did not, so the caller
 // can try again instead of dropping the reply (INIT_SPEC §6.7 only forbids retrying an uncertain post).
+// A refresh waits for any other process's (ADR 014); a lock that cannot be had is also "never sent".
 export async function accessToken(
   creds: Parameters<typeof getValidAccessToken>[0],
   opts?: { forceRefresh: boolean },
 ): Promise<string> {
   try {
-    return await getValidAccessToken(creds, opts);
+    return await getValidAccessToken(creds, {
+      ...opts,
+      lock: (refresh) => withBlockingLock(getLockSql(), 'x-oauth-refresh', refresh),
+    });
   } catch (error) {
     throw new PostNotSent(error);
   }

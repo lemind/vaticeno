@@ -4,13 +4,7 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { renderStatement } from '../contract/render.js';
 import { ContractSchema } from '../contract/schema.js';
 import type { Db } from '../db/client.js';
-import {
-  claims,
-  corrections,
-  positions,
-  resolutions,
-  xHandles,
-} from '../db/schema.js';
+import { claims, positions, publishedVerdicts, xHandles } from '../db/schema.js';
 import { REACHED_LOCK } from '../lifecycle/transitions.js';
 import { html, layout, utc } from './html.js';
 
@@ -23,13 +17,14 @@ export async function authorPage(db: Db, xUserId: string): Promise<string | null
     .select({
       claim: claims,
       position: positions,
-      resolution: resolutions,
-      correction: corrections,
+      published: {
+        outcome: publishedVerdicts.outcome,
+        corrected: publishedVerdicts.corrected,
+      },
     })
     .from(positions)
     .innerJoin(claims, eq(claims.id, positions.claimId))
-    .leftJoin(resolutions, eq(resolutions.claimId, claims.id))
-    .leftJoin(corrections, eq(corrections.claimId, claims.id))
+    .leftJoin(publishedVerdicts, eq(publishedVerdicts.claimId, claims.id))
     .where(and(eq(positions.xUserId, xUserId), isNotNull(claims.contract))) // needs info / rejected: nothing to show
     .orderBy(desc(claims.createdAt))
     .limit(MAX_CLAIMS_SHOWN);
@@ -41,14 +36,12 @@ export async function authorPage(db: Db, xUserId: string): Promise<string | null
   if (shown.length === 0) return null;
 
   const withResult = shown.map((row) => {
-    const final =
-      row.resolution?.reviewStatus === 'final' ? row.resolution.outcome : null;
-    // A corrected verdict counts as what it is now, not as what was first said (001 FR-035).
-    const verdict = final === null ? null : (row.correction?.toOutcome ?? final);
+    // The published verdict: a corrected one counts as what it is now (001 FR-035, ADR 013).
+    const verdict = row.published?.outcome ?? null;
     return {
       ...row,
       verdict,
-      corrected: Boolean(row.correction),
+      corrected: row.published?.corrected ?? false,
       result: derivedResult(verdict, row.position.stance),
     };
   });

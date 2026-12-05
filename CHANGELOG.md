@@ -4,6 +4,23 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.2 — 2026-12-05
+
+The same rule in one place each, after an architecture review of why fixed bugs kept coming back.
+
+- A fix you reply under the bot's answer, and an edit of your post before it locks, are read the way your first post
+  was: the @names you typed kept, the bot's own name and the names X puts in front of a reply dropped, links
+  ignored. Yesterday's change reached only new posts, so "make it @bob's followers" lost @bob.
+- A verdict corrected after its stakes were confirmed, but before it was written to the chain, is not written: the
+  stakes refund at the timeout. Once a verdict is on the chain, a correction does not yet stop its payout (open,
+  see docs/architecture/assessment.md, finding C1).
+- The front page and the Friday record count a corrected verdict as what it is now, as the claim pages already did.
+- A verdict of VOID that no person decided is refused by the database, whatever writes it. (Corrections get the
+  same rule with the on-chain fix that follows.)
+- Smaller fixes: no reply of any kind goes to someone who sent STOP unless they tag the bot again, including the
+  owner's hand re-check; a verdict held back because of STOP no longer raises an "owed" alert every two hours; the
+  bot and the feed jobs never refresh the X login at the same moment.
+
 ## 1.17.1 — 2026-12-05
 
 A prediction about your own account names you.

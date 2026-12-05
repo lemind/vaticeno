@@ -1,7 +1,8 @@
 // The Monday digest and the Friday record post (spec 002 US4, spec 005 US4): read the record, write the text, and
 // post it in the day's one own-post slot. One X post each, no AI call.
 import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
-import { claims, feedPosts, resolutions } from '../db/schema.js';
+import type { Db } from '../db/client.js';
+import { claims, feedPosts, publishedVerdicts } from '../db/schema.js';
 import { log } from '../log.js';
 import { captureError, errorText } from '../observe.js';
 import { X_POST_CREATE_USD } from '../x/prices.js';
@@ -66,7 +67,7 @@ export async function runRecord(
   now: Date,
 ): Promise<RecordRunResult> {
   if (await overSpendCap(deps, now)) return { done: 'cap_reached' };
-  const counts = await weekCounts(deps, now);
+  const counts = await weekCounts(deps.db, now);
   const [last] = await deps.db
     .select({ payload: feedPosts.payload })
     .from(feedPosts)
@@ -78,26 +79,26 @@ export async function runRecord(
   return publish(deps, now, 'record', text, counts);
 }
 
-async function weekCounts(deps: OriginalDeps, now: Date): Promise<WeekCounts> {
+export async function weekCounts(db: Db, now: Date): Promise<WeekCounts> {
   const since = new Date(now.getTime() - WEEK_MS);
   const count = async (where: ReturnType<typeof and>) =>
     (
-      await deps.db
+      await db
         .select({ n: sql<number>`count(*)::int` })
         .from(claims)
         .where(where)
     )[0]?.n ?? 0;
-  const verdicts = await deps.db
-    .select({ outcome: resolutions.outcome, n: sql<number>`count(*)::int` })
-    .from(resolutions)
+  // The week's published verdicts: a corrected claim counts as what it is now (ADR 013).
+  const verdicts = await db
+    .select({ outcome: publishedVerdicts.outcome, n: sql<number>`count(*)::int` })
+    .from(publishedVerdicts)
     .where(
       and(
-        eq(resolutions.reviewStatus, 'final'),
-        gte(resolutions.decidedAt, since),
-        lte(resolutions.decidedAt, now),
+        gte(publishedVerdicts.decidedAt, since),
+        lte(publishedVerdicts.decidedAt, now),
       ),
     )
-    .groupBy(resolutions.outcome);
+    .groupBy(publishedVerdicts.outcome);
   const of = (outcome: string) =>
     verdicts.find((v) => v.outcome === outcome)?.n ?? 0;
   return {

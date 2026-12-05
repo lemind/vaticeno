@@ -374,6 +374,21 @@ def test_a_row_whose_outcome_is_not_the_verdict_is_stopped_not_sent(chain, db):
     assert _row(db["owner"], claim)["state"] == "failed"
 
 
+def test_a_verdict_corrected_after_confirmation_is_never_paid_out_on_the_old_outcome(chain, db):
+    """Spec 010, ADR 013: the row was confirmed as HIT, then a correction made it MISS, the published verdict."""
+    w3 = chain["w3"]
+    claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY)
+    _warp_to(w3, claim["deadline"] + 3600)
+    _final_verdict(db["owner"], claim, "hit")
+    db["owner"].execute("""
+        insert into corrections (claim_id, from_outcome, to_outcome, reason, decided_by)
+        values (%s, 'hit', 'miss', 'the score was 0-1', 'human')
+    """, (claim["id"],))
+    run = run_once(db["worker"], chain["client"], _now(w3))
+    assert (run.failed, run.tx_references) == (1, [])
+    assert _row(db["owner"], claim)["state"] == "failed"
+
+
 def test_it_signs_for_a_claim_judged_by_the_model_too(chain, db):
     w3 = chain["w3"]
     claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY, method="model")

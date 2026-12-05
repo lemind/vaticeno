@@ -218,6 +218,13 @@
       "when": 1792648800000,
       "tag": "0030_tron_costs",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1792735200000,
+      "tag": "0031_published_verdicts",
+      "breakpoints": true
     }
   ]
 }

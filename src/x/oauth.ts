@@ -134,23 +134,33 @@ export async function tokenScopes(path = OAUTH_TOKEN_PATH): Promise<string[]> {
   return (await loadToken(path)).scope?.split(' ').filter(Boolean) ?? [];
 }
 
+// Serializes refreshes across every process that shares the token file (ADR 014).
+export type RefreshLock = <T>(refresh: () => Promise<T>) => Promise<T>;
+
 // Refresh tokens rotate on every use, so the new pair is saved before it is returned.
 // `forceRefresh`: the stored expiry can be wrong (e.g. a console-issued token), so a 401 forces one.
+// `lock`: the service, the feed timers and the CLIs share one rotating token; one refresh at a time, and a process
+// that waited uses the token the other one got instead of spending the old refresh token again (ADR 014).
 export async function getValidAccessToken(
   creds: OAuthClientCredentials,
   {
     forceRefresh = false,
     path = OAUTH_TOKEN_PATH,
-  }: { forceRefresh?: boolean; path?: string } = {},
+    lock = (refresh) => refresh(),
+  }: { forceRefresh?: boolean; path?: string; lock?: RefreshLock } = {},
 ): Promise<string> {
-  const token = await loadToken(path);
-  if (!forceRefresh && Date.parse(token.expires_at) - Date.now() > REFRESH_MARGIN_MS)
-    return token.access_token;
+  const seen = await loadToken(path);
+  if (!forceRefresh && Date.parse(seen.expires_at) - Date.now() > REFRESH_MARGIN_MS)
+    return seen.access_token;
 
-  const refreshed = await requestToken(creds, {
-    grant_type: 'refresh_token',
-    refresh_token: token.refresh_token,
+  return lock(async () => {
+    const token = await loadToken(path); // read again: another process may have refreshed while we waited
+    if (token.access_token !== seen.access_token) return token.access_token;
+    const refreshed = await requestToken(creds, {
+      grant_type: 'refresh_token',
+      refresh_token: token.refresh_token,
+    });
+    await saveToken(refreshed, path);
+    return refreshed.access_token;
   });
-  await saveToken(refreshed, path);
-  return refreshed.access_token;
 }
