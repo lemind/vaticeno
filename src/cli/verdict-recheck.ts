@@ -1,6 +1,8 @@
 // npm run verdict:recheck -- [--slug <slug>] [--days 7] [--rejudge] [--correct "<reason>"] [--post]
 // A correction already written: --slug <slug> --post on its own posts it.
-// A verdict the owner corrects by hand: --correct "<reason>" --outcome hit|miss --deciding-evidence <id>
+// A verdict the owner corrects by hand: --correct "<reason>" --code 1|2|3 --outcome hit|miss|void [--deciding-evidence <id>]
+// Every --correct needs --code, the contract's reason a void of its stakes carries (spec 011 FR-1101): 1 a source
+// corrected its value, 2 our rules decided wrongly, 3 the evidence does not meet the locked contract.
 
 // Re-decides stored evidence (free), or judges the pages again (--rejudge, paid). Correcting and posting
 // are separate flags: a scheduled run never changes a published verdict (001 FR-035).
@@ -28,7 +30,15 @@ await runCli('verdict-recheck', async (config) => {
     now: { type: 'string' },
     outcome: { type: 'string' },
     'deciding-evidence': { type: 'string' },
+    code: { type: 'string' },
   });
+  // Checked before anything is read or paid for: a re-judge without a code would spend and store a run for nothing.
+  const code = values.code === undefined ? undefined : Number(values.code);
+  if (values.correct && code !== 1 && code !== 2 && code !== 3)
+    throw new Error(
+      '--correct needs --code 1|2|3: 1 source value, 2 our rules, 3 evidence fails the contract',
+    );
+  const chainReason = values.correct ? (code as 1 | 2 | 3) : undefined;
   const at = nowFrom(values.now);
   const days = Number(values.days ?? 7);
   if (!Number.isFinite(days) || days <= 0)
@@ -64,16 +74,21 @@ await runCli('verdict-recheck', async (config) => {
   // The owner decides from the evidence already stored: no model call, no re-judge (004 T424).
   if (values.outcome) {
     if (!values.correct) throw new Error('--outcome needs --correct "<reason>"');
-    if (values.outcome !== 'hit' && values.outcome !== 'miss')
-      throw new Error('--outcome is hit or miss');
-    if (!values['deciding-evidence'])
+    if (
+      values.outcome !== 'hit' &&
+      values.outcome !== 'miss' &&
+      values.outcome !== 'void'
+    )
+      throw new Error('--outcome is hit, miss or void');
+    if (values.outcome !== 'void' && !values['deciding-evidence'])
       throw new Error('--deciding-evidence <id> is required: the row that shows it');
     const corrected = await correctByHand(
       db,
       values.slug,
       values.outcome,
-      values['deciding-evidence'],
+      values['deciding-evidence'] ?? null,
       values.correct,
+      chainReason!,
     );
     printJson({ corrected, by: 'human' });
     if (!corrected || !values.post) return;
@@ -102,7 +117,13 @@ await runCli('verdict-recheck', async (config) => {
   if (!check.differs)
     throw new Error('the rules reach the same verdict; nothing to correct');
 
-  const corrected = await writeCorrection(db, values.slug, check, values.correct);
+  const corrected = await writeCorrection(
+    db,
+    values.slug,
+    check,
+    values.correct,
+    chainReason,
+  );
   printJson({ corrected });
   if (!corrected || !values.post) return;
 

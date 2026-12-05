@@ -905,7 +905,7 @@ test('the verdict repost: listed authors only, newest first, one a day, never tw
   const corrected = await verdict('r3', '2027-01-05T00:06:00Z');
   const evidence = await insertEvidence(t.sql, corrected.id, { says: 'hit' });
   await t.sql`insert into resolutions ${t.sql({ claim_id: corrected.id, outcome: 'miss', decided_by: 'evidence', review_status: 'final', decided_at: day.toISOString(), deciding_evidence_id: evidence.id })}`;
-  await t.sql`insert into corrections ${t.sql({ claim_id: corrected.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'r', decided_by: 'evidence' })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: corrected.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'r', chain_reason: 2, decided_by: 'evidence' })}`;
 
   const reposted: string[] = [];
   const deps = contentDeps({

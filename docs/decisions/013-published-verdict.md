@@ -43,7 +43,7 @@ on its own.
 Once the worker has sent `settle()`, the stake is `Settled`, the 72-hour hold runs, and after it `payout()` pays the
 on-chain outcome to whoever calls it, the worker's own `finish_stakes` included. Only `voidStake()` (oracle or
 guardian, inside the hold) stops it. No code sends it, and no alert tells the guardian a staked verdict was
-corrected. This ADR does not close that; see `assessment.md` C1.
+corrected. ADR 015 and spec 011 close it, as far as the contract allows.
 
 ## Alternatives considered
 

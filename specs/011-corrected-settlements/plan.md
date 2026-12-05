@@ -89,14 +89,14 @@ state**.
   - `writeCorrection` takes `chainReason`. The weekly and hourly runs compute it: 2 when the deciding run is the one
     the resolution rests on, or older; 1 when it is a run stored after `decided_at` (a re-judge read the source
     again).
-  - `correctByHand` takes `chainReason` and accepts `outcome` hit, miss or void. A VOID needs a void reason, and is
-    `decided_by = 'human'`.
+  - `correctByHand` takes `chainReason` and accepts `outcome` hit, miss or void. A VOID names no deciding evidence
+    (nothing establishes it), and is `decided_by = 'human'`; its reason text says why.
 - **Hourly check** (`correctStakedInHold`, run in the `resolve` job after confirmation): it re-decides from stored
   evidence, with no paid read, the claims that have a `matched` outbox row and either no `sent_at` or `sent_at`
   within the last 72 hours plus one hour. It writes a correction where the rules now differ. The weekly run is
   unchanged for everything else.
 - **CLI** (`src/cli/verdict-recheck.ts`): `--code 1|2|3` is required with `--correct` and checked at the top, before
-  `--rejudge`'s paid read. `--outcome void --void-reason …` is allowed.
+  `--rejudge`'s paid read. `--outcome void` is allowed, without `--deciding-evidence`.
 - **Second read** (`src/resolve/settlement.ts`): it uses the view's `corrected_by` when the claim was corrected
   (a person's correction is the second look), and `secondReadAgrees` compares with the published outcome, not the
   resolution's.

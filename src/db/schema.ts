@@ -12,6 +12,7 @@ import {
   pgTable,
   pgView,
   real,
+  smallint,
   text,
   timestamp,
   unique,
@@ -299,6 +300,10 @@ export const publishedVerdicts = pgView('published_verdicts', {
   decidedAt: utc('decided_at').notNull(),
   voidReason: text('void_reason', { enum: VOID_REASONS }),
   decidingEvidenceId: uuid('deciding_evidence_id'),
+  // The correction behind it (0032, spec 011): its id, the contract reason code it carries, who decided it.
+  correctionId: uuid('correction_id'),
+  chainReason: smallint('chain_reason'),
+  correctedBy: text('corrected_by', { enum: DECIDED_BY }),
 }).existing();
 
 // A verdict that was wrong is corrected by a new row, never by editing the frozen one (001 FR-035).
@@ -315,6 +320,9 @@ export const corrections = pgTable(
     reason: text('reason').notNull(),
     decidingEvidenceId: uuid('deciding_evidence_id').references(() => evidences.id),
     decidedBy: text('decided_by', { enum: DECIDED_BY }).notNull(),
+    // The contract's reason code a void carries (1 source value, 2 resolver defect, 3 evidence fails the contract).
+    // Required on insert and frozen once set, by triggers in drizzle/0032; null only on rows written before it.
+    chainReason: smallint('chain_reason'),
     // Set before the reply is sent, the id after it: a correction that may have landed is never resent (§6.7).
     postedAt: utc('posted_at'),
     postedTweetId: text('posted_tweet_id'),
@@ -325,6 +333,10 @@ export const corrections = pgTable(
     check('corrections_to_check', oneOf(t.toOutcome, OUTCOMES)),
     check('corrections_changes_check', sql`${t.fromOutcome} <> ${t.toOutcome}`),
     check('corrections_decided_by_check', oneOf(t.decidedBy, DECIDED_BY)),
+    check(
+      'corrections_chain_reason_check',
+      sql`${t.chainReason} is null or ${t.chainReason} between 1 and 3`,
+    ),
   ],
 );
 
@@ -662,4 +674,35 @@ export const outcomeConfirmations = pgTable(
     confirmedAt: utc('confirmed_at').notNull().defaultNow(),
   },
   (t) => [check('outcome_confirmations_outcome_check', oneOf(t.outcome, OUTCOMES))],
+);
+
+// The referee's voids of stakes whose verdict was corrected inside the hold (spec 011, drizzle/0032). Written by the
+// settlement worker only; one per stake per contract.
+export const stakeVoids = pgTable(
+  'stake_voids',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    network: text('network').notNull(),
+    escrow: text('escrow').notNull(),
+    stakeId: text('stake_id').notNull(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => claims.id),
+    correctionId: uuid('correction_id')
+      .notNull()
+      .references(() => corrections.id),
+    chainReason: smallint('chain_reason').notNull(),
+    state: text('state', { enum: ['sending', 'sent', 'late'] })
+      .notNull()
+      .default('sending'),
+    txReferences: text('tx_references')
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    createdAt: utc('created_at').notNull().defaultNow(),
+    finishedAt: utc('finished_at'),
+  },
+  (t) => [unique('stake_voids_stake_unique').on(t.network, t.escrow, t.stakeId)],
 );

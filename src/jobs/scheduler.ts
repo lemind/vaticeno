@@ -6,7 +6,7 @@ import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Sql } from 'postgres';
 import { expireNeedsInfo, expireWithheldDrafts } from '../lifecycle/expire.js';
 import { auditOwedWork } from '../lifecycle/reconcile.js';
-import { correctRecent } from '../resolve/recheck.js';
+import { correctRecent, correctStakedInHold } from '../resolve/recheck.js';
 import { lockDueDrafts } from '../lifecycle/lock.js';
 import type { SourceReader } from '../lifecycle/source-reader.js';
 import type { Db } from '../db/client.js';
@@ -140,9 +140,17 @@ export async function startScheduler(
       withheldDrafts: await expireWithheldDrafts(deps.db, now()),
     }),
     // Stake verdicts are confirmed first, so a verdict written this run gets its second read the next.
+    // Then staked claims in their hold are re-decided from stored evidence (free), so a correction lands while the
+    // referee can still void (spec 011 FR-1103); a failure there never fails the resolver's run.
     resolve: async () => {
       await confirmBeforeResolving(deps, now());
-      return resolveDueClaims(deps, now());
+      const resolved = await resolveDueClaims(deps, now());
+      try {
+        await correctStakedInHold(deps.db, now());
+      } catch (error) {
+        captureError(error, { event: 'recheck.staked_failed' });
+      }
+      return resolved;
     },
     // Verdict replies on X (ENABLE_X): one per final verdict, in the claim's thread; then any correction.
     verdicts: async () =>

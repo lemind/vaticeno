@@ -34,7 +34,8 @@ class Alerts:
             log.info("settle.alert_cleared network=%s alert=%s", network, name)
         self.active = set(conditions)
 
-    def raise_alert(self, event: str, network: str, detail: str) -> None:
+    def raise_alert(self, event: str, network: str, detail: str, key: str | None = None) -> None:
+        """`key`: what the alert is about beyond its network (a stake), so each one is its own Sentry issue."""
         log.warning("%s network=%s %s", event, network, detail)
         if not self.endpoint:
             return
@@ -46,7 +47,7 @@ class Alerts:
             "platform": "python",
             "message": {"formatted": f"{event}: {detail}"},
             "tags": {"event": event, "network": network},
-            "fingerprint": [event, network],
+            "fingerprint": [event, network] + ([key] if key else []),
         }
         envelope = "\n".join([
             json.dumps({"event_id": body["event_id"]}),

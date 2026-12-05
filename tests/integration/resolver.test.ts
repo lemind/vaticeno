@@ -26,6 +26,8 @@ import {
   rejudgeClaim,
   correctByHand,
   writeCorrection,
+  correctStakedInHold,
+  STAKED_REASON,
 } from '../../src/resolve/recheck.js';
 import type { EventIdentity } from '../../src/resolve/relevance.js';
 import { insertClaim, setupTestDb, type TestDb, VALID_CONTRACT } from './helpers.js';
@@ -744,6 +746,7 @@ describe('rechecking a verdict already given (001 FR-035)', () => {
         'hit',
         guardian,
         'every report shows the subject won',
+        2,
       ),
       true,
     );
@@ -762,15 +765,15 @@ describe('rechecking a verdict already given (001 FR-035)', () => {
     assert.equal((await resolutionRow(claim.id))!.outcome, 'miss');
 
     await assert.rejects(
-      correctByHand(t.db, claim.slug, 'miss', guardian, 'same as it stands'),
+      correctByHand(t.db, claim.slug, 'miss', guardian, 'same as it stands', 2),
       /already stands at miss/,
     );
     await assert.rejects(
-      correctByHand(t.db, claim.slug, 'hit', randomUUID(), 'not our row'),
+      correctByHand(t.db, claim.slug, 'hit', randomUUID(), 'not our row', 2),
       /evidence row of this claim/,
     );
     await assert.rejects(
-      correctByHand(t.db, claim.slug, 'hit', guardian, '  '),
+      correctByHand(t.db, claim.slug, 'hit', guardian, '  ', 2),
       /reason is required/,
     );
   });
@@ -833,6 +836,71 @@ describe('rechecking a verdict already given (001 FR-035)', () => {
       'the verdict stays frozen',
     );
     assert.deepEqual(await correctRecent(t.db, AFTER, 7), [], 'never twice');
+  });
+
+  // Spec 011 FR-1101/1103: corrections carry the contract's reason code, and staked claims in their hold are
+  // re-decided hourly so a correction lands while the referee can still void.
+  test('the rules write code 2 from the evidence the verdict rested on; a staked claim in its hold is corrected hourly', async () => {
+    const { claim } = await wrongMiss();
+    await t.sql`insert into settlement_outbox ${t.sql({ claim_id: claim.id, network: '84532', matched: true, outcome: 'miss', state: 'sent', sent_at: '2026-10-06T00:30:00Z' })}`;
+    assert.deepEqual(await correctStakedInHold(t.db, AFTER), [claim.slug]);
+    const [row] =
+      await t.sql`select chain_reason, reason from corrections where claim_id = ${claim.id}`;
+    assert.deepEqual([row!.chain_reason, row!.reason], [2, STAKED_REASON]);
+    assert.deepEqual(await correctStakedInHold(t.db, AFTER), [], 'never twice');
+  });
+
+  test('a staked claim whose hold has passed, or with no matched stake, is left to the weekly run', async () => {
+    const { claim } = await wrongMiss();
+    await t.sql`insert into settlement_outbox ${t.sql({ claim_id: claim.id, network: '84532', matched: true, outcome: 'miss', state: 'sent', sent_at: '2026-10-01T00:00:00Z' })}`;
+    assert.deepEqual(await correctStakedInHold(t.db, AFTER), []);
+    const other = await wrongMiss();
+    await t.sql`insert into settlement_outbox ${t.sql({ claim_id: other.claim.id, network: '84532', matched: false })}`;
+    assert.deepEqual(await correctStakedInHold(t.db, AFTER), []);
+  });
+
+  test('a correction decided from evidence read after the verdict carries code 1: the source changed', async () => {
+    const { claim } = await wrongMiss();
+    // The guardian's report was re-read after the verdict (a re-judge): the newest run decides.
+    const later = '2026-10-06T00:40:00Z';
+    await t.sql`insert into evidences ${t.sql({ claim_id: claim.id, run_at: later, source_kind: 'web', source_name: 'bbc.co.uk', url: 'https://b/1', trust_level: 'established', says: 'hit', basis: 'record', passed: true, gates: JSON.stringify({ final: true, trusted: true, in_window: true, independent: true, quote_found: true }), retrieved_at: later, result_summary: 'City 3-0' })}`;
+    await t.sql`insert into evidences ${t.sql({ claim_id: claim.id, run_at: later, source_kind: 'web', source_name: 'skysports.com', url: 'https://s/1', trust_level: 'established', says: 'hit', basis: 'record', passed: true, gates: JSON.stringify({ final: true, trusted: true, in_window: true, independent: true, quote_found: true }), retrieved_at: later, result_summary: 'City 3-0' })}`;
+    assert.deepEqual(await correctRecent(t.db, AFTER, 7), [claim.slug]);
+    const [row] =
+      await t.sql`select chain_reason from corrections where claim_id = ${claim.id}`;
+    assert.equal(row!.chain_reason, 1);
+  });
+
+  test('a person can correct to VOID, with no deciding evidence; a code is required', async () => {
+    const { claim } = await wrongMiss();
+    await assert.rejects(
+      correctByHand(
+        t.db,
+        claim.slug,
+        'void',
+        null,
+        'the match was abandoned',
+        0 as 2,
+      ),
+      /chain reason code/,
+    );
+    assert.equal(
+      await correctByHand(
+        t.db,
+        claim.slug,
+        'void',
+        null,
+        'the match was abandoned',
+        3,
+      ),
+      true,
+    );
+    const [row] =
+      await t.sql`select to_outcome, decided_by, chain_reason from corrections where claim_id = ${claim.id}`;
+    assert.deepEqual(
+      [row!.to_outcome, row!.decided_by, row!.chain_reason],
+      ['void', 'human', 3],
+    );
   });
 
   // 004 T415a. A free recheck re-reads stored answers, so it can only catch a rule that was wrong. The

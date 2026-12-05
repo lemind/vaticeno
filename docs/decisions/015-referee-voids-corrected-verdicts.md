@@ -1,6 +1,6 @@
 # 015 — The referee voids a verdict corrected inside the hold
 
-**Date**: 2026-12-05 · **Decided by**: review of spec 010 (finding C1), owner to approve · **Status**: proposed ·
+**Date**: 2026-12-05 · **Decided by**: review of spec 010 (finding C1), approved by the owner · **Status**: accepted (owner, 2026-12-05), built in spec 011 ·
 **Relates to**: ADR 013, `docs/settlement-policy.md`, `contracts/src/EscrowV2.sol`, spec 011, spec 007 T715
 
 ## What triggered it

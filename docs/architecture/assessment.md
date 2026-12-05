@@ -130,7 +130,11 @@ changed** by this refactor: recorded as Medium below.
 
 `97ba856`, `449faeb`, `14a3b43`. Per-claim isolation is in place and tested. No action.
 
-### C1. A correction after the verdict is on the chain — Confirmed, open (found in review, 2026-12-05)
+### C1. A correction after the verdict is on the chain — Confirmed; closed by spec 011 (found in review, 2026-12-05)
+
+**Closed** (ADR 015): corrections for claims with stakes in their hold are looked for hourly, and the referee voids
+every affected stake while the hold lasts. Left open on purpose: a void not mined before the hold ends can lose to a
+permissionless `payout()`.
 
 Spec 010 stops a corrected verdict only while its outbox row is `pending`. After the worker sends `settle()`,
 the stake is `Settled`, the 72-hour hold runs, and `payout()` (`contracts/src/EscrowV2.sol`) pays the on-chain

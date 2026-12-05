@@ -504,7 +504,7 @@ describe('the wager page', () => {
     const claim = await insertClaim(t.sql, 'resolved', THREAD);
     const evidence = await insertEvidence(t.sql, claim.id, { says: 'hit' });
     await t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, outcome: 'hit', decided_by: 'evidence', review_status: 'final', decided_at: NOW.toISOString(), deciding_evidence_id: evidence.id })}`;
-    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'the close was misread', decided_by: 'human' })}`;
+    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'the close was misread', chain_reason: 2, decided_by: 'human' })}`;
     const page = (await app().inject(`/claim/${claim.slug}/wager`)).body.replace(
       /\s+/g,
       ' ',

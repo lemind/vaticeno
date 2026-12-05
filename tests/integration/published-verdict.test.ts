@@ -46,6 +46,7 @@ async function correctedClaim() {
     to_outcome: 'miss',
     reason: 'the score was 0-1',
     decided_by: 'human',
+    chain_reason: 2,
   })}`;
   return claim;
 }
@@ -92,6 +93,18 @@ describe('one published verdict on every surface', () => {
   test('settlement confirms the published verdict, not the one it replaced', async () => {
     const claim = await correctedClaim();
     await t.sql`insert into settlement_outbox ${t.sql({ claim_id: claim.id, network: '84532', matched: false })}`;
+    const result = await confirmStakedVerdicts({ db: t.db } as ResolverDeps, NOW);
+    assert.equal(result.confirmed, 1);
+    const [row] =
+      await t.sql`select outcome, state from settlement_outbox where claim_id = ${claim.id}`;
+    assert.deepEqual([row!.outcome, row!.state], ['miss', 'pending']);
+  });
+
+  // Spec 011 FR-1112: with a stake matched, a person's correction is already the second look; no pages are read
+  // again (the deps here could not read any), and the corrected verdict is what settles.
+  test('a person’s correction of a staked claim is the second look: confirmed without a re-read', async () => {
+    const claim = await correctedClaim();
+    await t.sql`insert into settlement_outbox ${t.sql({ claim_id: claim.id, network: '84532', matched: true })}`;
     const result = await confirmStakedVerdicts({ db: t.db } as ResolverDeps, NOW);
     assert.equal(result.confirmed, 1);
     const [row] =

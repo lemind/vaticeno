@@ -37,6 +37,7 @@ export async function confirmStakedVerdicts(
       // The published verdict is what money follows: a correction replaces the decision (ADR 013).
       outcome: publishedVerdicts.outcome,
       decidedBy: publishedVerdicts.decidedBy,
+      correctedBy: publishedVerdicts.correctedBy,
       matched: settlementOutbox.matched,
     })
     .from(settlementOutbox)
@@ -66,10 +67,12 @@ export async function confirmStakedVerdicts(
     // A human's verdict is already the second look; anything else is read again from the source.
     let agrees: boolean;
     try {
+      // A person's decision, or a person's correction, is already the second look (spec 011 FR-1112).
+      const decider = row.correctedBy ?? row.decidedBy;
       agrees =
         !staked ||
-        row.decidedBy === 'human' ||
-        (await secondReadAgrees(deps, row.slug, now));
+        decider === 'human' ||
+        (await secondReadAgrees(deps, row.slug, row.outcome, now));
     } catch (error) {
       // Either way the row stays open and is tried next run, and one bad claim never stops the others.
       // An outage is not a disagreement (INIT_SPEC §6.7); anything else is a defect, and reported as one.
@@ -113,13 +116,20 @@ export async function confirmStakedVerdicts(
   return result;
 }
 
+// The pages read again must reach the published verdict, the corrected one where there is a correction.
 async function secondReadAgrees(
   deps: ResolverDeps,
   slug: string,
+  published: string,
   now: Date,
 ): Promise<boolean> {
   const check = await rejudgeClaim(deps, slug, now);
-  return check !== null && !check.differs && !check.unsettled;
+  return (
+    check !== null &&
+    !check.unsettled &&
+    check.now.kind === 'final' &&
+    check.now.outcome === published
+  );
 }
 
 // The confirm step never blocks the resolver: a failure here is reported and every other verdict is still

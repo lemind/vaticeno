@@ -155,7 +155,19 @@ export async function claimPage(
                       <dd>
                         ${utc(correction.createdAt)} — was
                         ${correction.fromOutcome.toUpperCase()}: ${correction.reason}
-                      </dd>`
+                      </dd>
+                      ${
+                        correction.chainReason
+                          ? html`<dt>On chain</dt>
+                              <dd>
+                                Stakes still in their hold are voided with reason
+                                ${correction.chainReason}
+                                (${CHAIN_REASON_WORDS[correction.chainReason] ?? ''});
+                                the reference is keccak-256 of
+                                <code>correction:${correction.id}</code>
+                              </dd>`
+                          : ''
+                      }`
                   : ''
               }
               <dt>Decided by</dt>
@@ -231,6 +243,13 @@ export async function claimPage(
   `;
   return layout(`#${claim.slug}`, body);
 }
+
+// The contract's void reason codes (EscrowV2.voidStake, spec 011).
+const CHAIN_REASON_WORDS: Record<number, string> = {
+  1: 'a source corrected its value',
+  2: 'our rules decided wrongly',
+  3: 'the evidence does not meet the contract',
+};
 
 const DECIDED_WORDS: Record<string, string> = {
   evidence: 'the evidence (rules in code)',

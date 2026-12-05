@@ -16,6 +16,7 @@ from web3.exceptions import TransactionNotFound
 
 # Escrow.Outcome and Escrow.State, in the contract's own order.
 OUTCOMES = {"hit": 1, "miss": 2, "void": 3}
+OUTCOME_NAMES = ["none", "hit", "miss", "void"]
 STATES = ["None", "Open", "Matched", "Settled", "Paid", "Voided", "Refunded", "Expired"]
 # A stake in one of these has had its verdict already, or never needed one.
 SETTLED_STATES = {"Settled", "Paid", "Voided", "Refunded"}
@@ -56,6 +57,10 @@ ESCROW_ABI = [
     {"type": "function", "name": "settle", "stateMutability": "nonpayable",
      "inputs": [{"name": "id", "type": "uint256"}, {"name": "outcome", "type": "uint8"},
                 {"name": "evidenceRef", "type": "bytes32"}], "outputs": []},
+    # A verdict corrected inside the hold: the referee refunds both sides (spec 011, ADR 015).
+    {"type": "function", "name": "voidStake", "stateMutability": "nonpayable",
+     "inputs": [{"name": "id", "type": "uint256"}, {"name": "reasonCode", "type": "uint8"},
+                {"name": "evidenceRef", "type": "bytes32"}], "outputs": []},
 ]
 
 
@@ -86,6 +91,12 @@ def evidence_ref(resolution_id: str) -> bytes:
     return Web3.keccak(text=resolution_id)
 
 
+def correction_ref(correction_id: str) -> bytes:
+    """What a void records as its evidence: the hash of "correction:" and the correction row's id (spec 011). The claim
+    page prints that text, so anyone can match the Voided event to the correction."""
+    return Web3.keccak(text=f"correction:{correction_id}")
+
+
 @dataclass(frozen=True)
 class Stake:
     id: int
@@ -94,6 +105,7 @@ class Stake:
     state: str
     offer_expiry: int = 0
     settled_at: int = 0
+    outcome: str = "none"  # the verdict the chain holds: none, hit, miss or void
 
 
 class Escrow:
@@ -158,7 +170,32 @@ class Escrow:
     def stake(self, stake_id: int) -> Stake:
         row = self.contract.functions.stakes(stake_id).call()
         return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]))
+                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+
+    def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
+        """Void one settled stake inside its hold, refunding both sides (spec 011). Asked first and sent only if the
+        contract would accept it; None when it would not (the hold ended, someone voided first)."""
+        if self.w3.eth.chain_id != self.chain_id:
+            raise ChainMismatch("the chain changed under the worker")
+        current = self.stake(stake.id)
+        if current.state != "Settled" or current.claim_hash != stake.claim_hash:
+            raise ChainMismatch(f"stake {stake.id} is {current.state}, not the settled stake that was read")
+        fn = self.contract.functions.voidStake(stake.id, code, evidence)
+        try:
+            fn.call({"from": self.account.address})
+        except Exception:  # noqa: BLE001 — any refusal means: not now; the caller reads the stake again
+            return None
+        tx = fn.build_transaction({"from": self.account.address, "nonce": self._nonce(), "chainId": self.chain_id})
+        if Web3.to_checksum_address(tx["to"]) != self.address:
+            raise ChainMismatch("the transaction is not addressed to the escrow")
+        tx_hash = self.w3.eth.send_raw_transaction(self.account.sign_transaction(tx).raw_transaction)
+        self._next_nonce = tx["nonce"] + 1
+        return "0x" + tx_hash.hex().removeprefix("0x")
+
+    @property
+    def ledger_address(self) -> str:
+        """The contract as the void ledger names it: a market's contract can be replaced, and stake ids restart."""
+        return self.address.lower()
 
     def send_settle(self, stake: Stake, outcome: str, evidence: bytes) -> str:
         """Send the settlement of one stake and return its hash at once; `wait_mined` confirms it. The worker

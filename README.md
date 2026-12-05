@@ -50,6 +50,8 @@ contract and offers:
 | USDT (USDT0) on Arbitrum One | [0x0F74…0091](https://arbiscan.io/address/0x0F740cFab0F4Bf6A50aA6DA7a8223cDc55560091) |
 | VTS on Base Sepolia (testnet, worth nothing) | the Stage 2 contract |
 
+A verdict corrected while its stakes are in their 72-hour hold is voided on the chain: both sides get their stake
+back ([ADR 015](docs/decisions/015-referee-voids-corrected-verdicts.md)). After the hold the chain's outcome is final.
 The first real-money wager settled MISS and paid out on 2026-11-06, from the first Base contract
 ([0x9E95…62E6](https://basescan.org/address/0x9E95688b38b49a816284Dce2a4a58a4bCb2962E6)), which now only runs
 down. A claim locked before its market was switched on has no settlement row there and can't be wagered.
