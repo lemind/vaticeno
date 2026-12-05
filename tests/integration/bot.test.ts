@@ -710,6 +710,30 @@ describe('sports matches', () => {
     );
   });
 
+  test('the model reads the handles the author typed, not ours or the reply prefix (004 T439)', async () => {
+    const m = mention('330', '@carol @vaticeno @bob gets 1M views by 2026-12-31', {
+      conversation_id: 'conv330',
+      referenced_tweets: [{ type: 'replied_to', id: '329' }],
+      display_text_range: [7, 49],
+    });
+    const { deps } = await bot([[m]]);
+    const texts: string[] = [];
+    const llmSpy = deps.llm as unknown as {
+      generateJson: (args: {
+        input: string;
+        instructionVersion: string;
+      }) => Promise<unknown>;
+    };
+    const inner = llmSpy.generateJson;
+    llmSpy.generateJson = async (args) => {
+      if (args.instructionVersion.startsWith('normalize'))
+        texts.push((JSON.parse(args.input) as { text: string }).text);
+      return inner(args);
+    };
+    await pollMentions(deps, NOW);
+    assert.equal(texts[0], '@bob gets 1M views by 2026-12-31');
+  });
+
   test('a prediction that stands on its own costs no conversation read', async () => {
     const m = mention(
       '310',

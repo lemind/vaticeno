@@ -104,6 +104,7 @@ export async function evaluateClaimText(
   posted = text, // `text` has its handles stripped for the model; the follower account is named by one
   fixing = false, // a fix to the author's own claim, which `context` holds
 ): Promise<Evaluation> {
+  const authorHandle = authorId ? await cachedHandle(deps.db, authorId) : undefined;
   const proposed = await proposeContract(
     deps.llm,
     deps.normalizerModel,
@@ -112,7 +113,7 @@ export async function evaluateClaimText(
     undefined,
     context,
     fixing,
-    authorId ? await cachedHandle(deps.db, authorId) : undefined,
+    authorHandle,
   );
   costs.push(...proposed.costs);
   if (proposed.kind === 'malformed') {
@@ -150,6 +151,7 @@ export async function evaluateClaimText(
           posted,
           authorId,
           costs,
+          authorHandle,
         )
       : checked.contract;
     decision =
@@ -277,6 +279,7 @@ export async function submitClaim(
           input.text,
           input.now,
           costs,
+          input.authorId,
         ),
       };
     });
@@ -753,6 +756,7 @@ async function replyFor(
   text: string,
   now: Date,
   costs: CallCost[],
+  authorId: string,
 ): Promise<string> {
   if (decision.outcome === 'recorded')
     return recordedReply(slug, renderStatement(decision.contract));
@@ -762,6 +766,7 @@ async function replyFor(
     proposal: decision.proposal,
     explanation: decision.explanation,
     now,
+    authorHandle: await cachedHandle(deps.db, authorId),
   });
   costs.push(...built.costs);
   return built.reply;

@@ -4,7 +4,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-export type SourceVersion = { versionId: string; text: string };
+// typedFrom: where the author's own text starts, after X's reply prefix (display_text_range[0]).
+export type SourceVersion = { versionId: string; text: string; typedFrom?: number };
 
 export interface SourceReader {
   readVersion(tweetId: string): Promise<SourceVersion>;
@@ -16,7 +17,10 @@ export const SIMULATED_POSTS_FILE = '.state/stage0-posts.json';
 export function createFileSourceReader(path: string = SIMULATED_POSTS_FILE) {
   async function load(): Promise<Record<string, SourceVersion>> {
     try {
-      return JSON.parse(await readFile(path, 'utf8')) as Record<string, SourceVersion>;
+      return JSON.parse(await readFile(path, 'utf8')) as Record<
+        string,
+        SourceVersion
+      >;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; // no posts simulated yet
       throw error;
@@ -26,7 +30,10 @@ export function createFileSourceReader(path: string = SIMULATED_POSTS_FILE) {
   return {
     async readVersion(tweetId: string): Promise<SourceVersion> {
       const post = (await load())[tweetId];
-      if (!post) throw new Error(`no simulated post ${tweetId} (create it with claim:submit)`);
+      if (!post)
+        throw new Error(
+          `no simulated post ${tweetId} (create it with claim:submit)`,
+        );
       return post;
     },
     async write(tweetId: string, version: SourceVersion): Promise<void> {

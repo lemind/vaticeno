@@ -10,6 +10,8 @@ A prediction about your own account names you.
 
 - "I'll reach 1,068 subscribers" was recorded as "author's X account reaches…". The bot now knows who posted and
   writes your handle, for any kind of count, not only followers.
+- The bot now reads the @names you type in a prediction, so "@bob gets 1M views" is about @bob. It used to drop
+  every @name before reading. It still ignores its own name and the names X puts in front of a reply.
 
 ## 1.17.0 — 2026-12-03
 

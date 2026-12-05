@@ -9,7 +9,11 @@ export function createXSourceReader(x: XClient): SourceReader {
       const post = await x.getTweet(tweetId);
       const latest = post.edit_history_tweet_ids?.at(-1) ?? post.id;
       const current = latest === post.id ? post : await x.getTweet(latest);
-      return { versionId: latest, text: current.text };
+      return {
+        versionId: latest,
+        text: current.text,
+        typedFrom: current.display_text_range?.[0],
+      };
     },
   };
 }
