@@ -147,18 +147,19 @@ def sign_authorizations(conn: psycopg.Connection, escrow: Escrow, now: datetime,
 
 
 def settle_confirmed(conn: psycopg.Connection, escrow: Escrow, now: datetime, run: Run) -> None:
-    """Rows whose verdict Node has confirmed. The verdict is read from its own table, never from the row."""
+    """Rows whose verdict Node has confirmed. The verdict is the published one (a correction replaces the decision,
+    ADR 013), read from its own view, never from the row."""
     rows = _rows(conn, """
         select o.id, o.outcome, o.tx_references, c.slug, c.deadline_at,
-               r.id::text as resolution_id, r.outcome as verdict, r.review_status
+               v.resolution_id::text as resolution_id, v.outcome as verdict
         from settlement_outbox o
         join claims c on c.id = o.claim_id
-        left join resolutions r on r.claim_id = o.claim_id
+        left join published_verdicts v on v.claim_id = o.claim_id
         where o.network = %s and o.state = 'pending'
     """, (escrow.network,))
     for row in rows:
-        # A row is not an instruction: an outcome that is not the final verdict stops here (FR-028a).
-        if row["review_status"] != "final" or row["verdict"] != row["outcome"]:
+        # A row is not an instruction: an outcome that is not the published verdict stops here (FR-028a).
+        if row["verdict"] is None or row["verdict"] != row["outcome"]:
             _finish(conn, row["id"], "failed", "the row's outcome is not the final verdict")
             log.error("settle.mismatch slug=%s row=%s verdict=%s", row["slug"], row["outcome"], row["verdict"])
             run.failed += 1

@@ -282,6 +282,7 @@ verifier/     the local verifier (Python): eval and training (offline), serve (t
 tests/        database tests against real Postgres
 deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts
 specs/        what we build and why (spec, plan, tasks)
+docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010)
 ```
 
 Code follows a light "pure core, I/O at the edges" structure — see
@@ -294,5 +295,5 @@ Fastify (server-rendered pages; one browser script, for the wallet) · node-cron
 the feed's on systemd timers).
 Python 3.12 · FastAPI + Jinja2 (the status page) · ONNX Runtime on Cloud Run (the verifier; trained
 with PyTorch and Transformers on Colab). Solidity + Foundry on Base and Arbitrum One, Tron's solc and tronpy for Tron (the escrows,
-[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis and RabbitMQ, each when its
-trigger is measured ([decision 003](docs/decisions/003-redis-and-rabbitmq.md)).
+[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis, RabbitMQ and WebSocket, allowed
+without a measured trigger since 2026-12-02 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md)).

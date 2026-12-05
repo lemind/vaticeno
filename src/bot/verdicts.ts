@@ -3,13 +3,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { ContractSchema } from '../contract/schema.js';
 import { renderStatement } from '../contract/render.js';
-import {
-  claims,
-  corrections,
-  evidences,
-  optOuts,
-  resolutions,
-} from '../db/schema.js';
+import { claims, corrections, evidences, resolutions } from '../db/schema.js';
 import { log } from '../log.js';
 import { alert, captureError } from '../observe.js';
 import {
@@ -19,8 +13,8 @@ import {
   X_MAX_CHARS,
 } from '../replies/templates.js';
 import type { LockResult } from '../lifecycle/lock.js';
-import { PostNotSent } from '../x/client.js';
 import type { BotDeps } from './mentions.js';
+import { postInThread } from './reply.js';
 
 const RECENT_MS = 7 * 24 * 3_600_000; // older verdicts (e.g. before this shipped) are not posted
 const MAX_PER_RUN = 20;
@@ -76,64 +70,70 @@ export async function deliverVerdicts(
       alert('verdict.cap_reached', { cap: MAX_PER_DAY });
       break;
     }
-    let text: string | null = null;
+    let text: string;
     try {
-      const stopped = await deps.db
-        .select({ id: optOuts.xUserId })
-        .from(optOuts)
-        .where(eq(optOuts.xUserId, claim.authorId))
-        .limit(1);
-      if (stopped.length === 0) text = await verdictText(deps, claim); // built before the mark: a bad text is retried next run
+      text = await verdictText(deps, claim); // built before the mark: a bad text is retried next run
     } catch (error) {
       captureError(error, { event: 'verdict.text_failed', slug: claim.slug });
       continue;
     }
     // Marked before posting, guarded on "not yet": a crash or a failed post never sends a second verdict.
-    const marked = await deps.db
-      .update(claims)
-      .set({ verdictReplyAt: now })
-      .where(and(eq(claims.id, claim.id), isNull(claims.verdictReplyAt)))
-      .returning({ id: claims.id });
-    if (marked.length === 0) continue;
-    if (!text) {
-      log('info', 'verdict not posted: author sent STOP', {
-        event: 'verdict.opted_out',
+    const markVerdict = async (withheld?: 'stopped') =>
+      (
+        await deps.db
+          .update(claims)
+          .set({ verdictReplyAt: now, verdictWithheld: withheld ?? null })
+          .where(and(eq(claims.id, claim.id), isNull(claims.verdictReplyAt)))
+          .returning({ id: claims.id })
+      ).length > 0;
+    let outcome;
+    try {
+      outcome = await postInThread(deps, {
+        inReplyTo: claim.summonTweetId,
+        text,
+        authorId: claim.authorId,
+        kind: 'notice',
+        label: 'verdict',
+        // The verdict joins the thread: a reply under it gets the closed-claim refusal, not a new claim.
         slug: claim.slug,
+        mark: () => markVerdict(),
       });
+    } catch (error) {
+      captureError(error, { event: 'verdict.gate_failed', slug: claim.slug }); // the STOP check or the mark
+      continue;
+    }
+    if ('suppressed' in outcome) {
+      // A verdict withheld for STOP is marked as such, so the owed-work audit never calls it owed (ADR 014).
+      if (outcome.suppressed === 'stopped' && (await markVerdict('stopped')))
+        log('info', 'verdict not posted: author sent STOP', {
+          event: 'verdict.opted_out',
+          slug: claim.slug,
+        });
       continue;
     }
     perAuthor.set(claim.authorId, authorCount + 1);
-    try {
-      const reply = await deps.postReply(claim.summonTweetId, text);
-      // The verdict joins the thread: a reply under it gets the closed-claim refusal, not a new claim.
+    if ('posted' in outcome) {
       await deps.db
         .update(claims)
-        .set({
-          verdictReplyTweetId: reply.id,
-          threadTweetIds: sql`array_append(${claims.threadTweetIds}, ${reply.id}::text)`,
-        })
+        .set({ verdictReplyTweetId: outcome.posted })
         .where(eq(claims.id, claim.id));
       log('info', 'verdict posted', {
         event: 'verdict.posted',
         slug: claim.slug,
         outcome: claim.outcome,
-        reply_tweet_id: reply.id,
+        reply_tweet_id: outcome.posted,
       });
       posted++;
-    } catch (error) {
-      if (error instanceof PostNotSent) {
-        // Nothing reached X, so the mark comes off and the next run posts it. Without this a token or
-        // permission fault loses the verdict for good — exactly what happened on 2026-10-07 at 00:05.
-        await deps.db
-          .update(claims)
-          .set({ verdictReplyAt: null })
-          .where(and(eq(claims.id, claim.id), isNull(claims.verdictReplyTweetId)));
-        alert('verdict.not_sent', { slug: claim.slug }); // loud: the whole account is failing to post
-        captureError(error, { event: 'verdict.not_sent', slug: claim.slug }); // and the cause, with its stack
-        break; // the next claim would fail the same way
-      }
-      captureError(error, { event: 'verdict.failed', slug: claim.slug }); // not retried: it may have landed
+    } else if ('notSent' in outcome) {
+      // Nothing reached X, so the mark comes off and the next run posts it. Without this a token or
+      // permission fault loses the verdict for good — exactly what happened on 2026-10-07 at 00:05.
+      await deps.db
+        .update(claims)
+        .set({ verdictReplyAt: null })
+        .where(and(eq(claims.id, claim.id), isNull(claims.verdictReplyTweetId)));
+      break; // the next claim would fail the same way
     }
+    // uncertain: not retried, it may have landed (the gate reported it)
   }
   return { posted };
 }
@@ -240,28 +240,24 @@ export async function postLockReplies(
     perAuthor.set(result.authorId, authorCount + 1);
     posted++;
     try {
-      const stopped = await deps.db
-        .select({ id: optOuts.xUserId })
-        .from(optOuts)
-        .where(eq(optOuts.xUserId, result.authorId))
-        .limit(1);
-      if (stopped.length > 0) continue;
-      const reply = await deps.postReply(result.summonTweetId, result.reply);
       // Joins the claim's thread: a reply under [AMENDED] is a fix, under [EXPIRED] the closed-claim refusal.
-      await deps.db
-        .update(claims)
-        .set({
-          threadTweetIds: sql`array_append(${claims.threadTweetIds}, ${reply.id}::text)`,
-        })
-        .where(eq(claims.slug, result.slug));
-      log('info', 'lock reply posted', {
-        event: 'lock.reply_posted',
+      const outcome = await postInThread(deps, {
+        inReplyTo: result.summonTweetId,
+        text: result.reply,
+        authorId: result.authorId,
+        kind: 'notice',
+        label: 'lock',
         slug: result.slug,
-        outcome: result.outcome,
-        reply_tweet_id: reply.id,
       });
+      if ('posted' in outcome)
+        log('info', 'lock reply posted', {
+          event: 'lock.reply_posted',
+          slug: result.slug,
+          outcome: result.outcome,
+          reply_tweet_id: outcome.posted,
+        });
     } catch (error) {
-      captureError(error, { event: 'lock.reply_failed', slug: result.slug });
+      captureError(error, { event: 'lock.reply_failed', slug: result.slug }); // the STOP check failed
     }
   }
 }
@@ -314,12 +310,6 @@ export async function postCorrection(
     .where(eq(claims.slug, slug))
     .limit(1);
   if (!row || row.sent) return { posted: null };
-  const stopped = await deps.db
-    .select({ id: optOuts.xUserId })
-    .from(optOuts)
-    .where(eq(optOuts.xUserId, row.authorId))
-    .limit(1);
-  if (stopped.length > 0 || !deps.allowAuthor(row.authorId)) return { posted: null };
 
   const contract = ContractSchema.parse(row.contract);
   const [evidence] = row.evidenceId
@@ -349,49 +339,48 @@ export async function postCorrection(
       ? head + shown
       : assertReplyFits(head);
 
-  // Marked before posting, guarded on "not yet": the same rule a verdict reply follows (deliverVerdicts).
-  const marked = await deps.db
-    .update(corrections)
-    .set({ postedAt: now })
-    .where(and(eq(corrections.claimId, row.claimId), isNull(corrections.postedAt)))
-    .returning({ id: corrections.id });
-  if (marked.length === 0) return { posted: null };
-  try {
-    const reply = await deps.postReply(row.summon, text);
+  const outcome = await postInThread(deps, {
+    inReplyTo: row.summon,
+    text,
+    authorId: row.authorId,
+    kind: 'notice',
+    label: 'correction',
+    // The correction joins the claim's thread, so a reply under it arrives with the claim in hand.
+    slug,
+    // Marked before posting, guarded on "not yet": the same rule a verdict reply follows (deliverVerdicts).
+    mark: async () =>
+      (
+        await deps.db
+          .update(corrections)
+          .set({ postedAt: now })
+          .where(
+            and(eq(corrections.claimId, row.claimId), isNull(corrections.postedAt)),
+          )
+          .returning({ id: corrections.id })
+      ).length > 0,
+  });
+  if ('posted' in outcome) {
     await deps.db
       .update(corrections)
-      .set({ postedTweetId: reply.id })
+      .set({ postedTweetId: outcome.posted })
       .where(eq(corrections.claimId, row.claimId));
-    // The correction joins the claim's thread, so a reply under it arrives with the claim in hand.
-    await deps.db
-      .update(claims)
-      .set({
-        threadTweetIds: sql`array_append(${claims.threadTweetIds}, ${reply.id}::text)`,
-      })
-      .where(eq(claims.id, row.claimId));
     log('info', 'correction posted', {
       event: 'verdict.corrected_posted',
       slug,
       from: row.from,
       to: row.to,
-      reply_tweet_id: reply.id,
+      reply_tweet_id: outcome.posted,
     });
-    return { posted: reply.id };
-  } catch (error) {
-    // Nothing reached X: the mark comes off and the command can be run again. Any other failure may have
-    // landed, so the mark stays and it is never retried (§6.7).
-    if (error instanceof PostNotSent) {
-      await deps.db
-        .update(corrections)
-        .set({ postedAt: null })
-        .where(
-          and(
-            eq(corrections.claimId, row.claimId),
-            isNull(corrections.postedTweetId),
-          ),
-        );
-    }
-    captureError(error, { event: 'verdict.correction_failed', slug });
-    return { posted: null };
+    return { posted: outcome.posted };
   }
+  // Nothing reached X: the mark comes off and the command can be run again. Any other failure may have
+  // landed, so the mark stays and it is never retried (§6.7).
+  if ('notSent' in outcome)
+    await deps.db
+      .update(corrections)
+      .set({ postedAt: null })
+      .where(
+        and(eq(corrections.claimId, row.claimId), isNull(corrections.postedTweetId)),
+      );
+  return { posted: null };
 }

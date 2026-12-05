@@ -5,7 +5,7 @@ import type { Coinbase } from '../../src/feeds/coinbase.js';
 import { type ClaimDeps, submitClaim } from '../../src/lifecycle/claims.js';
 import type { LlmClient } from '../../src/llm/client.js';
 import { NORMALIZE_VERSION } from '../../src/llm/normalize.js';
-import { setupTestDb, type TestDb, VALID_CONTRACT } from './helpers.js';
+import { setupTestDb, type TestDb, VALID_CONTRACT, asPost } from './helpers.js';
 
 let t: TestDb;
 before(async () => {
@@ -69,7 +69,7 @@ function stubDeps(proposal: Partial<Proposal>, productStatus = 'online') {
 }
 
 const input = (post = '9001') => ({
-  text: POST_TEXT,
+  post: asPost(POST_TEXT),
   authorId: '200',
   sourceTweetId: post,
   summonTweetId: `${post}-s`,

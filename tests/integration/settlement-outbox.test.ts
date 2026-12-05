@@ -17,7 +17,13 @@ import {
   confirmBeforeResolving,
   confirmStakedVerdicts,
 } from '../../src/resolve/settlement.js';
-import { insertClaim, setupTestDb, type TestDb, VALID_CONTRACT } from './helpers.js';
+import {
+  insertClaim,
+  insertLegacyResolution,
+  setupTestDb,
+  type TestDb,
+  VALID_CONTRACT,
+} from './helpers.js';
 
 let t: TestDb;
 before(async () => {
@@ -293,14 +299,14 @@ describe('when a verdict may move a stake (T332, T332a, T336)', () => {
       lock_at: LOCK,
     });
     await t.sql`insert into settlement_outbox ${t.sql({ claim_id: broken.id, network: '84532' })}`;
-    await t.sql`insert into resolutions ${t.sql({
+    await insertLegacyResolution(t.sql, {
       claim_id: broken.id,
       outcome: 'void',
       void_reason: 'unresolvable',
       decided_by: 'evidence',
       review_status: 'final',
       decided_at: AFTER.toISOString(),
-    })}`;
+    });
 
     const { deps } = resolverDeps(ABOVE);
     const result = await confirmStakedVerdicts(deps, NEXT_HOUR);

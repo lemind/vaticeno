@@ -17,6 +17,7 @@ import {
 } from './claims.js';
 import type { CallCost } from '../llm/client.js';
 import type { SourceReader } from './source-reader.js';
+import { readPost } from './post-text.js';
 import { X_POST_READ_USD } from '../x/prices.js';
 
 const MAX_DRAFTS_PER_RUN = 100;
@@ -151,7 +152,15 @@ async function lockDraft(
     db,
     claim.id,
     costs,
-    () => evaluateClaimText(deps, post.text, now, costs, [], claim.authorXUserId),
+    () =>
+      evaluateClaimText(
+        deps,
+        readPost(post.text, post.typedFrom, deps.botHandle ?? 'vaticeno'), // as the original was read (ADR 012)
+        now,
+        costs,
+        [],
+        claim.authorXUserId,
+      ),
   );
   if (decision.outcome !== 'recorded') {
     await recordCosts(
