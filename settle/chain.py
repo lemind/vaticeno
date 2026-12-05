@@ -177,20 +177,13 @@ class Escrow:
         contract would accept it; None when it would not (the hold ended, someone voided first)."""
         if self.w3.eth.chain_id != self.chain_id:
             raise ChainMismatch("the chain changed under the worker")
-        current = self.stake(stake.id)
-        if current.state != "Settled" or current.claim_hash != stake.claim_hash:
-            raise ChainMismatch(f"stake {stake.id} is {current.state}, not the settled stake that was read")
+        # The simulation refuses a stake no longer Settled or past its hold, so no separate re-read is needed.
         fn = self.contract.functions.voidStake(stake.id, code, evidence)
         try:
             fn.call({"from": self.account.address})
         except Exception:  # noqa: BLE001 — any refusal means: not now; the caller reads the stake again
             return None
-        tx = fn.build_transaction({"from": self.account.address, "nonce": self._nonce(), "chainId": self.chain_id})
-        if Web3.to_checksum_address(tx["to"]) != self.address:
-            raise ChainMismatch("the transaction is not addressed to the escrow")
-        tx_hash = self.w3.eth.send_raw_transaction(self.account.sign_transaction(tx).raw_transaction)
-        self._next_nonce = tx["nonce"] + 1
-        return "0x" + tx_hash.hex().removeprefix("0x")
+        return self._send(fn)
 
     @property
     def ledger_address(self) -> str:
@@ -205,17 +198,7 @@ class Escrow:
         current = self.stake(stake.id)
         if current.state != "Matched" or current.claim_hash != stake.claim_hash:
             raise ChainMismatch(f"stake {stake.id} is {current.state}, not the matched stake that was read")
-        tx = self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence).build_transaction({
-            "from": self.account.address,
-            "nonce": self._nonce(),
-            "chainId": self.chain_id,
-        })
-        if Web3.to_checksum_address(tx["to"]) != self.address:
-            raise ChainMismatch("the transaction is not addressed to the escrow")
-        signed = self.account.sign_transaction(tx)
-        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-        self._next_nonce = tx["nonce"] + 1
-        return "0x" + tx_hash.hex().removeprefix("0x")
+        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence))
 
     def chain_time(self) -> int:
         """The latest block's time: the contract judges every deadline by it, not by this machine's clock."""
@@ -240,6 +223,11 @@ class Escrow:
             fn.call({"from": self.account.address})
         except Exception:  # noqa: BLE001 — any refusal means: not now
             return None
+        return self._send(fn)
+
+    def _send(self, fn) -> str:
+        """Build, check the target, sign and broadcast one escrow call; its hash returns at once and `wait_mined`
+        confirms it. The one send path for settle, void and finish."""
         tx = fn.build_transaction({"from": self.account.address, "nonce": self._nonce(), "chainId": self.chain_id})
         if Web3.to_checksum_address(tx["to"]) != self.address:
             raise ChainMismatch("the transaction is not addressed to the escrow")

@@ -859,16 +859,20 @@ describe('rechecking a verdict already given (001 FR-035)', () => {
     assert.deepEqual(await correctStakedInHold(t.db, AFTER), []);
   });
 
-  test('a correction decided from evidence read after the verdict carries code 1: the source changed', async () => {
+  test('the rules write code 2 even from a run read after the verdict: only a person names a changed source', async () => {
     const { claim } = await wrongMiss();
-    // The guardian's report was re-read after the verdict (a re-judge): the newest run decides.
+    // Pages read again after the verdict, as the second read before settlement does for every staked claim.
     const later = '2026-10-06T00:40:00Z';
     await t.sql`insert into evidences ${t.sql({ claim_id: claim.id, run_at: later, source_kind: 'web', source_name: 'bbc.co.uk', url: 'https://b/1', trust_level: 'established', says: 'hit', basis: 'record', passed: true, gates: JSON.stringify({ final: true, trusted: true, in_window: true, independent: true, quote_found: true }), retrieved_at: later, result_summary: 'City 3-0' })}`;
     await t.sql`insert into evidences ${t.sql({ claim_id: claim.id, run_at: later, source_kind: 'web', source_name: 'skysports.com', url: 'https://s/1', trust_level: 'established', says: 'hit', basis: 'record', passed: true, gates: JSON.stringify({ final: true, trusted: true, in_window: true, independent: true, quote_found: true }), retrieved_at: later, result_summary: 'City 3-0' })}`;
     assert.deepEqual(await correctRecent(t.db, AFTER, 7), [claim.slug]);
     const [row] =
       await t.sql`select chain_reason from corrections where claim_id = ${claim.id}`;
-    assert.equal(row!.chain_reason, 1);
+    assert.equal(
+      row!.chain_reason,
+      2,
+      'a newer run is what the second read stores too: it proves no source change',
+    );
   });
 
   test('a person can correct to VOID, with no deciding evidence; a code is required', async () => {

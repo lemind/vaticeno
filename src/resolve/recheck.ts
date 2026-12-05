@@ -401,8 +401,8 @@ export async function correctByHand(
   return true;
 }
 
-// `chainReason` given by a person (the CLI); computed when the rules write it: 2 when the deciding evidence is no
-// newer than the verdict (our rules were wrong), 1 when it was read after it (the source changed, spec 011 FR-1101).
+// `chainReason` is given by a person (the CLI). The rules always write 2: a newer evidence run cannot tell a changed
+// source from our second read before settlement, which stores one for every staked claim (spec 011 FR-1101).
 export async function writeCorrection(
   db: Db,
   slug: string,
@@ -413,25 +413,13 @@ export async function writeCorrection(
   if (!check.differs || check.now.kind !== 'final' || check.now.outcome === 'void')
     return false;
   const [claim] = await db
-    .select({ id: claims.id, decidedAt: resolutions.decidedAt })
+    .select({ id: claims.id })
     .from(claims)
-    .innerJoin(resolutions, eq(resolutions.claimId, claims.id))
     .where(eq(claims.slug, slug))
     .limit(1);
   if (!claim) return false;
   const decidingEvidenceId =
     'decidingEvidenceId' in check.now ? check.now.decidingEvidenceId : null;
-  let code = chainReason;
-  if (!code) {
-    const [run] = decidingEvidenceId
-      ? await db
-          .select({ runAt: evidences.runAt })
-          .from(evidences)
-          .where(eq(evidences.id, decidingEvidenceId))
-          .limit(1)
-      : [];
-    code = run && claim.decidedAt && run.runAt > claim.decidedAt ? 1 : 2;
-  }
   const written = await db
     .insert(corrections)
     .values({
@@ -441,7 +429,7 @@ export async function writeCorrection(
       reason,
       decidingEvidenceId,
       decidedBy: 'evidence',
-      chainReason: code,
+      chainReason: chainReason ?? 2,
     })
     .onConflictDoNothing()
     .returning({ id: corrections.id });

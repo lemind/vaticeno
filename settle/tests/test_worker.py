@@ -752,6 +752,8 @@ def test_a_correction_without_a_code_alerts_once_and_the_original_outcome_is_pai
     _warp_to(w3, _hold_end(escrow, stake_id))
     assert run_once(db["worker"], chain_v2["client"], _now(w3)).finished == 1
     assert _stake_state(escrow, stake_id) == STATE_PAID  # the chain's outcome is final after the hold
+    run_once(db["worker"], chain_v2["client"], _now(w3))  # the void step reads the stake Paid and says so, once
+    run_once(db["worker"], chain_v2["client"], _now(w3))
     assert _alerts(db["owner"], "paid_superseded") == 1
 
 
@@ -769,15 +771,17 @@ def test_a_void_in_flight_is_waited_for_and_a_dropped_one_is_sent_again(chain_v2
     run = run_once(db["worker"], client, _now(w3))
     assert (run.voided, run.tx_references) == (0, [])
     assert _stake_state(escrow, stake_id) == STATE_SETTLED
-    # Past the hold with our void still in flight: no payout beside it.
+    # Still inside the hold, the node drops it: no longer known, so it is sent again.
     _warp_to(w3, _hold_end(escrow, stake_id) - 60)
-    monkeypatch.setattr(client, "in_flight", lambda tx: False)  # dropped: the node no longer knows it
+    monkeypatch.setattr(client, "in_flight", lambda tx: False)
     assert run_once(db["worker"], client, _now(w3)).voided == 1
     [void] = _voids(db["owner"], claim)
     assert (void["state"], len(void["tx_references"]), void["attempts"]) == ("sent", 2, 2)
 
 
-def test_a_payout_waits_while_our_void_may_still_land(chain_v2, db, monkeypatch):
+def test_after_the_hold_a_pending_void_can_only_revert_so_the_payout_goes_ahead(chain_v2, db, monkeypatch):
+    """A payout is due only once the hold is over, when voidStake reverts TooLate: waiting for our pending void would
+    only hold the winner's money back (review of PR #36). The void is recorded late, and the owner told once."""
     w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
     claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
     correction = _correct(db["owner"], claim, "miss")
@@ -787,12 +791,43 @@ def test_a_payout_waits_while_our_void_may_still_land(chain_v2, db, monkeypatch)
     """, (client.network, client.ledger_address, str(stake_id), claim["id"], correction))
     _warp_to(w3, _hold_end(escrow, stake_id))
     monkeypatch.setattr(client, "in_flight", lambda tx: True)
-    assert run_once(db["worker"], client, _now(w3)).finished == 0
-    assert _stake_state(escrow, stake_id) == STATE_SETTLED
-    monkeypatch.setattr(client, "in_flight", lambda tx: False)  # it never landed: late, and the chain's outcome stands
     assert run_once(db["worker"], client, _now(w3)).finished == 1
+    assert _stake_state(escrow, stake_id) == STATE_PAID
     assert _voids(db["owner"], claim)[0]["state"] == "late"
     assert _alerts(db["owner"], "void_late") == 1
+
+
+def test_a_void_the_contract_refuses_inside_the_hold_alerts_the_guardian_once(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], claim, "miss")
+    monkeypatch.setattr(client, "send_void", lambda *_args: None)  # e.g. v1: a token refusing one side's refund
+    for _ in range(2):
+        assert run_once(db["worker"], client, _now(w3)).voided == 0
+    assert _stake_state(escrow, stake_id) == STATE_SETTLED
+    assert _alerts(db["owner"], "void_failed") == 1
+    assert _voids(db["owner"], claim)[0]["state"] == "sending"
+    last_error = db["owner"].execute("select last_error from stake_voids where claim_id = %s",
+                                     (claim["id"],)).fetchone()[0]
+    assert "refused" in last_error
+
+
+def test_one_claims_failed_read_never_holds_up_another_claims_void(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    broken, _ = _settled(chain_v2, db, amount=100 * USDC)
+    fine, fine_stake = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], broken, "miss")
+    _correct(db["owner"], fine, "miss")
+    real = client.stakes_of
+
+    def flaky(hash_: bytes):
+        if hash_ == claim_hash(broken["slug"]):
+            raise OSError("node timed out")
+        return real(hash_)
+
+    monkeypatch.setattr(client, "stakes_of", flaky)
+    assert run_once(db["worker"], client, _now(w3)).voided == 1
+    assert _stake_state(escrow, fine_stake) == STATE_VOIDED
 
 
 def test_finished_stakes_are_never_reinterpreted(chain_v2, db):

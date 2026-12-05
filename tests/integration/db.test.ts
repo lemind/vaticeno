@@ -183,8 +183,11 @@ describe('corrections', () => {
   test('a correction written before 0032 can still be marked posted; a code, once set, never changes', async () => {
     const claim = await resolved();
     await t.sql`alter table corrections disable trigger corrections_insert_rules`;
-    await t.sql`insert into corrections ${t.sql(row(claim.id))}`;
-    await t.sql`alter table corrections enable trigger corrections_insert_rules`;
+    try {
+      await t.sql`insert into corrections ${t.sql(row(claim.id))}`;
+    } finally {
+      await t.sql`alter table corrections enable trigger corrections_insert_rules`;
+    }
     await t.sql`update corrections set posted_at = now(), posted_tweet_id = 'p1' where claim_id = ${claim.id}`;
     await t.sql`update corrections set chain_reason = 2 where claim_id = ${claim.id}`; // filled once
     await rejected(

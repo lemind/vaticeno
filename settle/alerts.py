@@ -24,6 +24,7 @@ class Alerts:
     def __init__(self, dsn: str | None):
         self.endpoint, self.auth = _parse_dsn(dsn) if dsn else (None, None)
         self.active: set[str] = set()
+        self.failing: set[str] = set()  # raise_once's conditions, separate from update()'s health set
 
     def update(self, network: str, conditions: dict[str, str]) -> None:
         """`conditions`: every alert that holds now, by name, with its detail. Anything absent has cleared."""
@@ -33,6 +34,17 @@ class Alerts:
         for name in self.active - conditions.keys():
             log.info("settle.alert_cleared network=%s alert=%s", network, name)
         self.active = set(conditions)
+
+    def raise_once(self, name: str, network: str, detail: str) -> None:
+        """A step that fails every pass alerts when it starts failing, not every minute; `clear` ends it."""
+        if name not in self.failing:
+            self.failing.add(name)
+            self.raise_alert(f"settle.{name}", network, detail)
+
+    def clear(self, name: str, network: str) -> None:
+        if name in self.failing:
+            self.failing.discard(name)
+            log.info("settle.alert_cleared network=%s alert=%s", network, name)
 
     def raise_alert(self, event: str, network: str, detail: str, key: str | None = None) -> None:
         """`key`: what the alert is about beyond its network (a stake), so each one is its own Sentry issue."""

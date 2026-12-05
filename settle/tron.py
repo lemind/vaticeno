@@ -114,9 +114,6 @@ class TronEscrow:
 
     def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
         """As on EVM (spec 011): asked first, since a refused call costs no TRX; None when the contract would refuse."""
-        current = self.stake(stake.id)
-        if current.state != "Settled" or current.claim_hash != stake.claim_hash:
-            raise ChainMismatch(f"stake {stake.id} is {current.state}, not the settled stake that was read")
         parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, code, evidence])
         if not self._would_succeed("voidStake(uint256,uint8,bytes32)", parameter):
             return None
