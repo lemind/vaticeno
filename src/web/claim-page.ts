@@ -8,6 +8,7 @@ import {
   corrections,
   evidences,
   positions,
+  publishedVerdicts,
   xHandles,
   resolutions,
 } from '../db/schema.js';
@@ -38,36 +39,51 @@ export async function claimPage(
   if (!claim?.contract) return null; // needs info / rejected: no contract to show
   const contract = ContractSchema.parse(claim.contract);
   // Bounded: a public URL never reads without limit (the resolver's backoff keeps evidence small anyway).
-  const [[resolution], [correction], items, people] = await Promise.all([
-    db.select().from(resolutions).where(eq(resolutions.claimId, claim.id)).limit(1),
-    db.select().from(corrections).where(eq(corrections.claimId, claim.id)).limit(1),
-    db
-      .select()
-      .from(evidences)
-      .where(eq(evidences.claimId, claim.id))
-      .orderBy(desc(evidences.runAt), asc(evidences.createdAt))
-      .limit(MAX_ROWS),
-    db
-      .select({
-        xUserId: positions.xUserId,
-        stance: positions.stance,
-        isAuthor: positions.isAuthor,
-        joinedAt: positions.joinedAt,
-        handle: xHandles.handle,
-      })
-      .from(positions)
-      .leftJoin(xHandles, eq(xHandles.xUserId, positions.xUserId))
-      .where(eq(positions.claimId, claim.id))
-      .orderBy(asc(positions.joinedAt))
-      .limit(MAX_ROWS),
-  ]);
+  const [[resolution], [correction], [published], items, people] = await Promise.all(
+    [
+      db
+        .select()
+        .from(resolutions)
+        .where(eq(resolutions.claimId, claim.id))
+        .limit(1),
+      db
+        .select()
+        .from(corrections)
+        .where(eq(corrections.claimId, claim.id))
+        .limit(1),
+      db
+        .select()
+        .from(publishedVerdicts)
+        .where(eq(publishedVerdicts.claimId, claim.id))
+        .limit(1),
+      db
+        .select()
+        .from(evidences)
+        .where(eq(evidences.claimId, claim.id))
+        .orderBy(desc(evidences.runAt), asc(evidences.createdAt))
+        .limit(MAX_ROWS),
+      db
+        .select({
+          xUserId: positions.xUserId,
+          stance: positions.stance,
+          isAuthor: positions.isAuthor,
+          joinedAt: positions.joinedAt,
+          handle: xHandles.handle,
+        })
+        .from(positions)
+        .leftJoin(xHandles, eq(xHandles.xUserId, positions.xUserId))
+        .where(eq(positions.claimId, claim.id))
+        .orderBy(asc(positions.joinedAt))
+        .limit(MAX_ROWS),
+    ],
+  );
 
   const statement = renderStatement(contract);
   const deadline = new Date(contract.deadline_at);
-  const final = resolution?.reviewStatus === 'final' ? resolution : null;
-  // A corrected verdict shows the outcome it has now, and says what it was: the frozen resolution is
-  // never edited, so the page is where both live (001 FR-035).
-  const outcome = correction?.toOutcome ?? final?.outcome ?? null;
+  // The published verdict (ADR 013): a corrected one shows the outcome it has now, and the page says what it
+  // was — the frozen resolution is never edited, so the page is where both live (001 FR-035).
+  const final = published ?? null;
+  const outcome = published?.outcome ?? null;
   const source = contract.source;
 
   const body = html`

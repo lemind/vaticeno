@@ -132,6 +132,9 @@ What the operator does, and how quickly. Each case is recorded as an incident (b
 | **Tether blocks an address or the escrow, on Tron or Arbitrum** | the same as USDC: the blocked side's money waits as a credit, the other side is paid |
 | **Tether switches on its transfer fee** (zero today, spec 007) | the guardian stops new Tron stakes at once: a deposit would arrive short of the stake it records; exits stay open, and the shortfall is recorded and announced |
 
+**Until spec 011 ships** (ADR 015, proposed), a verdict corrected after it is on the chain raises no alert and is
+not voided automatically: the owner has to spot the correction and void by hand within the hold.
+
 **How fast.** The guardian acts **within 24 hours** of an alert, so inside the 72-hour hold. The operator
 brings the guardian's wallet online; nobody else holds it. If the operator cannot act at all, the contract
 still pays out, refunds and returns expired offers on its own.

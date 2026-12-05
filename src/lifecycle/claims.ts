@@ -34,6 +34,7 @@ import {
   rejectedReply,
   rejectReasonWords,
 } from '../replies/templates.js';
+import type { PostReading } from './post-text.js';
 import type { SourceReader } from './source-reader.js';
 
 export const LOCK_DELAY_MS = 15 * 60 * 1000;
@@ -55,9 +56,8 @@ export type ClaimDeps = {
 };
 
 export type SubmitInput = {
-  text: string; // used for the proposal only — never stored or logged (FR-029)
+  post: PostReading; // the one reading of the post (ADR 012) — never stored or logged (FR-029)
   context?: readonly string[]; // posts above it in the thread, same rule: read, never stored
-  posted?: string; // the text as posted, handles kept: whose followers a count is about (004 T419); never stored
   // The rest of the conversation, paid for and read only if the context above left the prediction
   // unrecordable (owner decision 2026-10-07): an answer that names the match can sit beside the post
   // rather than above it, so asking for more beats refusing.
@@ -94,21 +94,21 @@ type Evaluation = {
 
 // Proposal → checks → price feed confirmation. Shared by submit, fixes and edits found at lock. Paid calls go
 // into `costs` as they happen, so a feed outage after the model call still leaves its cost to record.
+// The model reads `post.forModel`; the follower account is named from `post.posted` (004 T419, ADR 012).
 export async function evaluateClaimText(
   deps: ClaimDeps,
-  text: string,
+  post: PostReading,
   now: Date,
   costs: CallCost[],
   context: readonly string[] = [],
   authorId?: string,
-  posted = text, // `text` has its handles stripped for the model; the follower account is named by one
   fixing = false, // a fix to the author's own claim, which `context` holds
 ): Promise<Evaluation> {
   const authorHandle = authorId ? await cachedHandle(deps.db, authorId) : undefined;
   const proposed = await proposeContract(
     deps.llm,
     deps.normalizerModel,
-    text,
+    post.forModel,
     now.toISOString().slice(0, 10),
     undefined,
     context,
@@ -148,7 +148,7 @@ export async function evaluateClaimText(
           deps.x,
           deps.botHandle ?? 'vaticeno',
           checked.contract,
-          posted,
+          post.posted,
           authorId,
           costs,
           authorHandle,
@@ -218,7 +218,7 @@ export async function submitClaim(
 
   // "@vaticeno help": the list of actions, no model call, no claim. Stage 1 must test the mention's own
   // text here, not the prediction post's.
-  if (/^\s*help[!?.]*\s*$/i.test(input.text.replace(/@\w+/g, '')))
+  if (/^\s*help[!?.]*\s*$/i.test(input.post.forModel.replace(/@\w+/g, '')))
     return { outcome: 'help', slug: null, reply: HELP_REPLY };
 
   // A re-summon of a claimed post is a cheap duplicate: no model call (data-model "claims").
@@ -230,15 +230,17 @@ export async function submitClaim(
     await recordingCostsOnFailure(db, null, costs, async () => {
       let evaluated = await evaluateClaimText(
         deps,
-        input.text,
+        input.post,
         input.now,
         costs,
         input.context ?? [],
         input.authorId,
-        input.posted,
       );
       // Nothing is written yet, so a second look is free of consequences: only the reads cost.
-      if (input.moreContext && worthMoreContext(evaluated.decision, input.text)) {
+      if (
+        input.moreContext &&
+        worthMoreContext(evaluated.decision, input.post.forModel)
+      ) {
         const wider = await input.moreContext();
         // Different posts, not more of them: the conversation read can return as many as the parent walk
         // did and still be the only one that names the subject.
@@ -248,12 +250,11 @@ export async function submitClaim(
         ) {
           const second = await evaluateClaimText(
             deps,
-            input.text,
+            input.post,
             input.now,
             costs,
             wider,
             input.authorId,
-            input.posted,
           );
           // The wider read only ever helps: a worse answer is discarded and the first one stands.
           if (second.decision.outcome === 'recorded') evaluated = second;
@@ -276,7 +277,7 @@ export async function submitClaim(
           deps,
           evaluated.decision,
           newSlugValue,
-          input.text,
+          input.post.forModel,
           input.now,
           costs,
           input.authorId,
@@ -336,10 +337,9 @@ export async function submitClaim(
 export type AmendInput = {
   slug: string;
   authorId: string;
-  text: string;
+  post: PostReading; // as in SubmitInput
   now: Date;
   context?: readonly string[];
-  posted?: string; // as in SubmitInput
 };
 // `ignored` (someone other than the author): no reply at all (FR-010).
 export type AmendResult =
@@ -394,12 +394,11 @@ export async function amendClaim(
     () =>
       evaluateClaimText(
         deps,
-        input.text,
+        input.post,
         input.now,
         costs,
         input.context ?? [],
         input.authorId,
-        input.posted,
         true,
       ),
   );
@@ -493,12 +492,11 @@ async function amendDraft(
     () =>
       evaluateClaimText(
         deps,
-        input.text,
+        input.post,
         input.now,
         costs,
         input.context ?? [],
         input.authorId,
-        input.posted,
         true,
       ),
   );

@@ -1,4 +1,5 @@
 // Integration-test database: a fresh, fully migrated database per test file, dropped afterwards.
+import { readPost } from '../../src/lifecycle/post-text.js';
 import { randomInt } from 'node:crypto';
 import type { Sql } from 'postgres';
 import type { Db } from '../../src/db/client.js';
@@ -142,4 +143,18 @@ export async function insertEvidence(
     { id: string }[]
   >`insert into evidences ${sql(row)} returning id`;
   return evidence!;
+}
+
+// A post as Stage 0 and these tests write it: no X reply prefix (spec 010, ADR 012).
+export const asPost = (text: string) => readPost(text, 0, 'vaticeno');
+
+// A resolution written before 0031 (spec 010): a final VOID with no person behind it. The rule is NOT VALID in
+// production, so such rows exist there; here the row is written the same way, then the rule comes back unvalidated.
+export async function insertLegacyResolution(
+  sql: Sql,
+  row: Record<string, unknown>,
+) {
+  await sql`alter table resolutions drop constraint resolutions_void_needs_human_check`;
+  await sql`insert into resolutions ${sql(row)}`;
+  await sql`alter table resolutions add constraint resolutions_void_needs_human_check check (review_status <> 'final' or outcome is distinct from 'void' or decided_by = 'human') not valid`;
 }

@@ -28,26 +28,46 @@ export type OwedWork = {
 export async function auditOwedWork(db: Db, now: Date): Promise<OwedWork> {
   const inFlightBefore = new Date(now.getTime() - IN_FLIGHT_MS);
 
-  const verdicts = await db.select({ slug: claims.slug }).from(claims)
+  const verdicts = await db
+    .select({ slug: claims.slug })
+    .from(claims)
     .innerJoin(resolutions, eq(resolutions.claimId, claims.id))
-    .where(and(
-      eq(resolutions.reviewStatus, 'final'),
-      isNotNull(claims.verdictReplyAt),
-      isNull(claims.verdictReplyTweetId),
-      lt(claims.verdictReplyAt, inFlightBefore),
-    ));
+    .where(
+      and(
+        eq(resolutions.reviewStatus, 'final'),
+        isNotNull(claims.verdictReplyAt),
+        isNull(claims.verdictReplyTweetId),
+        isNull(claims.verdictWithheld), // withheld on purpose (STOP) is not owed (ADR 014)
+        lt(claims.verdictReplyAt, inFlightBefore),
+      ),
+    );
 
-  const [reserved] = await db.select({ n: sql<number>`count(*)::int` }).from(feedPosts)
-    .where(and(eq(feedPosts.status, 'reserved'), lt(feedPosts.createdAt, inFlightBefore)));
+  const [reserved] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(feedPosts)
+    .where(
+      and(eq(feedPosts.status, 'reserved'), lt(feedPosts.createdAt, inFlightBefore)),
+    );
 
   // Withheld by src/bot/mentions.ts; the same grace as the rest, so one incident is not alerted twice
   // within the hour by both the withholding itself and this sweep.
-  const neverShown = await db.select({ slug: claims.slug }).from(claims)
-    .where(and(eq(claims.status, 'draft'), isNull(claims.lockAt), lt(claims.createdAt, inFlightBefore)));
+  const neverShown = await db
+    .select({ slug: claims.slug })
+    .from(claims)
+    .where(
+      and(
+        eq(claims.status, 'draft'),
+        isNull(claims.lockAt),
+        lt(claims.createdAt, inFlightBefore),
+      ),
+    );
 
   // The resolver's own definition of its queue, asked an hour late: a claim waiting on a human already has
   // a resolution row and is not stuck (src/resolve/resolver.ts).
-  const stuck = await db.select({ slug: claims.slug }).from(claims).where(dueClaims(inFlightBefore));
+  const stuck = await db
+    .select({ slug: claims.slug })
+    .from(claims)
+    .where(dueClaims(inFlightBefore));
 
   const owed: OwedWork = {
     verdictsOwed: verdicts.map((row) => row.slug),
@@ -57,10 +77,14 @@ export async function auditOwedWork(db: Db, now: Date): Promise<OwedWork> {
   };
 
   // One alert per kind, with the slugs: a verdict nobody was told is the worst thing this account can do.
-  if (owed.verdictsOwed.length > 0) alert('reconcile.verdicts_owed', { slugs: owed.verdictsOwed });
-  if (owed.claimsNeverShown.length > 0) alert('reconcile.claims_never_shown', { slugs: owed.claimsNeverShown });
-  if (owed.reservedPosts > 0) alert('reconcile.feed_posts_in_flight', { count: owed.reservedPosts });
-  if (owed.resolverStuck.length > 0) alert('reconcile.resolver_stuck', { slugs: owed.resolverStuck });
+  if (owed.verdictsOwed.length > 0)
+    alert('reconcile.verdicts_owed', { slugs: owed.verdictsOwed });
+  if (owed.claimsNeverShown.length > 0)
+    alert('reconcile.claims_never_shown', { slugs: owed.claimsNeverShown });
+  if (owed.reservedPosts > 0)
+    alert('reconcile.feed_posts_in_flight', { count: owed.reservedPosts });
+  if (owed.resolverStuck.length > 0)
+    alert('reconcile.resolver_stuck', { slugs: owed.resolverStuck });
 
   log('info', 'owed-work sweep', {
     event: 'reconcile.run',

@@ -175,9 +175,33 @@ describe('resolutions', () => {
       /does not belong/,
     );
     await rejected(
-      t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, outcome: 'void', ...final })}`,
+      t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, outcome: 'void', ...final, decided_by: 'human' })}`,
       /resolutions_void_reason_required_check/,
     );
+  });
+
+  // 008 FR-801 in the database (spec 010, ADR 013): nothing but a person publishes a VOID, whoever writes the row.
+  test('a final VOID needs a person; a machine one is refused, also when a review is decided', async () => {
+    const claim = await insertClaim(t.sql, 'resolving');
+    const machine = {
+      claim_id: claim.id,
+      outcome: 'void',
+      void_reason: 'insufficient_evidence',
+      ...final,
+    };
+    await rejected(
+      t.sql`insert into resolutions ${t.sql(machine)}`,
+      /resolutions_void_needs_human_check/,
+    );
+    await t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, review_status: 'needs_human' })}`;
+    await rejected(
+      t.sql`update resolutions set ${t.sql({ outcome: 'void', void_reason: 'insufficient_evidence', ...final })} where claim_id = ${claim.id}`,
+      /resolutions_void_needs_human_check/,
+    );
+    await t.sql`update resolutions set ${t.sql({ outcome: 'void', void_reason: 'insufficient_evidence', ...final, decided_by: 'human' })} where claim_id = ${claim.id}`;
+    const [row] =
+      await t.sql`select outcome, decided_by from resolutions where claim_id = ${claim.id}`;
+    assert.deepEqual([row!.outcome, row!.decided_by], ['void', 'human']);
   });
 
   test('a needs_human resolution can be decided once; a final one never changes', async () => {

@@ -1,6 +1,9 @@
 <!--
 Sync Impact Report
-- Version change: 2.10.0 → 2.11.0 (2026-11-19, MINOR): VI — a reply to the `odds` command may give approximate
+- Version change: 2.11.0 → 2.12.0 (2026-12-02, MINOR): VII — Redis, RabbitMQ and WebSocket no longer wait for
+  a measured trigger: a pet project never reaches one, and running that stack is a goal (owner). Each needs a real
+  job and its own spec; ADR 003's correctness rules stay. CLAUDE.md version line updated.
+- Earlier: 2.10.0 → 2.11.0 (2026-11-19, MINOR): VI — a reply to the `odds` command may give approximate
   bookmaker odds: the range of two or more bookmakers, none named, no link; nowhere else, and the own feed never
   carries such odds (the weekly race post keeps its own, spec 005 FR-025). Owner decision, docs/decisions/009-odds-command.md,
   spec 006. CLAUDE.md version line updated.
@@ -230,11 +233,13 @@ Rationale: the account is the product's only distribution channel. Losing it end
 ### VII. Boring by Design
 
 - KISS over DRY; no abstraction before its third real use; explicit over clever.
-- Deliberately absent until justified by measurement: Redis, message brokers, frontend
-  frameworks, user auth, payments, microservices. (Web search is allowed, for model resolution and for
-  finding the events the feed announces, spec 005.)
-  The measurements that would bring in Redis and RabbitMQ, and the jobs each would do, are in
-  `docs/decisions/003-redis-and-rabbitmq.md`.
+- Deliberately absent until justified by measurement: frontend frameworks, user auth, payments,
+  microservices. (Web search is allowed, for model resolution and for finding the events the feed announces,
+  spec 005.)
+- Redis, RabbitMQ and WebSocket are allowed without a measured trigger (owner 2026-12-02): this is a pet
+  project, and running that stack is a goal of its own. Each still does a real job in the product, has its own
+  spec, and keeps the rules in `docs/decisions/003-redis-and-rabbitmq.md`: correctness stays in Postgres,
+  delivery is at least once, the poll stays behind any push.
 - One runtime, with one exception (owner decision 2026-10-09, `docs/decisions/001-second-runtime.md`): a
   second runtime is allowed for read-only operational services, for advisory components the pipeline can
   run without, and for a settlement worker that holds a signing key and does nothing else. The claim
@@ -285,4 +290,4 @@ Rationale: a one-person proto survives on code it can read in one sitting.
 - Every plan passes the Constitution Check before design and again after it. A justified violation
   is recorded in the plan's Complexity Tracking table; an unjustified one blocks the work.
 
-**Version**: 2.11.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-11-19
+**Version**: 2.12.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-02

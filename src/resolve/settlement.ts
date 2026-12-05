@@ -2,7 +2,12 @@
 // money: the window is 72 hours and the weekly recheck does not fit in it (docs/decisions/002-escrow-v1.md).
 // Only a claim with a matched stake is read again: the worker records that from the chain (0026).
 import { and, eq } from 'drizzle-orm';
-import { claims, DECIDED_BY, resolutions, settlementOutbox } from '../db/schema.js';
+import {
+  claims,
+  DECIDED_BY,
+  publishedVerdicts,
+  settlementOutbox,
+} from '../db/schema.js';
 import { log } from '../log.js';
 import { alert, captureError } from '../observe.js';
 import { rejudgeClaim } from './recheck.js';
@@ -29,16 +34,18 @@ export async function confirmStakedVerdicts(
     .select({
       claimId: settlementOutbox.claimId,
       slug: claims.slug,
-      outcome: resolutions.outcome,
-      decidedBy: resolutions.decidedBy,
+      // The published verdict is what money follows: a correction replaces the decision (ADR 013).
+      outcome: publishedVerdicts.outcome,
+      decidedBy: publishedVerdicts.decidedBy,
       matched: settlementOutbox.matched,
     })
     .from(settlementOutbox)
     .innerJoin(claims, eq(claims.id, settlementOutbox.claimId))
-    .innerJoin(resolutions, eq(resolutions.claimId, settlementOutbox.claimId))
-    .where(
-      and(eq(settlementOutbox.state, 'open'), eq(resolutions.reviewStatus, 'final')),
-    );
+    .innerJoin(
+      publishedVerdicts,
+      eq(publishedVerdicts.claimId, settlementOutbox.claimId),
+    )
+    .where(eq(settlementOutbox.state, 'open'));
 
   const result: Confirmed = { confirmed: 0, held: 0, skipped: 0 };
   // One second read per claim, however many networks it is on: the update below moves all its rows (FR-036d).

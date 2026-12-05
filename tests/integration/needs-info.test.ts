@@ -11,7 +11,7 @@ import { expireNeedsInfo } from '../../src/lifecycle/expire.js';
 import { createMemorySourceReader } from '../../src/lifecycle/source-reader.js';
 import type { LlmClient } from '../../src/llm/client.js';
 import { fallbackExample } from '../../src/replies/templates.js';
-import { setupTestDb, type TestDb, VALID_CONTRACT } from './helpers.js';
+import { setupTestDb, type TestDb, VALID_CONTRACT, asPost } from './helpers.js';
 
 let t: TestDb;
 before(async () => {
@@ -78,7 +78,7 @@ function deps(
 
 const submit = async (d: ClaimDeps, text: string) => {
   const result = await submitClaim(d, {
-    text,
+    post: asPost(text),
     authorId: '200',
     sourceTweetId: '77',
     summonTweetId: '78',
@@ -144,7 +144,7 @@ describe('amend from needs info', () => {
       (
         await amendClaim(
           { ...d, reader },
-          { slug, authorId: '999', text: 'x', now: later },
+          { slug, authorId: '999', post: asPost('x'), now: later },
         )
       ).outcome,
       'ignored',
@@ -155,7 +155,7 @@ describe('amend from needs info', () => {
       {
         slug,
         authorId: '200',
-        text: 'BTC daily close above $150,000 by 2026-12-31',
+        post: asPost('BTC daily close above $150,000 by 2026-12-31'),
         now: later,
       },
     );
@@ -181,7 +181,7 @@ describe('amend from needs info', () => {
     const { slug } = await submit(d, 'moon soon');
     const result = await amendClaim(
       { ...d, reader: createMemorySourceReader() },
-      { slug, authorId: '200', text: 'still vague', now: NOW },
+      { slug, authorId: '200', post: asPost('still vague'), now: NOW },
     );
     assert.equal(result.outcome, 'still_needs_info');
     assert.match(result.reply, /^STILL NOT RECORDED — Which price\?/);
@@ -201,7 +201,7 @@ describe('help', () => {
       throw new Error('no model call expected');
     };
     const result = await submitClaim(d, {
-      text: '@vaticeno help',
+      post: asPost('@vaticeno help'),
       authorId: '200',
       sourceTweetId: '90',
       summonTweetId: '91',
@@ -224,7 +224,7 @@ describe('amend window', () => {
       {
         slug,
         authorId: '200',
-        text: 'BTC daily close above $150,000 by 2026-12-31',
+        post: asPost('BTC daily close above $150,000 by 2026-12-31'),
         now: new Date('2026-10-01T12:00:00Z'),
       },
     );

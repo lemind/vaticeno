@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { after, before, beforeEach, test } from 'node:test';
 import { jobState } from '../../src/db/schema.js';
-import { withJobLock } from '../../src/jobs/lock.js';
+import { withBlockingLock, withJobLock } from '../../src/jobs/lock.js';
 import { runJob, SCHEDULES, seedJobState } from '../../src/jobs/scheduler.js';
 import { setupTestDb, type TestDb } from './helpers.js';
 
@@ -158,4 +158,37 @@ test('a run skipped on the lock writes only that it was skipped', async () => {
   assert.ok(row?.lastLockedAt, 'the skip is recorded');
   assert.equal(row?.lastStartedAt, null, 'a skipped run never started');
   assert.equal(row?.lastOutcome, null, 'a healthy job is not reported as broken');
+});
+
+// ADR 014: the X token refresh waits for the other holder instead of skipping, and never runs beside it.
+test('a blocking lock waits its turn, never overlaps, and gives up after its deadline', async () => {
+  const events: string[] = [];
+  const hold = (name: string, ms: number) =>
+    withBlockingLock(t.sql, 'refresh-test', async () => {
+      events.push(`${name}+`);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      events.push(`${name}-`);
+      return name;
+    });
+  assert.deepEqual(await Promise.all([hold('a', 150), hold('b', 10)]), ['a', 'b']);
+  assert.ok(
+    events.join(' ') === 'a+ a- b+ b-' || events.join(' ') === 'b+ b- a+ a-',
+    events.join(' '),
+  );
+  // c must hold the lock before d asks for it: wait until it is inside.
+  let held!: () => void;
+  const inside = new Promise<void>((resolve) => (held = resolve));
+  const long = withBlockingLock(t.sql, 'refresh-test', async () => {
+    held();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  await inside;
+  await assert.rejects(
+    withBlockingLock(t.sql, 'refresh-test', async () => 'd', {
+      waitMs: 50,
+      pollMs: 10,
+    }),
+    /not free after 50 ms/,
+  );
+  await long;
 });
