@@ -68,6 +68,19 @@ describe('submitClaim', () => {
     assert.equal(orphans!.n, 1, 'the losing call is still costed');
   });
 
+  test('the model is told the author by handle, so a claim about their account names them (abd3a)', async () => {
+    const inputs: string[] = [];
+    const { deps } = stubDeps({});
+    const generateJson = deps.llm.generateJson.bind(deps.llm);
+    deps.llm.generateJson = (async (request: { input: string }) => {
+      inputs.push(request.input);
+      return generateJson(request as never);
+    }) as typeof deps.llm.generateJson;
+    await t.sql`insert into x_handles (x_user_id, handle, seen_at) values ('200', 'sam_lee', now())`;
+    await submitClaim(deps, input());
+    assert.equal(JSON.parse(inputs[0]!).author, '@sam_lee');
+  });
+
   test('a later re-summon is a duplicate without a model call', async () => {
     const { deps, calls } = stubDeps({});
     await submitClaim(deps, input());

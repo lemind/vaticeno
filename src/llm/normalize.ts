@@ -3,7 +3,7 @@ import { type CallCost, type LlmClient, LlmSchemaError } from './client.js';
 import { loadInstruction } from './instructions.js';
 import { log } from '../log.js';
 
-export const NORMALIZE_VERSION = 'normalize.v8';
+export const NORMALIZE_VERSION = 'normalize.v9';
 // The fixture corpus was recorded with v2; it replays with it — no paid re-record.
 export const CORPUS_NORMALIZE_VERSION = 'normalize.v2';
 
@@ -24,6 +24,8 @@ export async function proposeContract(
   context: readonly string[] = [],
   // The post fixes the author's own prediction, which `context` holds (normalize.v6 "Decide").
   fixing = false,
+  // The poster's handle: a claim about their own account names them, never "the author" (normalize.v9).
+  authorHandle?: string,
 ): Promise<ProposalResult> {
   const modelId = `${model}/${version}`;
   const costs: CallCost[] = [];
@@ -38,6 +40,7 @@ export async function proposeContract(
         input: JSON.stringify({
           today: todayUtc,
           text,
+          ...(authorHandle && { author: `@${authorHandle}` }),
           ...(context.length > 0 && { context }),
           ...(fixing && { fixing }),
           attempt,

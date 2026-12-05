@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.1 — 2026-12-05
+
+A prediction about your own account names you.
+
+- "I'll reach 1,068 subscribers" was recorded as "author's X account reaches…". The bot now knows who posted and
+  writes your handle, for any kind of count, not only followers.
+
 ## 1.17.0 — 2026-12-03
 
 Reports in PDF are read, and odds answer again.

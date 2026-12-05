@@ -13,7 +13,7 @@ import { resolveFollowerContract, type UserLookup } from '../contract/x-profile.
 import { newSlug } from '../contract/slug.js';
 import type { Db } from '../db/client.js';
 import { recordCosts } from '../db/costs.js';
-import { type ClaimRow, claims, positions } from '../db/schema.js';
+import { type ClaimRow, claims, positions, xHandles } from '../db/schema.js';
 import type { Coinbase } from '../feeds/coinbase.js';
 import { type CallCost, type LlmClient, LlmSchemaError } from '../llm/client.js';
 import { findFixture, type Fixture } from '../llm/fixture.js';
@@ -112,6 +112,7 @@ export async function evaluateClaimText(
     undefined,
     context,
     fixing,
+    authorId ? await cachedHandle(deps.db, authorId) : undefined,
   );
   costs.push(...proposed.costs);
   if (proposed.kind === 'malformed') {
@@ -161,6 +162,19 @@ export async function evaluateClaimText(
     modelId: proposed.modelId,
     selfConfidence: proposal.self_confidence,
   };
+}
+
+// The handle the mentions read cached before routing (INIT_SPEC §3); no extra X read.
+async function cachedHandle(
+  db: ClaimDeps['db'],
+  xUserId: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ handle: xHandles.handle })
+    .from(xHandles)
+    .where(eq(xHandles.xUserId, xUserId))
+    .limit(1);
+  return row?.handle;
 }
 
 // A date or a number: what a post needs before "not a prediction" is worth paying to look into. Plain
