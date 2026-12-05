@@ -1,7 +1,13 @@
 # 003 — Redis and RabbitMQ: where, and when
 
-**Date**: 2026-10-14 · **Decided by**: the owner · **Status**: planned, not triggered ·
+**Date**: 2026-10-14 · **Decided by**: the owner · **Status**: triggers dropped 2026-12-02 (constitution 2.12.0) ·
 **Relates to**: constitution VII ("absent until justified by measurement")
+
+## Update 2026-12-02
+
+The owner dropped the measured triggers: a pet project never reaches them, and running Redis, RabbitMQ and
+WebSocket is a goal of its own. The jobs below and every rule under "Rules for every one" still hold; a trigger
+row is now a candidate job, not a gate.
 
 ## The decision
 
