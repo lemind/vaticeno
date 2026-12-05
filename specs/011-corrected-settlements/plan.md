@@ -49,10 +49,10 @@ state**.
 | `Settled`, voidable, differs | void row `sending`, some hash in flight | nothing (wait) |
 | `Settled`, voidable, differs | void row `sending`, no hash in flight (dropped, or never saved) | send again, append the new hash |
 | `Settled`, voidable, differs | no code | alert `correction_needs_code` (with the hold's end time) |
-| `Settled`, hold ended, differs | void row `sending` with a hash in flight | wait: no payout while our void may still land |
-| `Settled`, hold ended, differs | otherwise | void row (if any) → `late` + alert `void_late`; `payout()` by the contract's rules; alert `paid_superseded` |
+| `Settled`, voidable, differs | the contract refuses the void in simulation, stake still `Settled` | `last_error`, alert `void_failed` once with the hold's end (the guardian voids by hand) |
+| `Settled`, hold ended, differs | any | void row (if any) → `late` + alert `void_late`: a pending void can only revert now. `payout()` by the contract's rules |
 | `Refunded` / `Voided` / `Expired` | any | nothing (a `sending` row whose stake is now `Voided` → `sent`) |
-| `Paid` | differs | alert `paid_superseded` once; nothing sent |
+| `Paid` | differs | alert `paid_superseded` once (a `sending` row → `late`); nothing sent |
 
 ## Design
 
@@ -86,22 +86,21 @@ state**.
 ### Node
 
 - **Writers** (`src/resolve/recheck.ts`):
-  - `writeCorrection` takes `chainReason`. The weekly and hourly runs compute it: 2 when the deciding run is the one
-    the resolution rests on, or older; 1 when it is a run stored after `decided_at` (a re-judge read the source
-    again).
-  - `correctByHand` takes `chainReason` and accepts `outcome` hit, miss or void. A VOID needs a void reason, and is
-    `decided_by = 'human'`.
+  - `writeCorrection` takes `chainReason`; the weekly and hourly runs write 2. (A rule "newer run means the source
+    changed" was dropped in review: the second read before settlement stores a newer run for every staked claim.)
+  - `correctByHand` takes `chainReason` and accepts `outcome` hit, miss or void. A VOID names no deciding evidence
+    (nothing establishes it), and is `decided_by = 'human'`; its reason text says why.
 - **Hourly check** (`correctStakedInHold`, run in the `resolve` job after confirmation): it re-decides from stored
   evidence, with no paid read, the claims that have a `matched` outbox row and either no `sent_at` or `sent_at`
   within the last 72 hours plus one hour. It writes a correction where the rules now differ. The weekly run is
   unchanged for everything else.
 - **CLI** (`src/cli/verdict-recheck.ts`): `--code 1|2|3` is required with `--correct` and checked at the top, before
-  `--rejudge`'s paid read. `--outcome void --void-reason …` is allowed.
+  `--rejudge`'s paid read. `--outcome void` is allowed, without `--deciding-evidence`.
 - **Second read** (`src/resolve/settlement.ts`): it uses the view's `corrected_by` when the claim was corrected
   (a person's correction is the second look), and `secondReadAgrees` compares with the published outcome, not the
   resolution's.
-- **Claim page**: it shows the correction's code and its on-chain reference (`0x` + keccak of
-  `"correction:" + id`) when the correction has a code.
+- **Claim page**: when a stake was voided, it says how many, with the correction's code and its on-chain reference
+  (keccak-256 of `"correction:" + id`). Otherwise it says nothing about the chain.
 - **Schema mirror** in `src/db/schema.ts`: the column, the trigger noted in a comment, the view's three columns,
   `stakeVoids` and `stakeAlerts`.
 
@@ -123,8 +122,8 @@ state**.
     (`TimeExhausted`) leaves the row `sending`. A revert re-reads the stake and acts on what it now is.
   - The whole step sits in `try/except` (database and chain errors). An error is logged and alerted, and the pass
     goes on to `finish_stakes` (FR-1110).
-- **`finish_stakes`**: before `payout`, it skips a stake whose `stake_voids` row is `sending` with a hash still in
-  flight. It also marks a superseded stake's alert `paid_superseded` after paying.
+- **`finish_stakes`**: unchanged in what it pays. A payout is due only after the hold, when no void can land, so it
+  needs no guard; the void step reports a superseded payout. One claim's failed read skips only that claim.
 - **Alerts**: `run_once` and `main` pass the `Alerts` object along. A per-stake alert is raised only when its
   `stake_alerts` row is inserted. Its Sentry fingerprint is `[event, network, escrow, stake_id]`, so each stake gets
   its own issue.

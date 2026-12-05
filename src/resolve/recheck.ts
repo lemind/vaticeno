@@ -16,6 +16,7 @@ import {
   evidences,
   recheckFindings,
   resolutions,
+  settlementOutbox,
 } from '../db/schema.js';
 import type { CallCost } from '../llm/client.js';
 import { log } from '../log.js';
@@ -226,6 +227,45 @@ export async function recheckRecent(db: Db, at: Date, days = 7): Promise<Recheck
 export const WEEKLY_REASON =
   "Re-decided by the weekly recheck from the evidence already stored: today's rules give a different verdict.";
 
+// The contract's reason a void carries (spec 011 FR-1101): 1 a source corrected its value, 2 our rules decided
+// wrongly, 3 the evidence does not meet the locked contract.
+export type ChainReason = 1 | 2 | 3;
+
+// A claim whose stakes are in their 72-hour hold is re-decided every hour from its stored evidence, free, so a
+// correction lands while the referee can still void (spec 011 FR-1103). The weekly run comes too late for most.
+export const STAKED_REASON =
+  "Re-decided from the evidence already stored while its stakes were in their hold: today's rules give a different verdict.";
+const HOLD_MS = 73 * 3_600_000; // the 72-hour hold, and an hour for the worker's pass
+
+export async function correctStakedInHold(db: Db, at: Date): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ slug: claims.slug })
+    .from(settlementOutbox)
+    .innerJoin(claims, eq(claims.id, settlementOutbox.claimId))
+    .innerJoin(resolutions, eq(resolutions.claimId, claims.id))
+    .leftJoin(corrections, eq(corrections.claimId, claims.id))
+    .where(
+      and(
+        eq(settlementOutbox.matched, true),
+        eq(resolutions.reviewStatus, 'final'),
+        isNull(corrections.id),
+        raw`(${settlementOutbox.state} in ('open', 'pending') or (${settlementOutbox.state} = 'sent' and ${settlementOutbox.sentAt} > ${new Date(at.getTime() - HOLD_MS).toISOString()}))`,
+      ),
+    );
+  const corrected: string[] = [];
+  for (const { slug } of rows) {
+    const check = await recheckClaim(db, slug, at);
+    if (check && (await writeCorrection(db, slug, check, STAKED_REASON)))
+      corrected.push(slug);
+  }
+  if (corrected.length > 0)
+    log('info', 'staked verdicts corrected inside the hold', {
+      event: 'recheck.staked_corrected',
+      slugs: corrected,
+    });
+  return corrected;
+}
+
 export async function correctRecent(db: Db, at: Date, days = 7): Promise<string[]> {
   const corrected: string[] = [];
   for (const check of await recheckRecent(db, at, days))
@@ -304,12 +344,17 @@ async function recordFindings(
 export async function correctByHand(
   db: Db,
   slug: string,
-  outcome: 'hit' | 'miss',
-  decidingEvidenceId: string,
+  outcome: 'hit' | 'miss' | 'void',
+  decidingEvidenceId: string | null, // none for a VOID: nothing establishes it
   reason: string,
+  chainReason: ChainReason,
 ): Promise<boolean> {
   if (!reason.trim())
     throw new Error('a reason is required: it is shown on the claim page');
+  if (![1, 2, 3].includes(chainReason))
+    throw new Error('a chain reason code is required: 1, 2 or 3');
+  if (outcome !== 'void' && !decidingEvidenceId)
+    throw new Error('a HIT or MISS correction names the evidence row that shows it');
   const [row] = await db
     .select({ id: claims.id, was: resolutions.outcome })
     .from(claims)
@@ -319,13 +364,17 @@ export async function correctByHand(
   if (!row?.was) throw new Error(`no final verdict for ${slug}`);
   if (row.was === outcome)
     throw new Error(`#${slug} already stands at ${outcome}; nothing to correct`);
-  const [evidence] = await db
-    .select({ id: evidences.id })
-    .from(evidences)
-    .where(and(eq(evidences.id, decidingEvidenceId), eq(evidences.claimId, row.id)))
-    .limit(1);
-  if (!evidence)
-    throw new Error('--deciding-evidence must be an evidence row of this claim');
+  if (decidingEvidenceId) {
+    const [evidence] = await db
+      .select({ id: evidences.id })
+      .from(evidences)
+      .where(
+        and(eq(evidences.id, decidingEvidenceId), eq(evidences.claimId, row.id)),
+      )
+      .limit(1);
+    if (!evidence)
+      throw new Error('--deciding-evidence must be an evidence row of this claim');
+  }
 
   const written = await db
     .insert(corrections)
@@ -336,6 +385,7 @@ export async function correctByHand(
       reason: reason.trim(),
       decidingEvidenceId,
       decidedBy: 'human',
+      chainReason,
     })
     .onConflictDoNothing()
     .returning({ id: corrections.id });
@@ -351,11 +401,14 @@ export async function correctByHand(
   return true;
 }
 
+// `chainReason` is given by a person (the CLI). The rules always write 2: a newer evidence run cannot tell a changed
+// source from our second read before settlement, which stores one for every staked claim (spec 011 FR-1101).
 export async function writeCorrection(
   db: Db,
   slug: string,
   check: Recheck,
   reason: string,
+  chainReason?: ChainReason,
 ): Promise<boolean> {
   if (!check.differs || check.now.kind !== 'final' || check.now.outcome === 'void')
     return false;
@@ -365,6 +418,8 @@ export async function writeCorrection(
     .where(eq(claims.slug, slug))
     .limit(1);
   if (!claim) return false;
+  const decidingEvidenceId =
+    'decidingEvidenceId' in check.now ? check.now.decidingEvidenceId : null;
   const written = await db
     .insert(corrections)
     .values({
@@ -372,9 +427,9 @@ export async function writeCorrection(
       fromOutcome: check.was,
       toOutcome: check.now.outcome,
       reason,
-      decidingEvidenceId:
-        'decidingEvidenceId' in check.now ? check.now.decidingEvidenceId : null,
+      decidingEvidenceId,
       decidedBy: 'evidence',
+      chainReason: chainReason ?? 2,
     })
     .onConflictDoNothing()
     .returning({ id: corrections.id });

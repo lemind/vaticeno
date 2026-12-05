@@ -94,7 +94,7 @@ describe('STOP holds on every notice path (constitution IV)', () => {
   test('a lock notice and a correction post nothing', async () => {
     const claim = await finalVerdict();
     await t.sql`update claims set verdict_reply_at = ${NOW.toISOString()}, verdict_reply_tweet_id = 'v1' where id = ${claim.id}`;
-    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'r', decided_by: 'human' })}`;
+    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'r', chain_reason: 2, decided_by: 'human' })}`;
     await stop();
     const { bot, posts } = deps();
     await postLockReplies(bot, [

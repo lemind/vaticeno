@@ -83,9 +83,8 @@ decided wrongly; 3, the evidence does not meet the locked contract. Who decided 
 fact.
 
 **Acceptance Scenarios**:
-1. **Given** a correction decided by the rules from the same evidence the verdict rested on, **Then** the code is 2.
-   **Given** one decided from evidence read after the verdict (a re-judge found the source changed), **Then** the
-   code is 1.
+1. **Given** a correction decided by the rules, **Then** the code is 2. A newer evidence run cannot show that a source
+   changed: the second read before settlement stores one for every staked claim. Only a person names code 1 or 3.
 2. **Given** the owner corrects by hand, **Then** `--code 1|2|3` is required, checked before any paid work; without
    it the command refuses to start.
 3. **Given** any process, **When** it inserts a correction without a code, or a correction to VOID not decided by a
@@ -110,8 +109,7 @@ fact.
 
 ## Requirements
 
-- **FR-1101**: Each new correction carries a contract reason code (1, 2 or 3). The rules write 2 when they decide
-  from the evidence the verdict rested on, and 1 when they decide from evidence read after it. Each hand path
+- **FR-1101**: Each new correction carries a contract reason code (1, 2 or 3). The rules always write 2. Each hand path
   requires one from the person, checked before any paid step. The database refuses a new correction without a code
   and keeps older ones, which stay updatable.
 - **FR-1102**: The database refuses a new correction to VOID unless a person decided it. A person can write one
@@ -123,8 +121,10 @@ fact.
 - **FR-1105**: For a `Settled` stake inside its hold whose on-chain outcome differs from the published verdict: with
   a code, the worker voids it with that code and a reference derived from the correction's id (no text on chain);
   without a code, it alerts once.
-- **FR-1106**: The worker never pays a stake with a void of its own still in flight. After the hold, it pays by the
-  contract's rules, superseded or not, and alerts once when it pays a superseded verdict.
+- **FR-1106**: Nothing can pay a stake inside its hold (the contract's rule), so no void of ours can be overtaken
+  there. After the hold a pending void can only revert, so the worker pays by the contract's rules, superseded or
+  not, records any pending void as late, and alerts once that a superseded verdict was paid. A void the contract
+  refuses inside the hold alerts the guardian at once, with the hold's end time.
 - **FR-1107**: `Refunded`, `Voided`, `Expired` and `Paid` stakes are never acted on because of a correction.
 - **FR-1108**: Each void is recorded before it is sent and its transaction reference right after broadcast. A void in
   flight is waited for; one dropped or never saved is sent again while the hold lasts; one the hold outran is

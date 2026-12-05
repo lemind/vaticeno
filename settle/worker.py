@@ -30,7 +30,7 @@ from web3 import Web3
 from web3.exceptions import Web3Exception
 
 from settle.alerts import Alerts
-from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, claim_hash, evidence_ref
+from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, Stake, claim_hash, correction_ref, evidence_ref
 from settle.health import record_health
 from settle.tron import TRON_CHAIN_IDS, TRX_USD, TronEscrow
 
@@ -53,10 +53,12 @@ class Run:
     failed: int = 0
     retrying: int = 0
     finished: int = 0
+    voided: int = 0
     tx_references: list[str] = field(default_factory=list)
 
 
-def run_once(conn: psycopg.Connection, escrow: Escrow, now: datetime, sign: bool = True) -> Run:
+def run_once(conn: psycopg.Connection, escrow: Escrow, now: datetime, sign: bool = True,
+             alerts: Alerts | None = None) -> Run:
     """`sign` off: settle only, open nothing new. A new network starts so, and the first authorization is its own
     later step (003 Story 6 scenario 6, T386)."""
     run = Run()
@@ -64,25 +66,189 @@ def run_once(conn: psycopg.Connection, escrow: Escrow, now: datetime, sign: bool
         sign_authorizations(conn, escrow, now, run)
     record_matched(conn, escrow)
     settle_confirmed(conn, escrow, now, run)
+    # A failure here never stops payouts, refunds and expiries of unrelated claims (spec 011 FR-1110).
+    try:
+        void_corrected(conn, escrow, run, alerts)
+        if alerts:
+            alerts.clear("void_step_failed", escrow.network)
+    except Exception as error:  # noqa: BLE001 — reported once while it lasts, and the pass goes on to finish_stakes
+        log.exception("settle.void_step_failed network=%s", escrow.network)
+        if alerts:
+            alerts.raise_once("void_step_failed", escrow.network, repr(error))
     finish_stakes(conn, escrow, run)
     return run
+
+
+def _horizon(escrow: Escrow) -> int:
+    """Seconds after a deadline past which a claim's stakes are long finished: settle, hold and two spare days."""
+    return escrow.timeout + escrow.settlement_window + 2 * 86_400
+
+
+def _differs(stake: Stake, verdict: str | None) -> bool:
+    """The chain holds a HIT or MISS the published verdict no longer says (a published VOID differs from both)."""
+    return stake.outcome in ("hit", "miss") and verdict is not None and stake.outcome != verdict
+
+
+def _alert_once(conn: psycopg.Connection, escrow: Escrow, alerts: Alerts | None, stake: Stake, kind: str,
+                detail: str) -> None:
+    """One alert per stake per kind (FR-1109): the row is the record that it was raised."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            insert into stake_alerts (network, escrow, stake_id, kind) values (%s, %s, %s, %s)
+            on conflict do nothing returning kind
+        """, (escrow.network, escrow.ledger_address, str(stake.id), kind))
+        fresh = cur.fetchone() is not None
+    if not fresh:
+        return
+    log.warning("settle.%s network=%s stake=%s %s", kind, escrow.network, stake.id, detail)
+    if alerts:
+        alerts.raise_alert(f"settle.{kind}", escrow.network, detail, key=f"{escrow.ledger_address}:{stake.id}")
+
+
+def _void_row(conn: psycopg.Connection, escrow: Escrow, stake: Stake) -> dict | None:
+    rows = _rows(conn, """
+        select id::text, state, tx_references from stake_voids
+        where network = %s and escrow = %s and stake_id = %s
+    """, (escrow.network, escrow.ledger_address, str(stake.id)))
+    return rows[0] if rows else None
+
+
+def _mark_late(conn: psycopg.Connection, escrow: Escrow, alerts: Alerts | None, stake: Stake, ledger: dict,
+               row: dict) -> None:
+    """The hold ended before our void landed: the chain's outcome stands, and the record says so."""
+    _execute(conn, "update stake_voids set state = 'late', finished_at = now() where id = %s", (ledger["id"],))
+    _alert_once(conn, escrow, alerts, stake, "void_late", f"slug={row['slug']}")
+
+
+def _void_in_flight(escrow: Escrow, ledger: dict | None) -> bool:
+    return bool(ledger) and ledger["state"] == "sending" and any(
+        escrow.in_flight(tx) for tx in ledger["tx_references"])
+
+
+def void_corrected(conn: psycopg.Connection, escrow: Escrow, run: Run, alerts: Alerts | None) -> None:
+    """A verdict corrected while its stakes are in their hold: the referee voids each one, refunding both sides
+    (spec 011, ADR 015). Every claim still inside the horizon, whatever its outbox row says: a run that died halfway
+    can leave Settled stakes under a pending or failed row. After the hold the chain's outcome is final."""
+    rows = _rows(conn, """
+        select o.claim_id::text, c.slug, v.outcome as verdict, v.correction_id::text, v.chain_reason
+        from settlement_outbox o
+        join claims c on c.id = o.claim_id
+        join published_verdicts v on v.claim_id = o.claim_id
+        where o.network = %s and o.claim_hash is not null and v.corrected
+          and c.deadline_at > now() - make_interval(secs => %s)
+    """, (escrow.network, _horizon(escrow)))
+    if not rows:
+        return
+    # A node that does not answer is the health pass's alert (rpc_down); here each claim is simply tried next pass.
+    try:
+        now = escrow.chain_time()
+    except CHAIN_ERRORS as error:
+        log.warning("settle.void_skipped network=%s error=%s", escrow.network, error)
+        return
+    for row in rows:
+        try:
+            stakes = escrow.stakes_of(claim_hash(row["slug"]))
+        except CHAIN_ERRORS as error:
+            log.warning("settle.void_read_failed slug=%s error=%s", row["slug"], error)
+            continue  # one claim's read never holds up the others
+        for stake in stakes:
+            try:
+                _void_one(conn, escrow, run, alerts, row, stake, now)
+            except CHAIN_ERRORS as error:
+                # Retried next pass while the hold lasts; a transaction still in flight is waited for, never resent.
+                log.warning("settle.void_failed slug=%s stake=%s error=%s", row["slug"], stake.id, error)
+                _execute(conn, """
+                    update stake_voids set last_error = %s
+                    where network = %s and escrow = %s and stake_id = %s
+                """, (str(error)[:500], escrow.network, escrow.ledger_address, str(stake.id)))
+                _alert_once(conn, escrow, alerts, stake, "void_failed", f"slug={row['slug']} error={error}")
+
+
+def _void_one(conn: psycopg.Connection, escrow: Escrow, run: Run, alerts: Alerts | None, row: dict, stake: Stake,
+              now: int) -> None:
+    ledger = _void_row(conn, escrow, stake)
+    if stake.state == "Voided":
+        if ledger and ledger["state"] == "sending":  # ours landed while we waited, or the guardian's did
+            _execute(conn, "update stake_voids set state = 'sent', finished_at = now() where id = %s",
+                     (ledger["id"],))
+        return
+    if stake.state == "Paid":
+        if ledger and ledger["state"] == "sending":  # our void lost the race at the end of the hold
+            _mark_late(conn, escrow, alerts, stake, ledger, row)
+        if _differs(stake, row["verdict"]):
+            _alert_once(conn, escrow, alerts, stake, "paid_superseded",
+                        f"slug={row['slug']}: paid {stake.outcome}, published {row['verdict']}")
+        return
+    if stake.state != "Settled" or not _differs(stake, row["verdict"]):
+        return  # Refunded, Expired, still Matched (settle_confirmed's), or the chain already agrees
+    hold_ends = stake.settled_at + escrow.settlement_window
+    if now >= hold_ends:
+        # The chain's outcome is final and finish_stakes pays it: a void still pending can only revert now.
+        if ledger and ledger["state"] == "sending":
+            _mark_late(conn, escrow, alerts, stake, ledger, row)
+        return
+    if row["chain_reason"] is None:
+        ends = datetime.fromtimestamp(hold_ends, UTC).isoformat()
+        _alert_once(conn, escrow, alerts, stake, "correction_needs_code",
+                    f"slug={row['slug']}: no reason code; the guardian must void by hand before {ends}")
+        return
+    if _void_in_flight(escrow, ledger):
+        return
+    if ledger is None:
+        _execute(conn, """
+            insert into stake_voids (network, escrow, stake_id, claim_id, correction_id, chain_reason)
+            values (%s, %s, %s, %s, %s, %s) on conflict do nothing
+        """, (escrow.network, escrow.ledger_address, str(stake.id), row["claim_id"], row["correction_id"],
+              row["chain_reason"]))
+        ledger = _void_row(conn, escrow, stake)
+    tx = escrow.send_void(stake, int(row["chain_reason"]), correction_ref(row["correction_id"]))
+    if tx is None:
+        # Refused in simulation. A stake someone else just voided or paid is the next pass's to read; one still
+        # Settled is a real refusal (on v1 a token refusing a refund reverts the void), so the guardian is told now.
+        if escrow.stake(stake.id).state != "Settled":
+            return
+        ends = datetime.fromtimestamp(hold_ends, UTC).isoformat()
+        log.warning("settle.void_refused slug=%s stake=%s", row["slug"], stake.id)
+        _execute(conn, "update stake_voids set last_error = %s where id = %s",
+                 ("the contract refused the void in simulation", ledger["id"]))
+        _alert_once(conn, escrow, alerts, stake, "void_failed",
+                    f"slug={row['slug']}: the contract refuses the void; the guardian must void by hand before {ends}")
+        return
+    # Recorded the moment it is sent, before waiting: a crash or a slow receipt never sends a second one.
+    _execute(conn, """
+        update stake_voids set tx_references = array_append(tx_references, %s), attempts = attempts + 1
+        where id = %s
+    """, (tx, ledger["id"]))
+    escrow.wait_mined(tx)
+    _execute(conn, "update stake_voids set state = 'sent', finished_at = now(), last_error = null where id = %s",
+             (ledger["id"],))
+    run.voided += 1
+    run.tx_references.append(tx)
+    log.info("settle.voided slug=%s stake=%s code=%s tx=%s", row["slug"], stake.id, row["chain_reason"], tx)
+    _alert_once(conn, escrow, alerts, stake, "void_sent", f"slug={row['slug']} code={row['chain_reason']} tx={tx}")
 
 
 def finish_stakes(conn: psycopg.Connection, escrow: Escrow, run: Run) -> None:
     """Pays out, refunds and returns whatever the contract allows now, so nobody has to press a button for their
     money. Anyone may make these calls, and the contract pays the right person whoever calls; the worker only
-    spares people the trouble. Claims past every deadline are left alone: their stakes are long finished."""
-    horizon = escrow.timeout + escrow.settlement_window + 2 * 86_400
+    spares people the trouble. Claims past every deadline are left alone: their stakes are long finished.
+    A payout is only ever due after the hold, when no void can land any more: after the hold the chain's outcome is
+    final (spec 011), and a superseded one is reported by void_corrected."""
     rows = _rows(conn, """
         select c.slug from settlement_outbox o join claims c on c.id = o.claim_id
         where o.network = %s and o.claim_hash is not null
           and c.deadline_at > now() - make_interval(secs => %s)
-    """, (escrow.network, horizon))
+    """, (escrow.network, _horizon(escrow)))
     if not rows:
         return
     now = escrow.chain_time()
     for row in rows:
-        for stake in escrow.stakes_of(claim_hash(row["slug"])):
+        try:
+            stakes = escrow.stakes_of(claim_hash(row["slug"]))
+        except CHAIN_ERRORS as error:
+            log.warning("settle.finish_read_failed slug=%s error=%s", row["slug"], error)
+            continue  # one claim's read never holds up the others' payouts and refunds
+        for stake in stakes:
             action = escrow.due_action(stake, now)
             if action is None:
                 continue
@@ -307,7 +473,7 @@ def main() -> None:
                     register(conn, escrow)
                     registered = True
                 try:
-                    run_once(conn, escrow, started, sign)
+                    run_once(conn, escrow, started, sign, alerts)
                     heartbeat(conn, escrow, started, None)
                 except Exception as error:
                     heartbeat(conn, escrow, started, error)

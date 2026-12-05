@@ -119,7 +119,8 @@ What the operator does, and how quickly. Each case is recorded as an incident (b
 
 | What happens | What we do |
 |---|---|
-| **A wrong verdict** is found inside the hold | the guardian voids the affected stakes with its code and evidence; the verdict is corrected on the prediction's page |
+| **A wrong verdict** is found inside the hold | the verdict is corrected on the prediction's page, with its reason code; the referee voids every affected stake automatically while the hold lasts, and both sides get their stake back (ADR 015). Claims with stakes in their hold are re-checked every hour. Where the referee cannot (a correction without a code, a lost key), the guardian voids by hand and the owner is alerted with the hold's end |
+| **A wrong verdict** is found after the hold | the on-chain outcome is final and is paid; the page carries the correction and the owner is told |
 | **A source corrects its value** after the verdict | inside the hold: void with code 1. After it: the page is corrected and the correction published; payouts stand |
 | **The referee's key may be stolen** | the guardian stops new stakes on that network at once, voids any verdict inside the hold that does not match the published one, and leaves every exit open. The key is never used again: a new contract with a new key replaces it, and the old one runs down through payouts, refunds and withdrawals |
 | **A suspected fault or abuse** in the contract | the guardian stops new stakes on that network, every exit stays open; new stakes resume only once the cause is understood and written up |
@@ -132,8 +133,8 @@ What the operator does, and how quickly. Each case is recorded as an incident (b
 | **Tether blocks an address or the escrow, on Tron or Arbitrum** | the same as USDC: the blocked side's money waits as a credit, the other side is paid |
 | **Tether switches on its transfer fee** (zero today, spec 007) | the guardian stops new Tron stakes at once: a deposit would arrive short of the stake it records; exits stay open, and the shortfall is recorded and announced |
 
-**Until spec 011 ships** (ADR 015, proposed), a verdict corrected after it is on the chain raises no alert and is
-not voided automatically: the owner has to spot the correction and void by hand within the hold.
+**A limit we accept.** `payout()` is open to anyone the moment the hold ends. A correction that arrives in its last
+minutes, or a void that is not mined in time, can lose to someone's payout (ADR 015).
 
 **How fast.** The guardian acts **within 24 hours** of an alert, so inside the 72-hour hold. The operator
 brings the guardian's wallet online; nobody else holds it. If the operator cannot act at all, the contract

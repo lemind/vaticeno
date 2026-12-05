@@ -4,6 +4,19 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.3 — 2026-12-05
+
+A wager is never paid on a verdict the bot has withdrawn while it can still be stopped.
+
+- If a verdict is corrected while its stakes are in their 72-hour hold, the bot voids them on the chain and both
+  sides get their own stake back. Before, nothing stopped the payout of the withdrawn outcome.
+- Predictions with money on them are re-checked every hour during the hold, so a correction comes in time. The
+  weekly check alone usually came after the hold had ended.
+- Every correction now states why, in the contract's terms (a source changed its figure, our rules were wrong, or
+  the evidence does not meet the prediction), and its claim page shows how to match it to the chain.
+- Smaller fixes: a correction to VOID can be made by a person; the second check before money moves now compares
+  with the corrected verdict.
+
 ## 1.17.2 — 2026-12-05
 
 The same rule in one place each, after an architecture review of why fixed bugs kept coming back.

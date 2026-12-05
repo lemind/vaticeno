@@ -165,7 +165,8 @@ def db():
         owner = psycopg.connect(url, autocommit=True, connect_timeout=3)
     except psycopg.Error:
         _require("the local database is not running")
-    owner.execute("""truncate feed_posts, feed_queue, opt_outs, sources, cost_events, recheck_findings, wager_replies,
+    owner.execute("""truncate stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources, cost_events,
+        recheck_findings, wager_replies,
         verifier_shadow, outcome_confirmations, settlement_outbox, corrections, resolutions, evidences, positions,
         claims""")
     owner.execute("delete from job_state where job like 'settle-%%'")
@@ -381,8 +382,8 @@ def test_a_verdict_corrected_after_confirmation_is_never_paid_out_on_the_old_out
     _warp_to(w3, claim["deadline"] + 3600)
     _final_verdict(db["owner"], claim, "hit")
     db["owner"].execute("""
-        insert into corrections (claim_id, from_outcome, to_outcome, reason, decided_by)
-        values (%s, 'hit', 'miss', 'the score was 0-1', 'human')
+        insert into corrections (claim_id, from_outcome, to_outcome, reason, decided_by, chain_reason)
+        values (%s, 'hit', 'miss', 'the score was 0-1', 'human', 2)
     """, (claim["id"],))
     run = run_once(db["worker"], chain["client"], _now(w3))
     assert (run.failed, run.tx_references) == (1, [])
@@ -630,3 +631,236 @@ def test_the_worker_records_tron_fees_and_nothing_else_into_costs(db):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         db["worker"].execute("insert into cost_events (provider, operation, units, usd_cost) "
                              "values ('gemini', 'search', 1, 1)")
+
+
+# ---- spec 011: a verdict corrected while its stakes are in the hold is voided on chain (ADR 015) ----
+
+STATE_SETTLED, STATE_PAID, STATE_VOIDED = 3, 4, 5
+
+
+def _settled(fx: dict, db: dict, outcome: str = "hit", amount: int = AMOUNT) -> tuple[dict, int]:
+    """A claim with one matched stake whose verdict the worker has just written to the chain: Settled, hold running."""
+    w3, escrow = fx["w3"], fx["escrow"]
+    claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY)
+    run_once(db["worker"], fx["client"], _now(w3))
+    row = _row(db["owner"], claim)
+    _send(w3, MAKER, escrow.functions.open(
+        claim_hash(claim["slug"]), claim["deadline"], int(row["authorized_until"].timestamp()),
+        bytes.fromhex(row["open_authorization"][2:]), True, amount))
+    stake_id = escrow.functions.stakesOf(claim_hash(claim["slug"])).call()[0]
+    _send(w3, TAKER, escrow.functions.accept(stake_id))
+    _warp_to(w3, claim["deadline"] + 3600)
+    _final_verdict(db["owner"], claim, outcome)
+    assert run_once(db["worker"], fx["client"], _now(w3)).sent == 1
+    assert _stake_state(escrow, stake_id) == STATE_SETTLED
+    return claim, stake_id
+
+
+def _correct(owner, claim: dict, to: str, code: int | None = 2, by: str = "human") -> str:
+    """A correction row. `code=None` writes one as it was written before 0032: no reason code."""
+    was = owner.execute("select outcome from resolutions where claim_id = %s", (claim["id"],)).fetchone()[0]
+    if code is None:
+        owner.execute("alter table corrections disable trigger corrections_insert_rules")
+    try:
+        return owner.execute("""
+            insert into corrections (claim_id, from_outcome, to_outcome, reason, decided_by, chain_reason)
+            values (%s, %s, %s, 'test correction', %s, %s) returning id::text
+        """, (claim["id"], was, to, by, code)).fetchone()[0]
+    finally:
+        if code is None:
+            owner.execute("alter table corrections enable trigger corrections_insert_rules")
+
+
+def _voids(owner, claim: dict) -> list[dict]:
+    cur = owner.execute("""select state, chain_reason, tx_references, attempts from stake_voids
+        where claim_id = %s""", (claim["id"],))
+    names = [c.name for c in cur.description]
+    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+
+
+def _alerts(owner, kind: str) -> int:
+    return owner.execute("select count(*) from stake_alerts where kind = %s", (kind,)).fetchone()[0]
+
+
+def _hold_end(escrow, stake_id: int) -> int:
+    return escrow.functions.stakes(stake_id).call()[6] + 72 * 3600
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_a_verdict_corrected_inside_the_hold_is_voided_and_both_refunded(version, chain, chain_v2, db):
+    fx = chain if version == "v1" else chain_v2
+    w3, escrow, token = fx["w3"], fx["escrow"], fx["token"]
+    amount = AMOUNT if version == "v1" else 250 * USDC
+    maker_before = token.functions.balanceOf(MAKER.address).call()
+    claim, stake_id = _settled(fx, db, amount=amount)
+
+    _correct(db["owner"], claim, "miss", code=2)
+    run = run_once(db["worker"], fx["client"], _now(w3))
+    assert run.voided == 1
+    assert _stake_state(escrow, stake_id) == STATE_VOIDED
+    assert token.functions.balanceOf(MAKER.address).call() == maker_before  # both sides got their own stake back
+    [void] = _voids(db["owner"], claim)
+    assert (void["state"], void["chain_reason"], len(void["tx_references"]), void["attempts"]) == ("sent", 2, 1, 1)
+    assert _alerts(db["owner"], "void_sent") == 1
+
+    # Nothing left to pay: after the hold, anyone's payout() is refused, and the worker sends nothing more.
+    _warp_to(w3, _hold_end(escrow, stake_id))
+    with pytest.raises(ContractLogicError):
+        escrow.functions.payout(stake_id).call({"from": TAKER.address})
+    again = run_once(db["worker"], fx["client"], _now(w3))
+    assert (again.voided, again.finished) == (0, 0)
+
+
+def test_miss_corrected_to_hit_is_voided_with_its_code(chain_v2, db):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    claim, stake_id = _settled(chain_v2, db, outcome="miss", amount=100 * USDC)
+    _correct(db["owner"], claim, "hit", code=1)
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).voided == 1
+    assert _stake_state(escrow, stake_id) == STATE_VOIDED
+    assert _voids(db["owner"], claim)[0]["chain_reason"] == 1
+
+
+def test_a_persons_correction_to_void_is_voided(chain_v2, db):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    claim, stake_id = _settled(chain_v2, db, outcome="hit", amount=100 * USDC)
+    _correct(db["owner"], claim, "void", code=3, by="human")
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).voided == 1
+    assert _stake_state(escrow, stake_id) == STATE_VOIDED
+
+
+def test_a_settled_stake_under_a_failed_row_is_still_voided(chain_v2, db):
+    """A run that died halfway, or a mismatch marked before a settle mined, leaves Settled stakes under a row that
+    is not 'sent' (spec 011 review): the void step reads every claim in the horizon, whatever its row says."""
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    db["owner"].execute("update settlement_outbox set state = 'failed' where claim_id = %s", (claim["id"],))
+    _correct(db["owner"], claim, "miss")
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).voided == 1
+    assert _stake_state(escrow, stake_id) == STATE_VOIDED
+
+
+def test_a_correction_without_a_code_alerts_once_and_the_original_outcome_is_paid_after_the_hold(chain_v2, db):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], claim, "miss", code=None)
+    for _ in range(2):
+        run = run_once(db["worker"], chain_v2["client"], _now(w3))
+        assert (run.voided, run.tx_references) == (0, [])
+    assert _alerts(db["owner"], "correction_needs_code") == 1
+    assert _voids(db["owner"], claim) == []
+
+    _warp_to(w3, _hold_end(escrow, stake_id))
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).finished == 1
+    assert _stake_state(escrow, stake_id) == STATE_PAID  # the chain's outcome is final after the hold
+    run_once(db["worker"], chain_v2["client"], _now(w3))  # the void step reads the stake Paid and says so, once
+    run_once(db["worker"], chain_v2["client"], _now(w3))
+    assert _alerts(db["owner"], "paid_superseded") == 1
+
+
+def test_a_void_in_flight_is_waited_for_and_a_dropped_one_is_sent_again(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    correction = _correct(db["owner"], claim, "miss")
+    # A void sent by an earlier pass whose receipt never came: recorded, its hash still in the node's pool.
+    db["owner"].execute("""
+        insert into stake_voids
+          (network, escrow, stake_id, claim_id, correction_id, chain_reason, tx_references, attempts)
+        values (%s, %s, %s, %s, %s, 2, array['0x' || repeat('ab', 32)], 1)
+    """, (client.network, client.ledger_address, str(stake_id), claim["id"], correction))
+    monkeypatch.setattr(client, "in_flight", lambda tx: True)
+    run = run_once(db["worker"], client, _now(w3))
+    assert (run.voided, run.tx_references) == (0, [])
+    assert _stake_state(escrow, stake_id) == STATE_SETTLED
+    # Still inside the hold, the node drops it: no longer known, so it is sent again.
+    _warp_to(w3, _hold_end(escrow, stake_id) - 60)
+    monkeypatch.setattr(client, "in_flight", lambda tx: False)
+    assert run_once(db["worker"], client, _now(w3)).voided == 1
+    [void] = _voids(db["owner"], claim)
+    assert (void["state"], len(void["tx_references"]), void["attempts"]) == ("sent", 2, 2)
+
+
+def test_after_the_hold_a_pending_void_can_only_revert_so_the_payout_goes_ahead(chain_v2, db, monkeypatch):
+    """A payout is due only once the hold is over, when voidStake reverts TooLate: waiting for our pending void would
+    only hold the winner's money back (review of PR #36). The void is recorded late, and the owner told once."""
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    correction = _correct(db["owner"], claim, "miss")
+    db["owner"].execute("""
+        insert into stake_voids (network, escrow, stake_id, claim_id, correction_id, chain_reason, tx_references)
+        values (%s, %s, %s, %s, %s, 2, array['0x' || repeat('cd', 32)])
+    """, (client.network, client.ledger_address, str(stake_id), claim["id"], correction))
+    _warp_to(w3, _hold_end(escrow, stake_id))
+    monkeypatch.setattr(client, "in_flight", lambda tx: True)
+    assert run_once(db["worker"], client, _now(w3)).finished == 1
+    assert _stake_state(escrow, stake_id) == STATE_PAID
+    assert _voids(db["owner"], claim)[0]["state"] == "late"
+    assert _alerts(db["owner"], "void_late") == 1
+
+
+def test_a_void_the_contract_refuses_inside_the_hold_alerts_the_guardian_once(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], claim, "miss")
+    monkeypatch.setattr(client, "send_void", lambda *_args: None)  # e.g. v1: a token refusing one side's refund
+    for _ in range(2):
+        assert run_once(db["worker"], client, _now(w3)).voided == 0
+    assert _stake_state(escrow, stake_id) == STATE_SETTLED
+    assert _alerts(db["owner"], "void_failed") == 1
+    assert _voids(db["owner"], claim)[0]["state"] == "sending"
+    last_error = db["owner"].execute("select last_error from stake_voids where claim_id = %s",
+                                     (claim["id"],)).fetchone()[0]
+    assert "refused" in last_error
+
+
+def test_one_claims_failed_read_never_holds_up_another_claims_void(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    broken, _ = _settled(chain_v2, db, amount=100 * USDC)
+    fine, fine_stake = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], broken, "miss")
+    _correct(db["owner"], fine, "miss")
+    real = client.stakes_of
+
+    def flaky(hash_: bytes):
+        if hash_ == claim_hash(broken["slug"]):
+            raise OSError("node timed out")
+        return real(hash_)
+
+    monkeypatch.setattr(client, "stakes_of", flaky)
+    assert run_once(db["worker"], client, _now(w3)).voided == 1
+    assert _stake_state(escrow, fine_stake) == STATE_VOIDED
+
+
+def test_finished_stakes_are_never_reinterpreted(chain_v2, db):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    paid, paid_stake = _settled(chain_v2, db, amount=100 * USDC)
+    _warp_to(w3, _hold_end(escrow, paid_stake))
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).finished == 1
+    _correct(db["owner"], paid, "miss")
+    for _ in range(2):
+        run = run_once(db["worker"], chain_v2["client"], _now(w3))
+        assert (run.voided, run.tx_references) == (0, [])
+    assert _stake_state(escrow, paid_stake) == STATE_PAID
+    assert _alerts(db["owner"], "paid_superseded") == 1
+
+
+def test_a_correction_after_the_hold_voids_nothing_and_the_original_outcome_is_paid(chain_v2, db):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _warp_to(w3, _hold_end(escrow, stake_id))
+    _correct(db["owner"], claim, "miss")
+    run = run_once(db["worker"], chain_v2["client"], _now(w3))
+    assert (run.voided, run.finished) == (0, 1)
+    assert _stake_state(escrow, stake_id) == STATE_PAID
+
+
+def test_an_error_in_the_void_step_never_stops_payouts(chain_v2, db, monkeypatch):
+    w3, escrow = chain_v2["w3"], chain_v2["escrow"]
+    _, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _warp_to(w3, _hold_end(escrow, stake_id))
+
+    def broken(*_args, **_kwargs):
+        raise psycopg.errors.InsufficientPrivilege("permission denied for table stake_voids")
+
+    monkeypatch.setattr("settle.worker.void_corrected", broken)
+    assert run_once(db["worker"], chain_v2["client"], _now(w3)).finished == 1
+    assert _stake_state(escrow, stake_id) == STATE_PAID

@@ -146,6 +146,57 @@ describe('insert-only and uniqueness', () => {
   });
 });
 
+// Spec 011 (drizzle/0032): rules on insert only, so the bot can still mark an old correction as posted.
+describe('corrections', () => {
+  async function resolved() {
+    const claim = await insertClaim(t.sql, 'resolving');
+    const evidence = await insertEvidence(t.sql, claim.id);
+    await t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, outcome: 'hit', review_status: 'final', decided_by: 'evidence', decided_at: '2027-01-01T01:00:00Z', deciding_evidence_id: evidence.id })}`;
+    return claim;
+  }
+  const row = (claimId: string, extra: Record<string, unknown> = {}) => ({
+    claim_id: claimId,
+    from_outcome: 'hit',
+    to_outcome: 'miss',
+    reason: 'r',
+    decided_by: 'evidence',
+    ...extra,
+  });
+
+  test('a new correction needs its chain reason code; a VOID needs a person, code or not', async () => {
+    const claim = await resolved();
+    await rejected(
+      t.sql`insert into corrections ${t.sql(row(claim.id))}`,
+      /chain reason code/,
+    );
+    await rejected(
+      t.sql`insert into corrections ${t.sql(row(claim.id, { to_outcome: 'void', chain_reason: 2 }))}`,
+      /VOID needs a person/,
+    );
+    await rejected(
+      t.sql`insert into corrections ${t.sql(row(claim.id, { chain_reason: 4 }))}`,
+      /corrections_chain_reason_check/,
+    );
+    await t.sql`insert into corrections ${t.sql(row(claim.id, { to_outcome: 'void', decided_by: 'human', chain_reason: 3 }))}`;
+  });
+
+  test('a correction written before 0032 can still be marked posted; a code, once set, never changes', async () => {
+    const claim = await resolved();
+    await t.sql`alter table corrections disable trigger corrections_insert_rules`;
+    try {
+      await t.sql`insert into corrections ${t.sql(row(claim.id))}`;
+    } finally {
+      await t.sql`alter table corrections enable trigger corrections_insert_rules`;
+    }
+    await t.sql`update corrections set posted_at = now(), posted_tweet_id = 'p1' where claim_id = ${claim.id}`;
+    await t.sql`update corrections set chain_reason = 2 where claim_id = ${claim.id}`; // filled once
+    await rejected(
+      t.sql`update corrections set chain_reason = 1 where claim_id = ${claim.id}`,
+      /chain reason of correction/,
+    );
+  });
+});
+
 describe('resolutions', () => {
   const final = {
     review_status: 'final',
@@ -249,7 +300,7 @@ describe('row level security', () => {
   test('RLS is enabled on every table', async () => {
     const rows = await t.sql<{ tablename: string; rowsecurity: boolean }[]>`
       select tablename, rowsecurity from pg_tables where schemaname = 'public' and tablename not like '__drizzle%'`;
-    assert.equal(rows.length, 18); // + x_handles (display cache), feed_posts, feed_queue (002), corrections (001 FR-035), job_state, recheck_findings, settlement_outbox, wager_replies, verifier_shadow, outcome_confirmations, network_health (003)
+    assert.equal(rows.length, 20); // + stake_voids, stake_alerts (011), x_handles (display cache), feed_posts, feed_queue (002), corrections (001 FR-035), job_state, recheck_findings, settlement_outbox, wager_replies, verifier_shadow, outcome_confirmations, network_health (003)
     for (const row of rows)
       assert.equal(row.rowsecurity, true, `${row.tablename} has RLS off`);
   });

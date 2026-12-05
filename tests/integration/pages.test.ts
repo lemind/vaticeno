@@ -139,7 +139,7 @@ describe('author page', () => {
     await insertPosition(t.sql, claim.id);
     const evidence = await insertEvidence(t.sql, claim.id, { says: 'hit' });
     await t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, outcome: 'miss', decided_by: 'evidence', review_status: 'final', decided_at: NOW.toISOString(), deciding_evidence_id: evidence.id })}`;
-    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'an absence outranked three reports', decided_by: 'evidence' })}`;
+    await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'an absence outranked three reports', chain_reason: 2, decided_by: 'evidence' })}`;
 
     const page = (await app().inject(`/claim/${claim.slug}`)).body;
     assert.match(page, /<dt>Outcome<\/dt>\s*<dd>\s*HIT/);

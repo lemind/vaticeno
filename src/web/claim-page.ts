@@ -1,5 +1,5 @@
 // GET /claim/:slug (contracts/http.md, 003 FR-040): the contract, its evidence and the verdict. Read-only; no post text.
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { renderStatement } from '../contract/render.js';
 import { ContractSchema } from '../contract/schema.js';
 import type { Db } from '../db/client.js';
@@ -9,6 +9,7 @@ import {
   evidences,
   positions,
   publishedVerdicts,
+  stakeVoids,
   xHandles,
   resolutions,
 } from '../db/schema.js';
@@ -39,8 +40,8 @@ export async function claimPage(
   if (!claim?.contract) return null; // needs info / rejected: no contract to show
   const contract = ContractSchema.parse(claim.contract);
   // Bounded: a public URL never reads without limit (the resolver's backoff keeps evidence small anyway).
-  const [[resolution], [correction], [published], items, people] = await Promise.all(
-    [
+  const [[resolution], [correction], [published], voids, items, people] =
+    await Promise.all([
       db
         .select()
         .from(resolutions)
@@ -56,6 +57,12 @@ export async function claimPage(
         .from(publishedVerdicts)
         .where(eq(publishedVerdicts.claimId, claim.id))
         .limit(1),
+      // Stakes the referee voided on chain for this claim (spec 011): the page says so only when one was.
+      db
+        .select({ stakeId: stakeVoids.stakeId })
+        .from(stakeVoids)
+        .where(and(eq(stakeVoids.claimId, claim.id), eq(stakeVoids.state, 'sent')))
+        .limit(MAX_ROWS),
       db
         .select()
         .from(evidences)
@@ -75,8 +82,7 @@ export async function claimPage(
         .where(eq(positions.claimId, claim.id))
         .orderBy(asc(positions.joinedAt))
         .limit(MAX_ROWS),
-    ],
-  );
+    ]);
 
   const statement = renderStatement(contract);
   const deadline = new Date(contract.deadline_at);
@@ -155,7 +161,20 @@ export async function claimPage(
                       <dd>
                         ${utc(correction.createdAt)} — was
                         ${correction.fromOutcome.toUpperCase()}: ${correction.reason}
-                      </dd>`
+                      </dd>
+                      ${
+                        correction.chainReason && voids.length > 0
+                          ? html`<dt>On chain</dt>
+                              <dd>
+                                ${voids.length === 1 ? '1 stake' : `${voids.length} stakes`}
+                                voided, both sides refunded, with reason
+                                ${correction.chainReason}
+                                (${CHAIN_REASON_WORDS[correction.chainReason]}); the
+                                reference is keccak-256 of
+                                <code>correction:${correction.id}</code>
+                              </dd>`
+                          : ''
+                      }`
                   : ''
               }
               <dt>Decided by</dt>
@@ -231,6 +250,13 @@ export async function claimPage(
   `;
   return layout(`#${claim.slug}`, body);
 }
+
+// The contract's void reason codes (EscrowV2.voidStake, spec 011).
+const CHAIN_REASON_WORDS: Record<number, string> = {
+  1: 'a source corrected its value',
+  2: 'our rules decided wrongly',
+  3: 'the evidence does not meet the contract',
+};
 
 const DECIDED_WORDS: Record<string, string> = {
   evidence: 'the evidence (rules in code)',

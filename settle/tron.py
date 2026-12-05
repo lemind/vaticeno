@@ -18,7 +18,17 @@ from tronpy import Tron
 from tronpy.exceptions import AddressNotFound, TransactionNotFound
 from tronpy.keys import PrivateKey, to_base58check_address, to_hex_address
 
-from settle.chain import BALANCE_OF_ABI, ESCROW_ABI, OUTCOMES, STATES, ChainMismatch, Escrow, Holdings, Stake
+from settle.chain import (
+    BALANCE_OF_ABI,
+    ESCROW_ABI,
+    OUTCOME_NAMES,
+    OUTCOMES,
+    STATES,
+    ChainMismatch,
+    Escrow,
+    Holdings,
+    Stake,
+)
 
 TRON_MAINNET = 728126428
 TRON_CHAIN_IDS = {3448148188, TRON_MAINNET}  # Nile and mainnet: their chain id picks this adapter
@@ -100,7 +110,18 @@ class TronEscrow:
     def stake(self, stake_id: int) -> Stake:
         row = self.contract.functions.stakes(stake_id)
         return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]))
+                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+
+    def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
+        """As on EVM (spec 011): asked first, since a refused call costs no TRX; None when the contract would refuse."""
+        parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, code, evidence])
+        if not self._would_succeed("voidStake(uint256,uint8,bytes32)", parameter):
+            return None
+        return self._send(self.contract.functions.voidStake(stake.id, code, evidence))
+
+    @property
+    def ledger_address(self) -> str:
+        return self.hex_address.lower()
 
     def send_settle(self, stake: Stake, outcome: str, evidence: bytes) -> str:
         current = self.stake(stake.id)

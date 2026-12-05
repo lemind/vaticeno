@@ -225,6 +225,13 @@
       "when": 1792735200000,
       "tag": "0031_published_verdicts",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1792821600000,
+      "tag": "0032_corrected_settlements",
+      "breakpoints": true
     }
   ]
 }

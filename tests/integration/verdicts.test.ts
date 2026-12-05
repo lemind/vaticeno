@@ -239,7 +239,7 @@ test('an [AMENDED] / [EXPIRED] reply from the lock job is posted once under the 
 // landed is never sent twice, and one that never left the machine keeps its turn (§6.7).
 test('a correction is posted once in the claim thread, and a post that never left keeps its turn', async () => {
   const claim = await resolvedClaim('miss');
-  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'an absence outranked three reports', decided_by: 'evidence' })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'an absence outranked three reports', chain_reason: 2, decided_by: 'evidence' })}`;
   let attempts = 0;
   const posts: string[] = [];
   const deps = bot(async (_to, text) => {
@@ -283,7 +283,7 @@ test('a correction is posted once in the claim thread, and a post that never lef
 // result only, so it stays short and never posts a tag (owner decision 2026-10-15).
 test('a correction posts the result, never the stored reason', async () => {
   const claim = await resolvedClaim('miss');
-  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'The prediction named @0xPaulvibe; the count is read from that profile at x.com (2,743 below 3,000).', decided_by: 'human' })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'The prediction named @0xPaulvibe; the count is read from that profile at x.com (2,743 below 3,000).', chain_reason: 2, decided_by: 'human' })}`;
   const posts: string[] = [];
   await postCorrection(
     bot(async (_to, text) => {
@@ -322,7 +322,7 @@ test('a correction too long with its result line still goes out without it', asy
       ),
   });
   await t.sql`insert into resolutions ${t.sql({ claim_id: claim.id, review_status: 'final', outcome: 'hit', decided_by: 'evidence', deciding_evidence_id: evidence.id, decided_at: '2027-01-01T01:00:00Z' })}`;
-  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'the score was read from the wrong column', decided_by: 'human', deciding_evidence_id: evidence.id })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'the score was read from the wrong column', chain_reason: 2, decided_by: 'human', deciding_evidence_id: evidence.id })}`;
   const posts: string[] = [];
   const result = await postCorrection(
     bot(async (_to, text) => {
@@ -343,10 +343,10 @@ test('a correction too long with its result line still goes out without it', asy
 
 test('every recent correction posts itself once, after its verdict went out; older ones are left', async () => {
   const claim = await resolvedClaim('miss');
-  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'weekly recheck', decided_by: 'evidence', created_at: '2027-01-01T01:30:00Z' })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: claim.id, from_outcome: 'miss', to_outcome: 'hit', reason: 'weekly recheck', chain_reason: 2, decided_by: 'evidence', created_at: '2027-01-01T01:30:00Z' })}`;
   const old = await resolvedClaim('hit');
   await t.sql`update claims set verdict_reply_at = '2026-12-01T00:00:00Z' where id = ${old.id}`;
-  await t.sql`insert into corrections ${t.sql({ claim_id: old.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'by hand', decided_by: 'human', created_at: '2026-12-01T00:00:00Z' })}`;
+  await t.sql`insert into corrections ${t.sql({ claim_id: old.id, from_outcome: 'hit', to_outcome: 'miss', reason: 'by hand', chain_reason: 2, decided_by: 'human', created_at: '2026-12-01T00:00:00Z' })}`;
   const posts: string[] = [];
   const deps = bot(async (_to, text) => {
     posts.push(text);
