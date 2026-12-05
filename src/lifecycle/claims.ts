@@ -13,7 +13,7 @@ import { resolveFollowerContract, type UserLookup } from '../contract/x-profile.
 import { newSlug } from '../contract/slug.js';
 import type { Db } from '../db/client.js';
 import { recordCosts } from '../db/costs.js';
-import { type ClaimRow, claims, positions } from '../db/schema.js';
+import { type ClaimRow, claims, positions, xHandles } from '../db/schema.js';
 import type { Coinbase } from '../feeds/coinbase.js';
 import { type CallCost, type LlmClient, LlmSchemaError } from '../llm/client.js';
 import { findFixture, type Fixture } from '../llm/fixture.js';
@@ -104,6 +104,7 @@ export async function evaluateClaimText(
   posted = text, // `text` has its handles stripped for the model; the follower account is named by one
   fixing = false, // a fix to the author's own claim, which `context` holds
 ): Promise<Evaluation> {
+  const authorHandle = authorId ? await cachedHandle(deps.db, authorId) : undefined;
   const proposed = await proposeContract(
     deps.llm,
     deps.normalizerModel,
@@ -112,6 +113,7 @@ export async function evaluateClaimText(
     undefined,
     context,
     fixing,
+    authorHandle,
   );
   costs.push(...proposed.costs);
   if (proposed.kind === 'malformed') {
@@ -149,6 +151,7 @@ export async function evaluateClaimText(
           posted,
           authorId,
           costs,
+          authorHandle,
         )
       : checked.contract;
     decision =
@@ -161,6 +164,19 @@ export async function evaluateClaimText(
     modelId: proposed.modelId,
     selfConfidence: proposal.self_confidence,
   };
+}
+
+// The handle the mentions read cached before routing (INIT_SPEC §3); no extra X read.
+async function cachedHandle(
+  db: ClaimDeps['db'],
+  xUserId: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ handle: xHandles.handle })
+    .from(xHandles)
+    .where(eq(xHandles.xUserId, xUserId))
+    .limit(1);
+  return row?.handle;
 }
 
 // A date or a number: what a post needs before "not a prediction" is worth paying to look into. Plain
@@ -263,6 +279,7 @@ export async function submitClaim(
           input.text,
           input.now,
           costs,
+          input.authorId,
         ),
       };
     });
@@ -739,6 +756,7 @@ async function replyFor(
   text: string,
   now: Date,
   costs: CallCost[],
+  authorId: string,
 ): Promise<string> {
   if (decision.outcome === 'recorded')
     return recordedReply(slug, renderStatement(decision.contract));
@@ -748,6 +766,7 @@ async function replyFor(
     proposal: decision.proposal,
     explanation: decision.explanation,
     now,
+    authorHandle: await cachedHandle(deps.db, authorId),
   });
   costs.push(...built.costs);
   return built.reply;

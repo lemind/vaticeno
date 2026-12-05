@@ -102,6 +102,7 @@ const TweetResponseSchema = z.object({
     referenced_tweets: z
       .array(z.object({ type: z.string(), id: z.string() }))
       .optional(),
+    display_text_range: z.tuple([z.number(), z.number()]).optional(),
   }),
 });
 
@@ -215,7 +216,8 @@ export function createXClient(bearerToken: string) {
       id: string,
     ): Promise<z.infer<typeof TweetResponseSchema>['data']> {
       const json = await getJson(`/tweets/${encodeURIComponent(id)}`, {
-        'tweet.fields': 'author_id,edit_history_tweet_ids,referenced_tweets',
+        'tweet.fields':
+          'author_id,edit_history_tweet_ids,referenced_tweets,display_text_range',
       });
       return TweetResponseSchema.parse(json).data;
     },

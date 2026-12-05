@@ -169,16 +169,17 @@ export async function resolveFollowerContract(
   postText: string,
   posterId: string,
   costs: CallCost[],
+  posterHandle?: string, // the handle cache's name for the poster: their own claim says it (004 T439)
 ): Promise<Contract> {
   if (!isFollowerPrediction(contract)) return contract;
   const account = followerAccount(postText, botHandle);
   if (account?.kind === 'poster')
-    return asFollowerContract(contract, posterId, null);
+    return asFollowerContract(contract, posterId, posterHandle ?? null);
   const handle =
     account?.kind === 'handle' ? account.handle : profileHandle(contract);
   if (!handle)
     return account?.kind === 'unnamed'
-      ? asFollowerContract(contract, posterId, null)
+      ? asFollowerContract(contract, posterId, posterHandle ?? null)
       : contract;
   if (!x) return contract;
   try {

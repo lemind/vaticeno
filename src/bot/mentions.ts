@@ -94,8 +94,17 @@ const LINK_IN_BRACKETS = /\(\s*https?:\/\/t\.co\/\w+(?:\?\S*?)?\s*\)/gi;
 // to the normalizer as a news headline, so two real predictions were refused (004 T428). Only the text
 // the model judges is stripped; routing keeps the body as posted.
 // REVISIT: drop this if the normalizer stops treating a bare link as a mark of news.
-function forModel(text: string): string {
-  return cleanBody(text)
+// The author's own words keep the handles they typed: a handle names whom a claim is about (004 T439).
+// X's reply prefix (before `typedFrom`) and our own handle are not part of the prediction.
+function forModel(text: string, botHandle: string, typedFrom = 0): string {
+  const ours = new RegExp(
+    `(?<![\\w@])@${escapeRegExp(botHandle.replace(/^@/, ''))}\\b`,
+    'gi',
+  );
+  return Array.from(text)
+    .slice(typedFrom)
+    .join('')
+    .replace(ours, ' ')
     .replace(LINK_IN_BRACKETS, ' ') // the brackets too, when they held only the link
     .replace(TCO_LINK, ' ')
     .replace(/\s+/g, ' ')
@@ -253,7 +262,7 @@ export async function routeMention(
     const post = await deps.reader.readVersion(repliedTo);
     // The summon's own words are context for the parent post ("@vaticeno this, by next month").
     const result = await submitClaim(deps, {
-      text: forModel(post.text),
+      text: forModel(post.text, deps.botHandle, post.typedFrom),
       posted: post.text,
       context: [body],
       authorId: mention.author_id,
@@ -285,7 +294,15 @@ export async function routeMention(
   const latest = mention.edit_history_tweet_ids?.at(-1) ?? mention.id;
   const current =
     latest === mention.id
-      ? { versionId: mention.id, text: forModel(mention.text), posted: mention.text }
+      ? {
+          versionId: mention.id,
+          text: forModel(
+            mention.text,
+            deps.botHandle,
+            mention.display_text_range?.[0],
+          ),
+          posted: mention.text,
+        }
       : await currentVersion(deps, mention.id);
   // An edit of the mention gets a new id: the claim is keyed on the first version, so edits never record twice.
   const original = mention.edit_history_tweet_ids?.[0] ?? mention.id;
@@ -334,7 +351,11 @@ async function currentVersion(
   tweetId: string,
 ): Promise<{ versionId: string; text: string; posted: string }> {
   const post = await deps.reader.readVersion(tweetId);
-  return { versionId: post.versionId, text: forModel(post.text), posted: post.text };
+  return {
+    versionId: post.versionId,
+    text: forModel(post.text, deps.botHandle, post.typedFrom),
+    posted: post.text,
+  };
 }
 
 async function runCommand(
