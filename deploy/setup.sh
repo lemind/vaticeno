@@ -24,12 +24,7 @@ if ! command -v caddy &>/dev/null; then
   apt-get update && apt-get install -y caddy
 fi
 
-# Logs capped so the small droplet never fills its disk (research R11).
-mkdir -p /etc/systemd/journald.conf.d
-if [ ! -f /etc/systemd/journald.conf.d/vaticeno.conf ]; then
-  printf '[Journal]\nSystemMaxUse=500M\n' > /etc/systemd/journald.conf.d/vaticeno.conf
-  systemctl restart systemd-journald
-fi
+# The log cap (deploy/journald-vaticeno.conf) is installed by deploy.sh on every deploy.
 
 id vaticeno &>/dev/null || useradd --system --home /opt/vaticeno --shell /usr/sbin/nologin vaticeno
 # The settlement workers' own user: the oracle keys are readable by them alone (003 FR-028).
