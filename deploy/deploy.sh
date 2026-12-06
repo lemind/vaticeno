@@ -14,13 +14,12 @@ COMMIT="$(git rev-parse HEAD)"
 [[ -n "$(git branch -r --contains "$COMMIT")" ]] || { echo "$COMMIT is not pushed: the site links its changelog" >&2; exit 1; }
 grep -q "^## $VERSION " CHANGELOG.md || { echo "CHANGELOG.md has no entry for $VERSION" >&2; exit 1; }
 
-# What git ignores stays here: model weights, training data and venvs (3.3 GB) filled the droplet (003 T387).
-# The one served model is the exception: the shadow verifier reads it.
-rsync -az --delete \
-  --include 'verifier/models/' --include 'verifier/models/served/***' --exclude 'verifier/models/*' \
-  --filter ':- .gitignore' \
-  --exclude node_modules --exclude .git --exclude .state --exclude '.env*' --exclude INIT_SPEC.md \
-  --exclude .build-info.json --exclude .venv --exclude __pycache__ \
+# The server mirrors what git tracks: anything git ignores is neither sent nor kept there (3.3 GB of training
+# files filled the droplet, 003 T387). Protected (P): what only the server makes — secrets, state, installs.
+rsync -az --delete --delete-excluded \
+  --filter 'P /.env*' --filter 'P /.state/' --filter 'P /.venv/' --filter 'P /node_modules/' \
+  --filter 'P /.build-info.json' --filter 'P /*.egg-info/' \
+  --exclude .git --filter ':- .gitignore' \
   ./ "$HOST:/opt/vaticeno/"
 # What is running, written here and never inferred at runtime (003 FR-002). The node version is the
 # server's, so it is read there; the commit and the time are this machine's.
@@ -39,10 +38,10 @@ ssh "$HOST" 'cd /opt/vaticeno && test -x .venv/bin/pip || sudo -u vaticeno pytho
   && cp deploy/vaticeno-status.service /etc/systemd/system/ && systemctl daemon-reload \
   && systemctl enable --now vaticeno-status && systemctl restart vaticeno-status'
 
-# The log cap in the repo is the one the server runs.
-ssh "$HOST" 'mkdir -p /etc/systemd/journald.conf.d \
-  && cp /opt/vaticeno/deploy/journald-vaticeno.conf /etc/systemd/journald.conf.d/vaticeno.conf \
-  && systemctl restart systemd-journald'
+# The log cap in the repo is the one the server runs; journald restarts only when the cap changed.
+ssh "$HOST" 'mkdir -p /etc/systemd/journald.conf.d && cd /etc/systemd/journald.conf.d \
+  && { cmp -s /opt/vaticeno/deploy/journald-vaticeno.conf vaticeno.conf \
+  || { cp /opt/vaticeno/deploy/journald-vaticeno.conf vaticeno.conf && systemctl restart systemd-journald; }; }'
 
 # HTTPS: the Caddyfile in the repo is the one the server runs.
 ssh "$HOST" 'cp /opt/vaticeno/deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy'

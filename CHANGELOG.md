@@ -8,8 +8,8 @@ then the small ones together in one line; versions deployed while it was open sh
 
 The server's disk no longer fills up.
 
-- Smaller fixes: a deploy no longer copies model-training files to the server, and the server's logs are capped at
-  about five weeks.
+- Smaller fixes: the server keeps only what the project tracks, so model-training files, build outputs and private
+  notes no longer end up there; the server's logs are capped at about five weeks.
 
 ## 1.17.3 — 2026-12-05
 
