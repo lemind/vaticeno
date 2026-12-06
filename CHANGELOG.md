@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.4 — 2026-12-06
+
+The server's disk no longer fills up.
+
+- Smaller fixes: a deploy no longer copies model-training files to the server, and the server's logs are capped at
+  about five weeks.
+
 ## 1.17.3 — 2026-12-05
 
 A wager is never paid on a verdict the bot has withdrawn while it can still be stopped.

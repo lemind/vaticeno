@@ -14,7 +14,11 @@ COMMIT="$(git rev-parse HEAD)"
 [[ -n "$(git branch -r --contains "$COMMIT")" ]] || { echo "$COMMIT is not pushed: the site links its changelog" >&2; exit 1; }
 grep -q "^## $VERSION " CHANGELOG.md || { echo "CHANGELOG.md has no entry for $VERSION" >&2; exit 1; }
 
+# What git ignores stays here: model weights, training data and venvs (3.3 GB) filled the droplet (003 T387).
+# The one served model is the exception: the shadow verifier reads it.
 rsync -az --delete \
+  --include 'verifier/models/' --include 'verifier/models/served/***' --exclude 'verifier/models/*' \
+  --filter ':- .gitignore' \
   --exclude node_modules --exclude .git --exclude .state --exclude '.env*' --exclude INIT_SPEC.md \
   --exclude .build-info.json --exclude .venv --exclude __pycache__ \
   ./ "$HOST:/opt/vaticeno/"
@@ -34,6 +38,11 @@ ssh "$HOST" 'cd /opt/vaticeno && test -x .venv/bin/pip || sudo -u vaticeno pytho
   sudo -u vaticeno .venv/bin/pip install -q --upgrade pip && sudo -u vaticeno .venv/bin/pip install -q ".[status,settle]" \
   && cp deploy/vaticeno-status.service /etc/systemd/system/ && systemctl daemon-reload \
   && systemctl enable --now vaticeno-status && systemctl restart vaticeno-status'
+
+# The log cap in the repo is the one the server runs.
+ssh "$HOST" 'mkdir -p /etc/systemd/journald.conf.d \
+  && cp /opt/vaticeno/deploy/journald-vaticeno.conf /etc/systemd/journald.conf.d/vaticeno.conf \
+  && systemctl restart systemd-journald'
 
 # HTTPS: the Caddyfile in the repo is the one the server runs.
 ssh "$HOST" 'cp /opt/vaticeno/deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy'
