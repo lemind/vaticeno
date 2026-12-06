@@ -280,7 +280,7 @@ review before launch (T378a, T380, T381 dropped; FR-031h).
 
 ### F. Server disk (2026-12-06)
 
-- [ ] T387 The droplet's disk at 92% (8.0 of 8.7 GB): the deploy rsynced the whole working tree, git-ignored files included, so 3.3 GB of verifier training leftovers (weights, data, a training venv) sat on the server unused; and the log cap in `setup.sh` was never installed, so the journal grew to its default 876 MB. RAM was not the problem (~250 MB resident across the services). `deploy.sh` now skips what `.gitignore` lists, except the one served model, and installs `deploy/journald-vaticeno.conf` (200M, from a measured ~40 MB a week) on every deploy. Done on the server 2026-12-06: journal 876 → 191 MB, apt cache cleared (92% → 83%). Open: deleting the 3.3 GB of leftovers, which the permission settings left to the owner.
+- [x] T387 The droplet's disk at 92% (8.0 of 8.7 GB): the deploy rsynced the whole working tree, git-ignored files included, so 3.3 GB of verifier training leftovers (weights, data, a training venv) sat on the server unused; and the log cap in `setup.sh` was never installed, so the journal grew to its default 876 MB. RAM was not the problem (~250 MB resident across the services). `deploy.sh` now skips what `.gitignore` lists, except the one served model, and installs `deploy/journald-vaticeno.conf` (200M, from a measured ~40 MB a week) on every deploy. Done on the server 2026-12-06: journal 876 → 191 MB, apt cache cleared (92% → 83%). The leftovers were deleted by the owner on the server: 49%, 4.5 GB free.
 
 **Checkpoint**: per network — real USDC stakes settle and are withdrawn, every alert fires on a test, and
 the other network is unaffected by anything that happens on this one.
