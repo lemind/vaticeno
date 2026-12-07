@@ -1,11 +1,11 @@
-// npm run content:job -- pool|original|digest|record|event|race|verdict — one scheduled feed run, started by its systemd timer
+// npm run content:job -- pool|original|record|event|race|verdict — one scheduled feed run, started by its systemd timer
 // (deploy/vaticeno-content-*.timer), so the feed runs even when the bot does not. Obeys ENABLE_FEED, FEED_DRY_RUN
 // and every cap, and writes the job's state for the status page. By hand, use content:tick.
 import { getLockSql } from '../db/client.js';
 import { runJob, TIMER_JOBS } from '../jobs/scheduler.js';
 import { runPoolPost } from '../content/pool-run.js';
 import { runOriginalPost } from '../content/original-run.js';
-import { runDigest, runRecord } from '../content/record-run.js';
+import { runRecord } from '../content/record-run.js';
 import { runEventPost } from '../content/event-run.js';
 import { runRacePost } from '../content/race-run.js';
 import { runVerdictRepost } from '../content/verdict-run.js';
@@ -31,8 +31,6 @@ await runCli('content-job', async (config) => {
         return runPoolPost(content, now);
       case 'original':
         return runOriginalPost(content, now);
-      case 'digest':
-        return runDigest(content, now);
       case 'record':
         return runRecord(content, now);
       case 'race':

@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.6 — 2026-12-07
+
+The weekly "Coming due this week" post is gone.
+
+- It listed claim codes and dates that told a reader nothing and could not be searched, and each one cost a
+  post. The Friday post with the week's counts stays.
+
 ## 1.17.5 — 2026-12-07
 
 Verdicts show their result, come on time, and a changed fighter is void.

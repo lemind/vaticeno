@@ -1,4 +1,4 @@
-// The Monday digest and the Friday record post (spec 002 US4, spec 005 US4): read the record, write the text, and
+// The Friday record post (spec 002 US4, spec 005 US4): read the record, write the text, and
 // post it in the day's one own-post slot. One X post each, no AI call.
 import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
@@ -7,7 +7,7 @@ import { log } from '../log.js';
 import { captureError, errorText } from '../observe.js';
 import { X_POST_CREATE_USD } from '../x/prices.js';
 import type { OriginalDeps } from './original-run.js';
-import { deadlineDigest, recordPost, type WeekCounts } from './record-posts.js';
+import { recordPost, type WeekCounts } from './record-posts.js';
 import { markPosted, recordPostFailure, reserveSlot, utcDay } from './slots.js';
 import { overSpendCap, recordFeedPost } from './spend.js';
 
@@ -19,48 +19,6 @@ export type RecordRunResult = {
 const WEEK_MS = 7 * 86_400_000;
 // Claims that reached the record: locked, or judged since.
 const ON_RECORD = ['locked', 'resolving', 'resolved', 'void'] as const;
-
-export async function runDigest(
-  deps: OriginalDeps,
-  now: Date,
-): Promise<RecordRunResult> {
-  if (await overSpendCap(deps, now)) return { done: 'cap_reached' };
-  // Only claims of authors on the list are named (constitution VI 2.9.0, 005 FR-014); an empty list names none.
-  const shown = deps.showAuthorIds ?? [];
-  if (shown.length === 0) return { done: 'nothing_new' };
-  const due = await deps.db
-    .select({ slug: claims.slug, deadlineAt: claims.deadlineAt })
-    .from(claims)
-    .where(
-      and(
-        eq(claims.status, 'locked'),
-        inArray(claims.authorXUserId, [...shown]),
-        gte(claims.deadlineAt, now),
-        lte(claims.deadlineAt, new Date(now.getTime() + WEEK_MS)),
-      ),
-    );
-  const recent = await deps.db
-    .select({ payload: feedPosts.payload })
-    .from(feedPosts)
-    .where(
-      and(
-        eq(feedPosts.kind, 'digest'),
-        gte(feedPosts.day, utcDay(new Date(now.getTime() - WEEK_MS))),
-      ),
-    );
-  const named = new Set(
-    recent.flatMap((r) => (r.payload as { slugs?: string[] } | null)?.slugs ?? []),
-  );
-  const digest = deadlineDigest(
-    due.flatMap((c) =>
-      c.deadlineAt ? [{ slug: c.slug, deadlineAt: c.deadlineAt }] : [],
-    ),
-    now,
-    named,
-  );
-  if (!digest) return { done: 'nothing_new' };
-  return publish(deps, now, 'digest', digest.text, { slugs: digest.slugs });
-}
 
 export async function runRecord(
   deps: OriginalDeps,
@@ -127,7 +85,7 @@ export async function weekCounts(db: Db, now: Date): Promise<WeekCounts> {
 async function publish(
   deps: OriginalDeps,
   now: Date,
-  kind: 'digest' | 'record',
+  kind: 'record',
   text: string,
   payload: unknown,
 ): Promise<RecordRunResult> {

@@ -149,7 +149,7 @@ goes into the existing queue as an owner-written original (US2); the bot does no
   one; a daily spend cap stops the whole feed for the day when reached.
 - **FR-009**: Nothing is stored from other people's posts except their ids and the account handle.
 - **FR-010**: Own-feed posting requires a constitution amendment (VI) before it is switched on.
-- **FR-011** (**built in spec 005 T515**: digest Monday 08:17, record Friday 09:47 UTC, in the shared own-post slot): Two kinds of post are written from Vaticeno's own record and from nothing else: the claims
+- **FR-011** (**built in spec 005 T515**: digest Monday 08:17, record Friday 09:47 UTC, in the shared own-post slot; **the digest withdrawn 2026-12-07, owner**: a list of slugs and dates told a reader nothing and cost a post a week): Two kinds of post are written from Vaticeno's own record and from nothing else: the claims
   coming due in the next 7 days (by slug and date) and the past week's counts. Each may go out on up to
   five days a week, at most once a day, Monday to Friday (owner decision 2026-10-09). No AI call, no
   outside source, no link, and no author named — in either post.

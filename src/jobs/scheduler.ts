@@ -1,7 +1,7 @@
 // In-process cron (plan.md): the same service functions as `jobs:tick`, each under its advisory lock so a
 // manual tick never overlaps. One process runs this (ENABLE_JOBS=true on exactly one instance).
 import cron from 'node-cron';
-import { eq, sql as raw } from 'drizzle-orm';
+import { eq, notInArray, sql as raw } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Sql } from 'postgres';
 import { expireNeedsInfo, expireWithheldDrafts } from '../lifecycle/expire.js';
@@ -47,8 +47,6 @@ export const SCHEDULES = {
   verdicts: '*/5 * * * *',
   pool: '23 9 * * *',
   original: '41 13 * * *',
-  // Before the queue on its day, so the record takes the own-post slot (005 FR-009).
-  digest: '17 8 * * 1',
   record: '47 9 * * 5',
   // After the queue run, only when the day's own-post slot is still free (005 US3a).
   event: '11 15 * * *',
@@ -66,7 +64,6 @@ export const SCHEDULES = {
 export const TIMER_JOBS = [
   'pool',
   'original',
-  'digest',
   'record',
   'event',
   'race',
@@ -84,7 +81,6 @@ const INTERVALS_SEC: Record<keyof typeof SCHEDULES, number> = {
   verdicts: 300,
   pool: 30 * 3600,
   original: 86_400,
-  digest: 7 * 86_400,
   record: 7 * 86_400,
   event: 86_400,
   race: 6 * 86_400,
@@ -112,6 +108,8 @@ export async function seedJobState(db: Db): Promise<void> {
       target: jobState.job,
       set: { staleAfterSeconds: raw`excluded.stale_after_seconds` },
     });
+  // A job taken out of the code (the Monday digest, owner 2026-12-07) leaves no stale row on the status page.
+  await db.delete(jobState).where(notInArray(jobState.job, jobNames()));
 }
 
 const jobNames = () => Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>;
