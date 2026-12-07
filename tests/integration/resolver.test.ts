@@ -91,10 +91,11 @@ function deps(
     badJudge?: string[];
     arbiter?: 'malformed';
     searchFailsFrom?: number; // this search call and every later one is an outage
+    redirects?: Record<string, string>; // a search link and the page it lands on
   } = {},
 ) {
   let searchCalls = 0;
-  const calls = { web: 0 };
+  const calls = { web: 0, search: 0 };
   const coinbase = {
     productStatus: async () => {
       if (options.candles === 'outage') throw new FeedUnavailable('down');
@@ -109,6 +110,7 @@ function deps(
     mode: 'replay',
     groundedSearch: async () => {
       calls.web++;
+      calls.search++;
       searchCalls++;
       if (options.searchFailsFrom !== undefined && searchCalls >= options.searchFailsFrom)
         throw new LlmUnavailable('search call failed: 429');
@@ -170,7 +172,8 @@ function deps(
       };
     },
   } as unknown as LlmClient;
-  const fetchPage = async (url: string) => {
+  const fetchPage = async (link: string) => {
+    const url = options.redirects?.[link] ?? link;
     if (options.down?.includes(url)) throw new SourceUnavailable(`${url} timed out`);
     if (options.blocked?.includes(url))
       throw new SourceUnavailable(`${url}: HTTP 403`, { transient: false });
@@ -354,6 +357,43 @@ describe('web claims', () => {
     assert.equal(await evidenceCount(claim.id), 16);
     const read = await t.sql`select url from evidences where claim_id = ${claim.id}`;
     assert.ok(!read.some((r) => r.url === links[15]), 'no step after the one that decided');
+  });
+
+  test('a page reached through a second link does not count toward a step (004 FR-017)', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const links = ['https://r/1', 'https://r/2', 'https://a.org/x', 'https://b.org/x', 'https://c.org/x'];
+    const other = (i: number) => ({ says: 'irrelevant', quote: null, event_date: null, text: `other ${i}`, trust: 'established' as const });
+    const pages: Record<string, WebPage> = {
+      [fda]: other(0),
+      [reuters]: other(1),
+      'https://a.org/x': other(2),
+      'https://b.org/x': other(3),
+      'https://c.org/x': other(4),
+    };
+    const redirects = { 'https://r/1': reuters, 'https://r/2': reuters };
+    await resolveDueClaims(deps({ pages, search: links, redirects }).deps, AFTER);
+    // Step 1 the record; step 2 three new pages although four links were taken (r/2 is Reuters again); step 3 the last one.
+    assert.equal(await evidenceCount(claim.id), 5);
+  });
+
+  test('nothing to find: the ladder stops after 4 searches (004 FR-017)', async () => {
+    await lockedClaim(WEB_CONTRACT);
+    const d = deps({ pages: { [fda]: { says: 'irrelevant', quote: null, event_date: null, text: 'x' } }, search: [] });
+    await resolveDueClaims(d.deps, AFTER);
+    assert.equal(d.calls.search, 4);
+  });
+
+  test('only the official source has the result: the cross-check stops after step 3, 9 pages (004 FR-017)', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const links = Array.from({ length: 20 }, (_, i) => `https://site${i}.org/x`);
+    const pages: Record<string, WebPage> = {
+      [fda]: { says: 'hit', quote, event_date: '2026-10-03', text: `Today the ${quote} in adults.` },
+      ...Object.fromEntries(
+        links.map((url, i) => [url, { says: 'irrelevant', quote: null, event_date: null, text: `other ${i}`, trust: 'established' as const }]),
+      ),
+    };
+    assert.equal((await resolveDueClaims(deps({ pages, search: links }).deps, AFTER)).final, 1);
+    assert.equal(await evidenceCount(claim.id), 9);
   });
 
   test('a search that fails part-way keeps the pages already read (004 FR-017)', async () => {
