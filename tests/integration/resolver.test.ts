@@ -6,7 +6,7 @@ import {
   type Coinbase,
   FeedUnavailable,
 } from '../../src/feeds/coinbase.js';
-import { type LlmClient, LlmSchemaError } from '../../src/llm/client.js';
+import { type LlmClient, LlmSchemaError, LlmUnavailable } from '../../src/llm/client.js';
 import { SourceUnavailable } from '../../src/resolve/fetch.js';
 import {
   confirmOutcome,
@@ -90,8 +90,10 @@ function deps(
     blocked?: string[];
     badJudge?: string[];
     arbiter?: 'malformed';
+    searchFailsFrom?: number; // this search call and every later one is an outage
   } = {},
 ) {
+  let searchCalls = 0;
   const calls = { web: 0 };
   const coinbase = {
     productStatus: async () => {
@@ -107,6 +109,9 @@ function deps(
     mode: 'replay',
     groundedSearch: async () => {
       calls.web++;
+      searchCalls++;
+      if (options.searchFailsFrom !== undefined && searchCalls >= options.searchFailsFrom)
+        throw new LlmUnavailable('search call failed: 429');
       return { queries: ['q'], urls: options.search ?? [], costs: [] };
     },
     generateJson: async ({
@@ -327,6 +332,39 @@ describe('web claims', () => {
     assert.equal((await resolutionRow(claim.id))!.outcome, 'hit');
     const read = await t.sql`select url from evidences where claim_id = ${claim.id}`;
     assert.ok(read.some((r) => r.url === fdaResults), 'the next result was read in the same run');
+  });
+
+  test('the ladder climbs 1, 3, 5, 7 pages and stops at the step where a second site has the result (004 FR-017)', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const links = Array.from({ length: 20 }, (_, i) => `https://site${i}.org/x`);
+    const pages: Record<string, WebPage> = {
+      [fda]: { says: 'irrelevant', quote: null, event_date: null, text: 'Approvals.' },
+      ...Object.fromEntries(
+        links.map((url, i) => [
+          url,
+          i === 7 || i === 8
+            ? { says: 'hit', quote, event_date: '2026-10-03', text: `${quote} today.`, trust: 'established' as const }
+            : { says: 'irrelevant', quote: null, event_date: null, text: `other news ${i}`, trust: 'established' as const },
+        ]),
+      ),
+    };
+    assert.equal((await resolveDueClaims(deps({ pages, search: links }).deps, AFTER)).final, 1);
+    assert.equal((await resolutionRow(claim.id))!.outcome, 'hit');
+    // Step 1 the record, step 2 links 0–2, step 3 links 3–7 (one result), step 4 links 8–14 (the second): 16 pages.
+    assert.equal(await evidenceCount(claim.id), 16);
+    const read = await t.sql`select url from evidences where claim_id = ${claim.id}`;
+    assert.ok(!read.some((r) => r.url === links[15]), 'no step after the one that decided');
+  });
+
+  test('a search that fails part-way keeps the pages already read (004 FR-017)', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const pages: Record<string, WebPage> = {
+      [fda]: { says: 'pending', quote: 'Decisions due', event_date: null, text: 'Decisions due.' },
+      [reuters]: { says: 'irrelevant', quote: null, event_date: null, text: 'other', trust: 'established' as const },
+    };
+    const outcome = await resolveDueClaims(deps({ pages, search: [reuters], searchFailsFrom: 2 }).deps, AFTER);
+    assert.equal(outcome.waiting, 1, 'the primary pending was stored: a wait, not an outage');
+    assert.equal(await evidenceCount(claim.id), 2);
   });
 
   test('a quote not on the page fails the gate and does not count', async () => {

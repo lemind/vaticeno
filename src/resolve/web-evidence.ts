@@ -2,7 +2,12 @@
 // live only in memory for this run; what survives is the evidence row (link, hash, answer, gates).
 import { SCHEDULED_EVENT_KINDS } from '../contract/schema.js';
 import type { Contract } from '../contract/schema.js';
-import { type CallCost, type LlmClient, LlmSchemaError } from '../llm/client.js';
+import {
+  type CallCost,
+  type LlmClient,
+  LlmSchemaError,
+  LlmUnavailable,
+} from '../llm/client.js';
 import { JUDGE_VERSION, judgePage, searchSources } from '../llm/judges.js';
 import { log } from '../log.js';
 import { type PageFetcher, SourceUnavailable } from './fetch.js';
@@ -13,9 +18,9 @@ import { type GroupFacts, independenceOf } from './groups.js';
 import { contractEventKey, type EventIdentity, matchEvent } from './relevance.js';
 import { capTrust, hostOf, registrableDomain } from './trust.js';
 
-const MAX_PAGES = 8;
-const MAX_DOCUMENTS = 2; // the issuer's linked reports per run, on top of MAX_PAGES (009 FR-902)
-const LADDER_PAGES = 3; // read once more when the first pages would leave the claim waiting (004 FR-017)
+const LADDER = [1, 3, 5, 7, 9]; // new pages read per step; a step only while the claim would wait (004 FR-017)
+const MAX_SEARCHES = 4; // search passes per run, each run only when the ladder has no link left to read
+const MAX_DOCUMENTS = 2; // the issuer's linked reports per run, read before the next search result (009 FR-902)
 const TRUST_ORDER = { primary: 0, established: 1, weak: 2 } as const;
 
 export type WebDeps = {
@@ -50,31 +55,14 @@ export async function gatherWebEvidence(
   knownSources: readonly string[],
   costs: CallCost[], // filled as calls are paid, so an outage part-way still records its spend
 ): Promise<GatheredItem[]> {
-  // Two independent search passes (outages propagate: no evidence, retry next run).
-  const passA = await searchSources(
-    deps.llm,
-    deps.judgeModelA,
-    contract,
-    window,
-    1,
-    knownSources,
-  );
-  costs.push(...passA.costs);
-  const passB = await searchSources(
-    deps.llm,
-    deps.judgeModelB,
-    contract,
-    window,
-    2,
-    knownSources,
-  );
-  costs.push(...passB.costs);
-  const queries = [...new Set([...passA.queries, ...passB.queries])];
-  const searchQuery = queries.join(' | ').slice(0, 500) || null;
-  const found = [...new Set([...passA.urls, ...passB.urls])];
-
-  // The contract's own record is always read (also for absence evidence after the deadline).
-  const urls = [...new Set([contract.source.locator, ...found])].slice(0, MAX_PAGES);
+  // A ladder (004 FR-017): the contract's own record first, then 3, 5, 7 and 9 more pages, a step only while
+  // the pages read so far would leave the claim waiting. Searches run as pages are needed, at most MAX_SEARCHES.
+  const queue = [contract.source.locator]; // links not yet read, in the order found
+  const tried = new Set<string>(); // every link taken from the queue, so a search repeating it adds nothing
+  const queries: string[] = [];
+  let searches = 0;
+  let searchFound = 0; // links the searches returned, to tell "nothing found" from "nothing read"
+  let searchFailed = false;
   const issuerSite = siteOf(contract.source.locator);
   const documents = new Set<string>(); // queued from the issuer's own pages; their final URL must stay on its site
   let documentsLeft = MAX_DOCUMENTS;
@@ -92,35 +80,41 @@ export async function gatherWebEvidence(
     startTimeCounts: SCHEDULED_EVENT_KINDS.includes(contract.source.kind),
     knownStart,
   };
-  let laddered = false;
-  for (let next = 0; ; next++) {
-    // The pages read would leave the claim waiting: read the next results, then search once more (004 FR-017).
-    if (next >= urls.length) {
-      if (laddered || !leavesWaiting(judged, gateWindow)) break;
-      laddered = true;
-      let more = found.filter((url) => !urls.includes(url));
-      if (more.length < LADDER_PAGES) {
-        const passC = await searchSources(
-          deps.llm,
-          deps.judgeModelA,
-          contract,
-          window,
-          3,
-          knownSources,
-        );
-        costs.push(...passC.costs);
-        more = [
-          ...new Set([...more, ...passC.urls.filter((url) => !urls.includes(url))]),
-        ];
-      }
-      log('info', 'more sources read', {
-        event: 'evidence.ladder',
-        pages: Math.min(more.length, LADDER_PAGES),
+  const searchQuery = () => queries.join(' | ').slice(0, 500) || null;
+
+  // One more search when the queue is empty. Passes alternate the two judge models, as the two independent
+  // passes always did. A failed search stops the ladder; what was read stays (an outage only if nothing settled).
+  async function searchMore(): Promise<boolean> {
+    if (searches >= MAX_SEARCHES || searchFailed) return false;
+    searches++;
+    try {
+      const pass = await searchSources(
+        deps.llm,
+        searches % 2 === 1 ? deps.judgeModelA : deps.judgeModelB,
+        contract,
+        window,
+        searches,
+        knownSources,
+      );
+      costs.push(...pass.costs);
+      queries.push(...pass.queries.filter((q) => !queries.includes(q)));
+      searchFound += pass.urls.length;
+      for (const url of pass.urls)
+        if (!tried.has(url) && !queue.includes(url)) queue.push(url);
+    } catch (error) {
+      if (!(error instanceof LlmUnavailable) || judged.length === 0) throw error; // nothing read yet: an outage
+      searchFailed = true;
+      log('warn', 'search failed part-way; keeping the pages read', {
+        event: 'evidence.search_failed',
+        searches,
+        error: String(error),
       });
-      if (more.length === 0) break;
-      urls.push(...more.slice(0, LADDER_PAGES));
     }
-    const url = urls[next]!;
+    return true;
+  }
+
+  // Fetch and judge one link. True when it added a page not judged before in this run.
+  async function readPage(url: string): Promise<boolean> {
     let page;
     try {
       page = await deps.fetchPage(url);
@@ -134,9 +128,9 @@ export async function gatherWebEvidence(
         transient: error.transient,
         error: String(error),
       });
-      continue;
+      return false;
     }
-    if (seen.has(page.url)) continue;
+    if (seen.has(page.url)) return false;
     seen.add(page.url);
     // A linked report that redirected off the issuer's site is not the issuer's report (009 review H2).
     if (documents.has(url) && siteOf(page.url) !== issuerSite) {
@@ -145,7 +139,7 @@ export async function gatherWebEvidence(
         url,
         final: page.url,
       });
-      continue;
+      return false;
     }
     try {
       const { judgement, costs: judgeCosts } = await judgePage(
@@ -186,12 +180,12 @@ export async function gatherWebEvidence(
         trustReason: judgement.trust_reason,
         resultSummary: judgement.result ?? null,
         contentSha256: page.sha256,
-        searchQuery,
+        searchQuery: searchQuery(),
         modelId: deps.judgeModelA,
         instructionVersion: deps.judgeVersion ?? JUDGE_VERSION,
         pageText: page.text,
       });
-      // The issuer's page had no answer: read the reports it links on its own site (009 FR-902).
+      // The issuer's page had no answer: read the reports it links on its own site next (009 FR-902).
       if (
         judgement.says !== 'hit' &&
         judgement.says !== 'miss' &&
@@ -199,11 +193,12 @@ export async function gatherWebEvidence(
         siteOf(page.url) === issuerSite
       )
         for (const link of page.documents)
-          if (documentsLeft > 0 && !urls.includes(link)) {
-            urls.push(link);
+          if (documentsLeft > 0 && !tried.has(link) && !queue.includes(link)) {
+            queue.unshift(link);
             documents.add(link);
             documentsLeft--;
           }
+      return true;
     } catch (error) {
       if (!(error instanceof LlmSchemaError)) throw error;
       costs.push(...error.costs);
@@ -212,7 +207,33 @@ export async function gatherWebEvidence(
         event: 'evidence.judge_malformed',
         url: page.url,
       });
+      return false;
     }
+  }
+
+  for (const [step, size] of LADDER.entries()) {
+    let read = 0;
+    while (read < size) {
+      const url = queue.shift();
+      if (url === undefined) {
+        if (await searchMore()) continue;
+        break;
+      }
+      tried.add(url);
+      if (await readPage(url)) read++;
+    }
+    const decides = !leavesWaiting(judged, gateWindow);
+    log('info', 'ladder step read', {
+      event: 'evidence.ladder',
+      step: step + 1,
+      pages: read,
+      decides,
+    });
+    if (
+      decides ||
+      (queue.length === 0 && (searches >= MAX_SEARCHES || searchFailed))
+    )
+      break;
   }
 
   // Each page on its own merits first (004 FR-005); which of them speaks for its source comes after.
@@ -231,36 +252,39 @@ export async function gatherWebEvidence(
       quoteFound: item.gates.quote_found,
     }),
   );
-  const readNothing = judged.length === 0 && unreadable > 0 && found.length > 0;
-  if (!settled && (transientFailures > 0 || readNothing)) {
+  const readNothing = judged.length === 0 && unreadable > 0 && searchFound > 0;
+  if (!settled && (transientFailures > 0 || readNothing || searchFailed)) {
     throw new SourceUnavailable(
       `${unreadable} source pages could not be read or judged`,
     );
   }
   // An empty search still writes one row, so "nothing found" runs can be counted (data-model evidences.run_at).
-  if (items.length === 0) items.push(emptySearchItem(searchQuery, now));
+  if (items.length === 0) items.push(emptySearchItem(searchQuery(), now));
   return items;
 }
 
-// The run as read so far would wait: a primary page says pending and none of the primary source passed with
-// the result, or no page passed with a result at all (decide.ts, 004 FR-016).
+// The pages read so far are not enough to stop climbing: fewer than two sites passed with a result, so nothing
+// was cross-checked (001 FR-034), or a primary page says pending and no primary page passed with the result.
 function leavesWaiting(
   judged: ReadonlyArray<Omit<GatheredItem, 'gates' | 'passed'>>,
   gateWindow: Parameters<typeof runGates>[1],
 ): boolean {
+  const primarySays = (says: string) =>
+    judged.some(
+      (item) =>
+        item.draft.trustLevel === 'primary' &&
+        item.draft.says === says &&
+        item.draft.quoteFound !== false,
+    );
+  if (primarySays('entity_gone')) return false; // counted across runs, not answered by more pages
   const results = judged.filter(
     (item) =>
       (item.draft.says === 'hit' || item.draft.says === 'miss') &&
       runGates(item.draft, gateWindow).passed,
   );
-  const pendingHeld =
-    judged.some(
-      (item) =>
-        item.draft.trustLevel === 'primary' &&
-        item.draft.says === 'pending' &&
-        item.draft.quoteFound !== false,
-    ) && !results.some((item) => item.draft.trustLevel === 'primary');
-  return pendingHeld || results.length === 0;
+  const primaryFinal = results.some((item) => item.draft.trustLevel === 'primary');
+  if (primarySays('pending') && !primaryFinal) return true;
+  return new Set(results.map((item) => item.sourceName)).size < 2;
 }
 
 function siteOf(url: string): string | null {

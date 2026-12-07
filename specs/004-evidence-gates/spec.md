@@ -197,11 +197,13 @@ was discarded for another reason, so it did no harm this time.
   passed every gate outranks a schedule or events page of the same site that has not caught up. Established
   results alone still wait for the primary source (001 resolution table). Owner, 2026-12-07, after #hwca8
   was decided 16 days late although the UFC's own results page and Sherdog reported the result the next day.
-- **FR-017**: A run whose pages would leave the claim waiting — a primary page says pending and no page of the
-  primary source passed with the result, or no page passed with a result at all — reads 3 more pages in the
-  same run: first the search results not yet read, then one more search if fewer than 3 remain. Once per run,
-  so a claim costs at most one search and 3 page reads more per run. This lifts FR-013 for that case (owner,
-  2026-12-07: "if sources say pending, check the next 3").
+- **FR-017**: Pages are read on a ladder: the contract's own record, then 3, 5, 7 and 9 more pages (25 at
+  most, plus the issuer's linked reports), one step at a time. The next step is read only while the pages so
+  far are not enough: fewer than two sites passed with a result, so nothing is cross-checked (001 FR-034), or
+  a primary page says pending and no primary page passed with the result. Links come from the search results
+  not yet read; a new search runs only when none is left, at most 4 per run. A page already read through
+  another link does not count toward a step. A search that fails part-way keeps what was read: an outage only
+  if nothing settled. This lifts FR-013 for that case (owner, 2026-12-07: "1, 3, 5, 7, 9").
 
 ### Key Entities
 

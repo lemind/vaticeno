@@ -14,8 +14,9 @@ Verdicts show their result, come on time, and a changed fighter is void.
   was replaced; the Magomedov–Adesanya verdict was corrected to void.
 - An official events page that has not caught up no longer holds back a verdict its own results page already
   shows; the Procházka–Stirling verdict came 16 days late because of it.
-- When the sources read so far say the result is not out yet, or none has it, three more are read at once
-  instead of waiting a day.
+- Sources are read on a ladder: the official page, then 3, 5, 7 and 9 more, until two sites agree on the
+  result, so a verdict is cross-checked whenever a second source exists, and a result nobody has yet is
+  searched for harder before the bot waits a day.
 
 ## 1.17.4 — 2026-12-06
 
