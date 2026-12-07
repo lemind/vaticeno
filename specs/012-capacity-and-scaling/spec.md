@@ -24,29 +24,36 @@ them: the event history in Postgres, and code that behaves exactly as before whe
 
 ### User Story 1 — Every fact is recorded once and reaches every reader, whatever crashes (Priority: P1)
 
-Every change that matters (a claim recorded, locked, judged, corrected; a stake matched, settled, paid, voided,
-refunded, expired) is written once to a permanent history, in order per claim, and delivered from there to the
-event log and the task queue. A crash, a broker outage, or someone else calling the contract loses nothing.
+Every change that matters is written once to a permanent history, in order per claim. Claim changes (recorded,
+locked, judged, corrected) are recorded in the transaction that makes them. Stake changes are **observed** on the
+chain: every state the worker sees, and the states that must have come before it, until the stake reaches an end
+state. The whole history goes to the event log; the events that create work go to the task queue. A crash, a
+broker outage, or someone else calling the contract loses nothing that can be observed.
 
 **Why this priority**: every other piece reads from it. Without one source of facts, the brokers would each
 carry a different story.
 
 **Independent Test**: in the local cluster, take a claim through its life and a stake through settlement. Kill
-the publisher, the settlement worker and each broker in turn mid-run. Afterwards the history holds each fact once,
-in per-claim order, and each broker has received every one of them.
+the publisher, the settlement worker and each broker in turn mid-run. Afterwards the history holds each observable
+and derived fact once, in per-claim order; the log has every event; the queue has every task.
 
 **Acceptance Scenarios**:
 1. **Given** a claim change in the database, **When** its transaction commits, **Then** its event is in the history
    with the next per-claim sequence number, written in the same transaction; a rolled-back change leaves no event.
 2. **Given** a stake whose on-chain state changed, **When** the settlement worker next reads the finalized chain,
-   **Then** it records the new state once, with the block it observed; read again, nothing new is written.
-3. **Given** someone other than the worker called a payout, **Then** it is recorded exactly as the worker's own.
-4. **Given** a stake first seen already voided or paid, **Then** its settlement is recorded too, dated by the
-   chain's settlement time.
-5. **Given** the event log is down for an hour, **Then** the task queue still receives every event on time, and the
+   **Then** it records the new state once, with the block it observed; read again, neither the events nor the
+   claim's sequence change.
+3. **Given** someone other than the worker called a payout, even months after the hold, **Then** it is recorded
+   exactly as the worker's own: a stake is watched until it reaches an end state (paid, voided, refunded, expired).
+4. **Given** a stake first seen in a later state, **Then** the states that must have come before it are recorded
+   too (the derivation table in the data model): a settlement is dated by the chain's settlement time, and a state
+   whose time the chain does not keep (a match, a payout seen late) is recorded as observed, with no time claimed.
+5. **Given** a VOID settled on chain (the contract refunds at once), **Then** both its settlement and its refund
+   are recorded.
+6. **Given** the event log is down for an hour, **Then** the task queue still receives every task on time, and the
    log catches up when it returns, in order. The reverse holds too.
-6. **Given** an event delivered twice, **Then** every reader acts on it once.
-7. **Given** a reader that sees a gap in a claim's sequence, **Then** it fills the gap from the history before
+7. **Given** an event delivered twice, **Then** every reader acts on it once.
+8. **Given** a reader that sees a gap in a claim's sequence, **Then** it fills the gap from the history before
    acting, never out of order.
 
 ---
@@ -129,31 +136,38 @@ exactly once and is never posted twice.
 
 **Acceptance Scenarios**:
 1. **Given** a judged claim by a listed author, **Then** one repost task is queued.
-2. **Given** a task that fails, **Then** it is retried after 30 seconds, then 2, 10 and 30 minutes; the fifth failure
-   puts it in the dead-letter queue exactly once.
-3. **Given** three consumers and ten due tasks, **Then** no more posts are made than the daily cap allows.
-4. **Given** a consumer that crashes after posting but before acknowledging, **Then** the repeat delivery finds the
+2. **Given** a task that fails, **Then** it is retried after 30 seconds, then 2, 10 and 30 minutes; after the fifth
+   failure it has exactly one dead-letter record, whatever the number of copies the broker holds.
+3. **Given** a judged claim whose verdict reply was deliberately withheld (the author sent STOP), **Then** the task
+   ends at once as skipped; it is never retried or dead-lettered.
+4. **Given** three consumers and ten due tasks, **Then** no more posts are made than the daily cap allows.
+5. **Given** a consumer that crashes after posting but before acknowledging, **Then** the repeat delivery finds the
    post already recorded and does not post again.
-5. **Given** production with no broker configured, **Then** reposts run exactly as they do today.
+6. **Given** production with no broker configured, **Then** reposts run exactly as they do today.
 
 ---
 
 ### User Story 6 — Public pages stay fast and correct under load (Priority: P2)
 
-Claim and author pages are served from a short-lived cache, a correction is never served stale, public pages are
-rate-limited per address, and page replicas share database connections through the transaction pooler.
+Claim and author pages are served from a short-lived cache. A claim page is never served stale: its cache entry
+belongs to one version of the claim, and any change to the claim makes a new version. An author page may lag by
+up to 30 seconds. Public pages are rate-limited per address; page replicas share database connections through the
+transaction pooler.
 
 **Independent Test**: under load in the local cluster, correct a verdict; the claim page shows the correction on
 the next request, and the database's connection count stays inside its limit at 4 page replicas.
 
 **Acceptance Scenarios**:
-1. **Given** a claim page served recently, **Then** a repeat within 30 seconds is served from the cache.
-2. **Given** a claim judged or corrected, **Then** its cached pages are dropped at once.
-3. **Given** a wager page, **Then** it is never cached.
-4. **Given** one address over the rate limit, **Then** it gets a "too many requests" answer, and other addresses are
-   unaffected.
-5. **Given** the cache is down, **Then** pages are served from the database, slower but correct.
-6. **Given** fetched evidence pages (never X), **Then** a repeat fetch inside the cache's lifetime is served from
+1. **Given** a claim page served recently and the claim unchanged, **Then** a repeat within 30 seconds is served
+   from the cache.
+2. **Given** a claim locked, judged or corrected, **Then** the next request for its page renders the new version,
+   even if the event log or the invalidator is down.
+3. **Given** a claim judged or corrected, **Then** its author's page shows it within 30 seconds.
+4. **Given** a wager page, **Then** it is never cached.
+5. **Given** one address over the rate limit, **Then** it gets a "too many requests" answer, and other addresses are
+   unaffected; an address in a forwarding header is believed only from the proxies the deployment names.
+6. **Given** the cache is down, **Then** pages are served from the database, slower but correct.
+7. **Given** fetched evidence pages (never X), **Then** a repeat fetch inside the cache's lifetime is served from
    the cache.
 
 ---
@@ -195,8 +209,13 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   is lost.
 - **A chain reorganization**: only finalized state is recorded (finalized block on Base and Arbitrum, confirmed
   state on Tron); the worker's own sends still act on the latest block.
-- **Intermediate chain transactions are not recorded**: states are observed, not each transaction. An accepted
-  limitation (decision 011).
+- **What the chain cannot tell**: states are observed, not transactions. A state that came and went between two
+  passes is derived, not seen, and the chain keeps no time for a match or a payout. Recording those exactly needs
+  the contract's logs; not built, an accepted limitation (decision 011).
+- **Two publishers during a rollout**: never; the publisher is a singleton like the bot, so the log's raw order per
+  claim is the sequence order.
+- **An event written years ago**: every event carries its schema version; payload changes are additive within a
+  version, so a rebuild always understands old events.
 - **A partition count change**: never in place, because it would reorder claims; a new topic filled by replay.
 - **The log keeps 30 days**: anything older is read from Postgres, which keeps everything.
 - **An unroutable task**: returned to the publisher, not dropped.
@@ -210,14 +229,19 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 ### History and delivery
 
 - **FR-1201**: Every claim change (recorded, locked, judged, corrected) writes its event in the same transaction,
-  carrying the facts as they were (outcome, who decided, the correction's reason code), never post text.
+  carrying the facts as they were (outcome, who decided, the correction's reason code), never post text. Every event
+  carries a schema version; within a version, payload changes are only additive.
 - **FR-1202**: Each event gets the next per-claim sequence number, allocated in its transaction under a lock on
   the claim, so sequence order is commit order.
 - **FR-1203**: The settlement worker records chain events as observations of finalized state, unique by network,
-  contract, stake and state, with the observed block and time; a stake first seen voided or paid also yields its
-  settlement, dated from the chain.
-- **FR-1204**: One publisher feeds both brokers, with a separate cursor and a delivery record per broker; one
-  broker's outage never delays the other.
+  contract, stake and state, with the observed block and time. It watches every stake it knows until an end state
+  is recorded, however long that takes. A stake first seen in a later state also yields the states that must have
+  preceded it (data-model derivation table), including both settlement and refund for a VOID settled on chain. An
+  event's time is the chain's where the chain keeps one (`settledAt`), and otherwise left unknown beside its
+  observation time. A repeated observation changes nothing, not even the claim's sequence.
+- **FR-1204**: One publisher, a singleton, feeds both brokers with an independent loop and a delivery record per
+  broker; one broker's outage never delays the other. The log receives every event. The queue receives only events
+  that create a task; every other event is recorded as not applicable to the queue, never as delivered.
 - **FR-1205**: The log counts an event delivered only when acknowledged by all its in-sync copies; the queue only
   on a publisher confirm, with unroutable messages returned.
 - **FR-1206**: Every reader is idempotent by event id and never acts out of a claim's sequence: a gap is filled
@@ -229,23 +253,28 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 ### Work queue
 
-- **FR-1209**: Repost tasks for listed authors' judged claims go through the task queue with the retry delays of
-  User Story 5 and a dead-letter queue after five failures; the queue settings are declared, never defaults.
+- **FR-1209**: Repost tasks go through the task queue with the retry delays of User Story 5 and a dead-letter
+  queue after five failures; every queue setting is declared, the delivery limit included, never left to defaults.
+  Each task has a stable id; a dead letter is one record per task id, whatever the copies.
+- **FR-1209a**: A verdict reply deliberately withheld (STOP) ends the task as skipped. Only a reply that is still
+  expected (judged, not withheld, not yet posted) makes a task retryable.
 - **FR-1210**: A consumer acknowledges only after its effect is recorded in Postgres; anything that posts goes
   through the existing reservation and daily caps.
 - **FR-1211**: With no broker configured, the bot, the feed and the settlement worker behave exactly as today.
 
 ### Pages, cache, live updates
 
-- **FR-1212**: Claim and author pages are cached 30 seconds and dropped when the claim is judged or corrected;
-  wager pages are never cached; fetched evidence pages (not X) are cached.
-- **FR-1213**: Public pages are rate-limited per address.
+- **FR-1212**: Claim pages are cached 30 seconds under a key that changes with every change to the claim, so a
+  stale claim page is never served, whether or not the log and the invalidator are up. Author pages are cached 30
+  seconds and also dropped by the invalidator. Wager pages are never cached; fetched evidence pages (not X) are
+  cached.
+- **FR-1213**: Public pages are rate-limited per address, reading forwarded addresses only from the named proxies.
 - **FR-1214**: Page replicas reach Postgres through the transaction pooler with a setting proved by a test; the bot
   and the workers stay on the session pooler.
 - **FR-1215**: The owner's status page pushes a fresh snapshot over a live connection behind its sign-in when an
   event arrives.
 - **FR-1216**: The verdict history export streams from a database cursor inside one transaction and honours the
-  client's pace.
+  client's pace; a client that disconnects ends the transaction at once, and an export runs at most 10 minutes.
 
 ### Running and scaling
 
@@ -255,13 +284,14 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   production file is written but not applied.
 - **FR-1219**: Pages and the bot are separate workloads from one image, split by the existing jobs flag; pages scale
   1–4 on CPU; queue consumers 1–3 on queue depth; log consumers up to one per partition on lag.
-- **FR-1220**: The bot and each market's settlement worker run as exactly one copy, never overlapping in a rollout;
-  each settlement worker holds a session lock per network and contract for its whole life and sends nothing
-  without it.
+- **FR-1220**: The bot, the publisher and each market's settlement worker run as exactly one copy, never
+  overlapping in a rollout. Each settlement worker holds a session lock per network and contract for its whole life
+  and sends nothing without it; the publisher holds one per broker and publishes nothing without it.
 - **FR-1221**: Migrations run before a release starts and stay backward compatible, so a rollback never needs a
   down migration.
-- **FR-1222**: Every service exposes request rate, p95, queue depth, consumer lag and dead letters to the metrics
-  store; dashboards show them.
+- **FR-1222**: Page services expose request rate and p95 per route; workers expose messages processed per second,
+  processing p95 and their lag; the brokers expose queue depth and consumer lag; dead letters are counted from
+  their records. Dashboards show them all.
 - **FR-1223**: Load runs run only in the local cluster against its own database, a local chain and stubbed X and
   model, and fill one results table that names machine, date and replica count.
 
@@ -269,7 +299,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 - **Event**: one fact, once: type, origin (database or chain), claim, per-claim sequence, the facts at the time,
   and for chain events the network, contract, stake, state and observed block.
-- **Event delivery**: one per event per broker, with the time it was delivered.
+- **Event delivery**: one per event per broker: delivered (with its time) or not applicable.
+- **Dead letter**: one per task id: the task, its last error and when it was dead-lettered. The status page counts
+  these.
 - **Processed event**: one per event per reader version, so a reader acts once.
 - **Repost task**: a queued instruction to repost a listed author's verdict, with its attempt count.
 - **Statistics view**: author records and business metrics, one set of tables per reader version.
@@ -278,13 +310,15 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 ## Success Criteria
 
 - **SC-1201**: In a crash test that kills the publisher, the settlement worker and each broker at random points
-  across 1,000 claim and stake changes, every reader ends with each fact exactly once and in per-claim order.
+  across 1,000 claim and stake changes, every reader ends with each observable and derived fact exactly once and in
+  per-claim order. A promise about every chain transaction is not made (FR-1203).
 - **SC-1202**: With one broker down for an hour, the other's delivery delay stays within its normal p95.
 - **SC-1203**: The results table exists, with page throughput and p95 at 1, 2, 3 and 4 page replicas, consumer lag
   under a burst, each autoscaler's scale-up time, and the replica count at which the database becomes the limit.
-- **SC-1204**: A repost failing five times is in the dead-letter queue exactly once; with three consumers, posts
-  never exceed the daily cap.
-- **SC-1205**: A correction is visible on its claim page on the first request after it is written, under load.
+- **SC-1204**: A repost failing five times has exactly one dead-letter record, including when the consumer is killed
+  between dead-lettering and acknowledging; with three consumers, posts never exceed the daily cap.
+- **SC-1205**: A correction is visible on its claim page on the first request after it commits, under load and
+  with the event log stopped; on its author's page within 30 seconds.
 - **SC-1206**: The status page shows a new settlement within 5 seconds, without a reload.
 - **SC-1207**: Exporting 100,000 verdicts to a slow client keeps server memory flat (within 10% of idle).
 - **SC-1208**: A rebuilt statistics view matches the live one row for row.

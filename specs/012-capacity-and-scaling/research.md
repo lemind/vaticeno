@@ -63,13 +63,21 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 ## R6. Caches and their lifetimes
 
-- **Pages**: 30 seconds (decision 011). Keys per claim slug and per author id; the invalidator drops the claim's
-  pages and its author's page on `claim.judged` and `claim.corrected`.
+- **Claim pages: versioned keys.** The key carries the claim's `event_seq`, which every claim change raises in its
+  own transaction. A request reads the sequence (one indexed row, far cheaper than the page's queries) and then the
+  cache. A correction is therefore fresh on the first request after it commits, with no reliance on the
+  asynchronous invalidator, and `claim.locked` is covered too. Old keys expire in 30 seconds.
+- **Author pages: bounded staleness.** They depend on many claims, so no single version fits: 30 seconds, and the
+  invalidator drops them early on `claim.judged`/`claim.corrected`.
+- **Rejected**: delete-after-commit in the writer (the bot would need the cache, and a crash between commit and
+  delete leaves a stale page); invalidation through the log alone (the window between commit and deletion, and an
+  invalidator outage, serve stale pages).
 - **Evidence pages**: 10 minutes, keyed by URL hash, never X. Longer would break the resolver's hourly re-read of
   a page that said "pending" (004 FR-016/017); 10 minutes still saves repeat fetches inside one run.
 - **Cache down**: every read falls through to the database or the network; a cache error is logged, never thrown.
-- **Rate limit**: a fixed one-minute window per address, counted in the cache, behind the proxy's forwarded
-  address. Over the limit: 429. Cache down: the limit is not applied (pages stay correct). Load runs set the
+- **Rate limit**: a fixed one-minute window per address, counted in the cache. A forwarded address is believed
+  only from the proxies in `TRUSTED_PROXIES` (Fastify's `trustProxy` given those addresses, never `true`: Fastify
+  warns that blanket trust lets any client spoof the header). Over the limit: 429. Cache down: the limit is not applied (pages stay correct). Load runs set the
   limit high through values, otherwise one Locust host would measure the limiter.
 
 ## R7. Stubs for load runs

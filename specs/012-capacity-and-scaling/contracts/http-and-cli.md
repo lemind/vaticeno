@@ -4,17 +4,18 @@
 
 | Route | Change |
 |---|---|
-| `GET /claim/:slug`, `/c/:slug`, `GET /u/:id` | served from the page cache when present (30 s); otherwise rendered and stored. Response header `x-cache: hit\|miss` |
+| `GET /claim/:slug`, `/c/:slug` | the claim's `event_seq` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<event_seq>`, so any change to the claim is a new key and a stale page is never served. Header `x-cache: hit\|miss` |
+| `GET /u/:id` | cached 30 s under `page:author:<id>`; dropped by the invalidator on `claim.judged`/`claim.corrected`; at most 30 s stale if the invalidator is down |
 | `GET /claim/:slug/wager`… (wager pages) | never cached |
-| every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end) |
-| `GET /verdicts.csv` (new) | streams the full published verdict history, oldest first. Columns: `slug, deadline_at, outcome, decided_by, decided_at, corrected`. `content-type: text/csv; charset=utf-8`, chunked. Reads `published_verdicts` only (ADR 013). No post text |
+| every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end). The address is the socket's, or the forwarded one only when the socket is a trusted proxy (`TRUSTED_PROXIES`: Caddy's 127.0.0.1 on the droplet, the ingress's pod CIDR in the cluster); never blanket `trustProxy` |
+| `GET /verdicts.csv` (new) | streams the full published verdict history, oldest first. A client disconnect closes the cursor and ends the transaction at once; an export longer than 10 minutes is cut off and the transaction ended. Columns: `slug, deadline_at, outcome, decided_by, decided_at, corrected`. `content-type: text/csv; charset=utf-8`, chunked. Reads `published_verdicts` only (ADR 013). No post text |
 | `GET /metrics` (new) | Prometheus exposition; reachable inside the cluster only (not routed by the ingress) |
 
 ## Owner's status page (Python, `status/app.py`)
 
 | Route | Change |
 |---|---|
-| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. Sends the same JSON as `/status.json` on connect and after each event from the log (coalesced: at most one snapshot a second) |
+| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from the `dead_letters` table, which changes without a log event; hence the 30-second refresh |
 | `GET /` | the page opens `/live`; on close it shows "stale" and reconnects with backoff; a reload always works |
 | `GET /metrics` (new) | Prometheus exposition, cluster only |
 

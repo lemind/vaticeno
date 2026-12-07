@@ -3,7 +3,8 @@
 **Branch**: `capacity-and-scaling` · **Date**: 2026-12-07 · **Spec**: [spec.md](spec.md) · **Decision**:
 [011 — capacity and scaling](../../docs/decisions/011-capacity-and-scaling.md) · **Builds on**: decision 003
 (correctness in Postgres), ADR 013 (`published_verdicts`), spec 011 (the worker's void step),
-`specs/003-python-platform/capacity.md`
+`specs/003-python-platform/capacity.md` · **Revised** 2026-12-07 after review (chain observation, delivery status,
+dead-letter records, versioned claim-page keys, publisher singleton, STOP-withheld replies)
 
 ## Summary
 
@@ -87,35 +88,41 @@ per change), nobody publishes them until production moves, and the publisher the
   the event in the caller's transaction. Called at: claim recorded (`src/lifecycle/claims.ts`), locked
   (`src/lifecycle/lock.ts`), judged (`src/resolve/resolver.ts` final resolution, `src/resolve/manual.ts`), corrected
   (`src/resolve/recheck.ts`, `src/cli/verdict-recheck.ts`). Zod schemas per type (contracts/events.md).
-- `publisher.ts`: per broker, a loop: select up to 500 undelivered events by `pos`, send in order, write delivery
-  rows as acks arrive; one broker's failure backs off that loop only. Metrics: undelivered count per broker, send
-  latency.
+- `publisher.ts`: a singleton (Deployment with one replica and `Recreate`). Per broker, an independent loop that
+  holds a session advisory lock (`events:publish:<broker>`, session pooler) for its life and publishes nothing
+  without it: select up to 500 undelivered events by `pos`, send in order, write delivery rows (`delivered`, or
+  `not_applicable` for the queue) as acks arrive. One broker's failure backs off that loop only. Metrics:
+  undelivered count per broker, send latency.
 - `kafka.ts`, `rabbit.ts`: the two clients, configured from `KAFKA_BROKERS`, `RABBITMQ_URL`; absent → the publisher
   refuses to start, and nothing else needs them.
 - `reader.ts`: the shared reader loop for Node readers: ledger in `processed_events`, gap filling from Postgres (R8).
-- `invalidator.ts`: group `page-cache:v1`; on `claim.judged`/`claim.corrected` drops the claim's and author's keys.
+- `invalidator.ts`: group `page-cache:v1`; on `claim.judged`/`claim.corrected` drops the author's page key
+  (claim pages need no deletion: their keys are versioned). Deletes first, then writes its ledger row.
 - `src/cli/events-replay.ts`, `events-publish.ts`, `events-invalidate.ts`, `load-events.ts`, and a `seeds:judge`
   command in `src/cli/seeds.ts`.
 
 ### Chain events (`settle/`)
 
-- `settle/events.py`: each pass picks the finalized block (`finalized` tag on EVM, the solidity node on Tron),
-  reads every stake in the horizon at that block, writes missing states and derived `stake.settled` with
-  `ON CONFLICT DO NOTHING`, raising the claim's `event_seq` in the same transaction. Called from `run_once` inside
-  its own `try`, like the void step (a failure never stops settling).
+- `settle/events.py`: each pass picks the finalized block (`finalized` tag on EVM, the solidity node on Tron) and
+  reads, at that block, every known stake without an end-state event, however old. For each it writes the missing
+  states of the derivation table (data-model.md), each under the claim-row lock: check, then raise `event_seq` and
+  insert only if absent. Called from `run_once` inside its own `try`, like the void step (a failure never stops
+  settling).
 - `settle/lock.py`: the life-long advisory lock (R9); `worker.main` takes it before the loop.
 
 ### Queue consumer (`src/content/repost-consumer.ts`)
 
-Prefetch 1. Per message: ledger check; run `runVerdictRepost`; a missing verdict reply is retryable; record the
-ledger row; ack. Failure path per contracts/events.md.
+Prefetch 1. Per message: ledger check; read the claim; a reply withheld by STOP (`verdict_withheld`) → final
+`skipped`; run `runVerdictRepost`; a reply still expected (judged, not withheld, not yet posted) is retryable;
+record the ledger row; ack. Fifth failure → `dead_letters` row, then the dead queue, then ack (contracts/events.md).
 
 ### Cache and limits (`src/cache/`)
 
 - `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op.
-- `page-cache.ts`: get/set with 30 s TTL around the claim and author renderers in `src/web/server.ts`.
-- `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120),
-  `trustProxy` for the ingress and Caddy.
+- `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<event_seq>`) and the
+  author renderer (`page:author:<id>`) in `src/web/server.ts`.
+- `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120);
+  `trustProxy` set to `TRUSTED_PROXIES` only.
 - Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts.
 
 ### Database client (`src/db/client.ts`)
@@ -126,7 +133,8 @@ ledger row; ack. Failure path per contracts/events.md.
 ### Export (`src/web/export.ts`)
 
 `GET /verdicts.csv`: `sql.begin` → `cursor(500)` over `published_verdicts` → CSV lines → `stream.pipeline` into the
-reply, which honours `drain`.
+reply, which honours `drain`. The request's `close` aborts the pipeline, which closes the cursor and ends the
+transaction; a 10-minute timer does the same.
 
 ### Status page live push (`status/live.py`)
 
@@ -184,7 +192,7 @@ src/web/           export.ts, metrics.ts; server.ts (cache, limit, routes)
 src/db/            client.ts (pooler mode), schema.ts (events tables)
 src/lifecycle/, src/resolve/   recordEvent calls
 src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, load-events.ts, seeds.ts
-src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE,
+src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
                    X_API_BASE, GEMINI_BASE_URL
 drizzle/           0033_events.sql
 settle/            events.py, lock.py, worker.py
