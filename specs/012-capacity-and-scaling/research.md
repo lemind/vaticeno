@@ -14,15 +14,18 @@ Decisions behind `plan.md`. Decision 011 settles *what*; this settles *how*, wit
 - **Alternatives**: a Python publisher (saves Node one client, but Node needs the log client for the invalidator
   anyway); everything in Node (the status page would lose its live push or gain a second server).
 
-## R2. The "cursor" per broker is the set of undelivered events, not a high-water mark
+## R2. The "cursor" per broker is a pending row per event, not a high-water mark
 
-- **Decision**: the publisher selects events with no `event_deliveries` row for its broker, oldest id first, in
-  batches. Nothing stores "last id sent".
-- **Rationale**: ids are allocated at insert, not at commit. Transaction A (id 10) can commit after B (id 11); a
-  high-water mark at 11 would skip 10 forever. The anti-join cannot skip. Per claim, order is safe: the event
-  insert follows the claim-row lock that allocates the sequence, so a claim's later event cannot be visible before
-  its earlier one has committed.
-- **Cost**: a partial index on undelivered events per broker keeps the query cheap.
+- **Decision**: the transaction that writes an event also writes one `event_pending` row per broker. The publisher
+  reads its broker's pending rows joined to `events`, oldest `pos` first, in batches; on an ack it deletes the
+  pending row and writes the `event_deliveries` row in one transaction. Nothing stores "last position sent".
+- **Rationale**: `pos` is allocated at insert, not at commit. Transaction A (`pos` 10) can commit after B (`pos`
+  11); a high-water mark at 11 would skip 10 forever. A pending row becomes visible exactly when its event
+  commits, so nothing can be skipped. Per claim, order is safe: the event insert follows the claim-row lock that
+  allocates the sequence, so a claim's later event cannot be visible before its earlier one has committed.
+- **Cost**: the pending table holds only what is not yet sent, so the query stays small however long the history
+  grows. An anti-join of `events` against `event_deliveries` was rejected: it walks every delivered event on each
+  pass, and Postgres cannot index "has no row in another table" (a partial index sees only its own table).
 
 ## R3. Clients
 

@@ -119,7 +119,8 @@ seconds.
 **Acceptance Scenarios**:
 1. **Given** a signed-in owner on the status page, **When** an event arrives, **Then** the page receives a fresh
    snapshot.
-2. **Given** no valid sign-in, **Then** the live connection is refused.
+2. **Given** no valid sign-in, or a page from another site, **Then** the live connection is refused; a connection
+   whose sign-in ends is closed.
 3. **Given** the live connection drops, **Then** the page shows it is stale and reconnects; the page still works
    from a plain reload.
 

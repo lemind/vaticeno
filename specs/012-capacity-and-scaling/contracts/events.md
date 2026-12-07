@@ -20,7 +20,10 @@ Messages carry this JSON, UTF-8, unchanged from the row. `occurredAt` is null fo
 chain does not keep (data-model derivation table). Within a `schemaVersion`, fields are only added, never renamed,
 retyped or removed; a reader ignores fields it does not know. A breaking change is a new version, and readers
 keep understanding every older one. A reader rejects an envelope that fails its Zod (Node) or
-pydantic-free dataclass check (Python) by logging it and moving it to its own dead letter, never by guessing.
+pydantic-free dataclass check (Python), never by guessing: it logs `events.envelope_rejected` with the event id,
+records the event in its ledger with outcome `rejected` (so the claim's later events are not held behind a gap),
+and counts it on its `events_rejected_total` metric. The event stays in Postgres; a fixed reader version can be
+rebuilt over it.
 
 ## `facts` per type
 

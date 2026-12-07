@@ -44,7 +44,7 @@ Every enum column carries a CHECK (constitution VII). No column holds X post tex
 
 | Role | Grants and policies |
 |---|---|
-| `settle_rw` (existing) | `INSERT, SELECT` on `events`; column-level `UPDATE (event_seq)` on `claims` (it already has `SELECT`); never general update rights on claims |
+| `settle_rw` (existing) | `INSERT, SELECT` on `events`; `INSERT` on `event_pending`; column-level `UPDATE (event_seq)` on `claims` (it already has `SELECT`); never general update rights on claims |
 | `status_ro` (existing) | `SELECT` on `events`, `task_attempts`, `stats_v1_author`, `stats_v1_daily` |
 | `stats_rw` (new, login role, the statistics reader and rebuild) | `SELECT` on `events`, `claims`, `published_verdicts`; `SELECT, INSERT, UPDATE` on `processed_events` (its own reader names only, by policy) and `stats_v1_*` (and each later version's tables, by that version's migration) |
 | Node processes | the owner connection they use today; no new role |
@@ -87,9 +87,25 @@ Exact transactions need the contract's logs, not built (decision 011).
 | `status` | `text not null` | CHECK in `delivered`, `not_applicable` (the queue: an event that creates no task) |
 | `delivered_at` | `timestamptz not null default now()` | |
 
-- Primary key `(event_id, broker)`. Replay deletes `delivered` rows in a range (contracts/http-and-cli.md); the
-  publisher re-sends. Delivery metrics count only `delivered`.
-- The publisher's query is an anti-join of `events` with this table for one broker, ordered by `events.pos`.
+- Primary key `(event_id, broker)`. Delivery metrics count only `delivered`.
+
+## `event_pending` (new): what each broker has not been sent yet
+
+| Column | Type | Rule |
+|---|---|---|
+| `event_id` | `uuid not null references events(id)` | |
+| `broker` | `text not null` | CHECK in `kafka`, `rabbitmq` |
+| `pos` | `bigint not null` | the event's `pos`, copied so the publisher reads in order from this table alone |
+
+- Primary key `(broker, pos)`; unique `(event_id, broker)`. Whoever inserts an event inserts its two pending rows
+  in the same transaction (`recordEvent`, the worker's chain events).
+- The publisher reads `where broker = $1 order by pos limit 500`; on an ack it deletes the pending row and inserts
+  the `event_deliveries` row in one transaction. In production, with no publisher, pending rows wait; the first
+  publisher sends the backlog.
+- **Replay** (contracts/http-and-cli.md): for one broker, the `delivered` rows whose `delivered_at` is in
+  `[from, to)` are deleted and their pending rows inserted, in one transaction; `not_applicable` rows are left
+  alone (the queue gets no task it never had). The range is on `delivered_at` because it is the broker that lost
+  data, and every event has one, chain events with an unknown time included.
 
 ## `processed_events` (new): one row per event per reader version
 
@@ -99,6 +115,7 @@ Exact transactions need the contract's logs, not built (decision 011).
 | `event_id` | `uuid not null` | |
 | `claim_id` | `uuid not null` | |
 | `seq` | `integer not null` | |
+| `outcome` | `text not null default 'applied'` | CHECK in `applied`, `rejected` (an envelope the reader could not read, contracts/events.md) |
 | `processed_at` | `timestamptz not null default now()` | |
 
 - Primary key `(reader, event_id)`; index `(reader, claim_id, seq desc)` gives a reader's last applied sequence per

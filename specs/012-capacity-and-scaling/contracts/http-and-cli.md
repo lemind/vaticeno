@@ -15,7 +15,7 @@
 
 | Route | Change |
 |---|---|
-| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from `task_attempts` (`dead_at` set), which changes without a log event; hence the 30-second refresh |
+| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. The handshake's `Origin` must be the status page's own (`STATUS_ORIGIN`), else 4403: the cookie is `SameSite=Lax`, which a sibling site on the same domain would still send. The session is checked again before every snapshot; a socket whose session ended or was signed out is closed with 4401. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from `task_attempts` (`dead_at` set), which changes without a log event; hence the 30-second refresh |
 | `GET /` | the page opens `/live`; on close it shows "stale" and reconnects with backoff; a reload always works |
 | metrics (new) | not a route of the app: a listener of its own on `METRICS_PORT`, outside `/status` and its sign-in; unset (production) → none. The settlement worker the same: a metrics server only when `METRICS_PORT` is set |
 
@@ -33,7 +33,7 @@
 | Command | Does |
 |---|---|
 | `npm run events:publish` | the publisher loop (both brokers; `--broker` to run one) |
-| `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | deletes that broker's delivery rows in range; prints the count; the publisher re-sends |
+| `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | for that broker, deletes the `delivered` rows whose `delivered_at` is in `[from, to)` and makes those events pending again, in one transaction; `not_applicable` rows are left alone; prints the count; the publisher re-sends |
 | `npm run events:backfill` | once, after migration 0033: writes the events of every claim older than the log (data-model); skips claims that have events |
 | `npm run state:import` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; refuses when the tables already hold data |
 | `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |

@@ -76,7 +76,7 @@ every reader polls Postgres; nothing is pushed.
 ```text
  claim pipeline (bot) ──tx──▶ claims + events ◀──observe finalized── settlement worker (1 per market, advisory lock)
                                    │
-                         publisher (anti-join per broker, event_deliveries)
+                         publisher (event_pending per broker → event_deliveries)
                       ┌────────────┴─────────────┐
                 Kafka claim-events          RabbitMQ vaticeno.tasks
          ┌──────────┼──────────────┐              │ feed.post ─▶ delay.1..4 ─▶ dead
@@ -93,14 +93,15 @@ per change), nobody publishes them until production moves, and the publisher the
 ### Events (`src/events/`)
 
 - `record.ts`: `recordEvent(tx, claimId, type, facts, occurredAt)` raises `claims.event_seq` (row lock) and inserts
-  the event in the caller's transaction. Called at: claim recorded (`src/lifecycle/claims.ts`), locked
+  the event and its two `event_pending` rows in the caller's transaction. Called at: claim recorded (`src/lifecycle/claims.ts`), locked
   (`src/lifecycle/lock.ts`), judged (`src/resolve/resolver.ts` final resolution, `src/resolve/manual.ts`), corrected
   (`src/resolve/recheck.ts`, `src/cli/verdict-recheck.ts`). Zod schemas per type (contracts/events.md).
 - `publisher.ts`: a singleton (Deployment with one replica and `Recreate`). Per broker, an independent loop that
   holds a session advisory lock (`events:publish:<broker>`, session pooler) for its life and publishes nothing
-  without it: select up to 500 undelivered events by `pos`, send in order, write delivery rows (`delivered`, or
-  `not_applicable` for the queue: every event but a listed author's `claim.judged`) as acks arrive. One broker's failure backs off that loop only. Metrics:
-  undelivered count per broker, send latency.
+  without it: read up to 500 of its broker's `event_pending` rows by `pos`, send in order, and on each ack delete
+  the pending row and write its delivery row (`delivered`, or `not_applicable` for the queue: every event but a
+  listed author's `claim.judged`). One broker's failure backs off that loop only. Metrics: pending count per
+  broker, send latency.
 - `kafka.ts`, `rabbit.ts`: the two clients, configured from `KAFKA_BROKERS`, `RABBITMQ_URL`; absent → the publisher
   refuses to start, and nothing else needs them.
 - `reader.ts`: the shared reader loop for Node readers: ledger in `processed_events`, gap filling from Postgres (R8).
@@ -143,7 +144,10 @@ row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead
 ### Database client (`src/db/client.ts`)
 
 `DATABASE_POOLER=session|transaction` (default session). Transaction: the options proved by the PgBouncer test
-(R5); config refuses it with `ENABLE_JOBS=true`.
+(R5). A session advisory lock on a transaction-pooled connection would be held by a server connection other
+clients reuse, so every session lock (`src/jobs/lock.ts`, the publisher's, the X token refresh's) refuses to run
+when `DATABASE_POOLER=transaction`, and config refuses that setting with `ENABLE_JOBS=true`. The chart sets
+`DATABASE_POOLER` on every workload explicitly: `transaction` for `web` only.
 
 ### The bot's memory (`src/ingest/state.ts`, `src/x/oauth.ts`)
 
