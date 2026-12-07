@@ -241,7 +241,7 @@ best — and changes next week's mix from it.
   still does.
 - **FR-011a**: Following an account does not make its posts repostable; the repost sources are an owner-chosen
   list, by field, kept in the repo (the old spec 002 FR-001 pool is retired).
-- **FR-012**: Spec 002 User Story 4 (deadline digest and record counts) is built as written, on Monday and
+- **FR-012** (**digest withdrawn 2026-12-07, owner**; the record post stays): Spec 002 User Story 4 (deadline digest and record counts) is built as written, on Monday and
   Friday.
 - **FR-013**: Formats: Event Radar (a scheduled event with a public outcome, "scheduled for", never "will"),
   Explainers (what makes a prediction checkable), the record (US4), and Calls Worth Watching (another person's

@@ -20,7 +20,6 @@ test('the owner is told when planned work was not done, never when the plan work
     ['original', 'empty_queue'],
     ['event', 'slot_taken'],
     ['verdict', 'nothing_new'],
-    ['digest', 'nothing_new'],
     ['pool', 'posted'],
     ['lock', undefined],
   ] as const)
