@@ -50,13 +50,17 @@ decided; tasks T1201 is the amendment and comes before any code.*
 | IV. Speak only when spoken to | unchanged: the repost consumer runs the existing step with its reservation and caps; more consumers never mean more posts |
 | V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache needs the amendment's V clarification**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
 | VI. Platform policy | unchanged: no new kind of post |
-| VII. Boring by design | **needs the amendment**: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table |
+| VII. Boring by design | **needs the amendment**: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table; the repost consumers (1–3 copies) post from processes other than the bot, which VII's "one TypeScript process" forbids; the Python worker now takes a claim-row lock, so a stalled worker could hold up the TypeScript side unless the lock is bounded |
 | Operational constraint "exactly one instance runs" | **needs the amendment**: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
 
 **The amendment (T1201, MINOR, owner approval)**: VII allows Kafka and a Kubernetes cluster on the same terms as
 Redis, RabbitMQ and WebSocket (a real job, its own spec, decision 003's rules); the event log is a permitted
 integration between runtimes because every event originates in a Postgres table; "exactly one instance" becomes
-"exactly one bot and one settlement worker per market; page replicas run no jobs"; V gains "a cache of fetched
+"exactly one bot, one publisher and one settlement worker per market; page replicas and queue consumers run no
+scheduled jobs"; VII's "the claim pipeline, the X client and anything that posts stay in one TypeScript process"
+becomes "stay in TypeScript, and every post goes through the posting reservation and daily caps, whatever the
+number of processes"; VII's second runtime may lock a claim row only with a bounded lock (no network call inside
+the transaction, `lock_timeout` 2 s, `statement_timeout` 5 s); V gains "a cache of fetched
 pages from other sites, at most 10 minutes, in memory only and never X, is not storage".
 
 After design: no further violation. The design adds processes, not services with their own data: every process
@@ -108,8 +112,10 @@ per change), nobody publishes them until production moves, and the publisher the
 
 ### Chain events (`settle/`)
 
-- `settle/events.py`: each pass picks the finalized block (`finalized` tag on EVM, the solidity node on Tron) and
-  reads, at that block, every known stake without an end-state event, however old. For each it writes the missing
+- `settle/events.py`: each pass picks the finalized block (its number from the `finalized` tag on EVM, read once,
+  then every call pinned to it; on Tron the solidity node, its block fetched after the reads) and reads, at that
+  block, every known stake without an end-state event, however old. A node that cannot serve that block's state
+  ends the step for the pass (data-model); nothing is read from `latest` for events. For each it writes the missing
   states of the derivation table (data-model.md), each under the claim-row lock: check, then raise `event_seq` and
   insert only if absent. Called from `run_once` inside its own `try`, like the void step (a failure never stops
   settling).
@@ -180,12 +186,14 @@ than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily cou
   `.git`, `node_modules/`, `.venv/` and `fixtures/replay/`: no secret or state ever enters an image. Cluster
   workloads get stub X credentials and `X_API_BASE` from the chart; an `.env` is never present to fall back on.
 - `.github/workflows/images.yml`; `test.yml` gains `npm run lint` and the compose services for broker tests.
-- `deploy/helm/vaticeno/`: `Chart.yaml` (dependencies: kube-prometheus-stack, keda), `values.yaml`,
-  `values-local.yaml`, `values-prod.yaml`; templates: `web`, `bot` (Recreate), `status`, `settle` (one per market,
-  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, `kafka`, `kafka-topic`
-  Job, `rabbitmq` (+ definitions ConfigMap), `redis`, `postgres` and `pgbouncer` (local only), `anvil` and the
-  escrow deploy Job (local only), `stub` (local only), migration hook Job, HPA, KEDA ScaledObjects,
-  ServiceMonitors, Grafana dashboard ConfigMap, Ingress, Secrets (from a local, uncommitted values file).
+- Install order on an empty cluster (R4, R10): `up.sh` creates the Secrets from a local, uncommitted values file;
+  installs `keda` and `kube-prometheus-stack` as upstream releases (their CRDs must exist first); then
+  `deploy/helm/vaticeno-infra/` (`kafka` + `kafka-topic` Job, `rabbitmq` + definitions ConfigMap, `redis`; local
+  only: `postgres`, `pgbouncer`, `anvil` + escrow deploy Job, `stub`), waiting until ready; then
+  `deploy/helm/vaticeno/`: migration hook Job, `web`, `bot` (Recreate), `status`, `settle` (one per market,
+  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, HPA, KEDA
+  ScaledObjects, ServiceMonitors, Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`,
+  `values-local.yaml`, `values-prod.yaml`.
 - `deploy/k3d/up.sh`, `down.sh`.
 
 ### Load (`load/`)
@@ -231,7 +239,7 @@ status/            live.py, app.py, templates
 stats/             consumer.py, rebuild.py, metrics.py, tests/
 load/              stub/, k6/burst.js
 deploy/docker/     node.Dockerfile, python.Dockerfile
-deploy/helm/vaticeno/
+deploy/helm/vaticeno/, deploy/helm/vaticeno-infra/
 deploy/k3d/        up.sh, down.sh
 .github/workflows/ images.yml, test.yml
 eslint.config.js, compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)

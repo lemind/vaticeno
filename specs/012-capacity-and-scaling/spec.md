@@ -245,7 +245,8 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   is recorded, however long that takes. A stake first seen in a later state also yields the states that must have
   preceded it (data-model derivation table), including both settlement and refund for a VOID settled on chain. An
   event's time is the chain's where the chain keeps one (`settledAt`), and otherwise left unknown beside its
-  observation time. A repeated observation changes nothing, not even the claim's sequence.
+  observation time. A repeated observation changes nothing, not even the claim's sequence. A node that cannot
+  serve the finalized state delays the events; they are never written from state that is not final.
 - **FR-1204**: One publisher, a singleton, feeds both brokers with an independent loop and a delivery record per
   broker; one broker's outage never delays the other. The log receives every event. The queue receives only events
   that create a task; every other event is recorded as not applicable to the queue, never as delivered.
@@ -295,8 +296,10 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 - **FR-1217**: CI builds and pushes one Node image and one Python image per commit on main; ESLint and Prettier
   both run in CI.
-- **FR-1218**: One chart describes the whole system, with a local values file and a production values file; the
-  production file is written but not applied.
+- **FR-1218**: The repository's charts describe the whole system, each with a local values file and a production
+  values file (written, not applied), installed in an order that works on an empty cluster: the operators, then
+  the infrastructure (brokers, cache, and locally the database), then the application, whose migrations run
+  before it starts.
 - **FR-1219**: Pages and the bot are separate workloads from one image, split by the existing jobs flag; pages scale
   1–4 on CPU; queue consumers 1–3 on queue depth; log consumers up to one per partition on lag.
 - **FR-1220**: The bot, the publisher and each market's settlement worker run as exactly one copy, never
@@ -342,13 +345,16 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   across 1,000 claim and stake changes, every reader ends with each observable and derived fact exactly once and in
   per-claim order. A promise about every chain transaction is not made (FR-1203).
 - **SC-1202**: With one broker down for an hour, the other's delivery delay stays within its normal p95.
-- **SC-1203**: The results table exists, with page throughput and p95 at 1, 2, 3 and 4 page replicas, consumer lag
-  under a burst, each autoscaler's scale-up time, and the replica count at which the database becomes the limit.
+- **SC-1203**: The results table exists, with page throughput and p95 at 1, 2, 3 and 4 page replicas, queue lag and
+  consumer lag under a burst, each autoscaler's scale-up time, the peak memory of each broker, the cache and the
+  metrics store, and the replica count at which the database becomes the limit, with the local database held to
+  production's connection limit and measured again with a larger pool per process.
 - **SC-1204**: A repost failing five times has exactly one dead-letter record, including when the consumer is killed
   between dead-lettering and acknowledging; with three consumers, posts never exceed the daily cap.
 - **SC-1205**: A correction is visible on its claim page on the first request after it commits, under load and
   with the event log stopped; on its author's page within 30 seconds.
-- **SC-1206**: The status page shows a new settlement within 5 seconds, without a reload.
+- **SC-1206**: The status page shows a new event within 5 seconds of its reaching the log, without a reload. (A
+  settlement's event waits for the chain to finalize and the worker's next pass, minutes on Base and Arbitrum.)
 - **SC-1207**: Exporting 100,000 verdicts to a slow client keeps server memory flat (within 10% of idle).
 - **SC-1208**: A rebuilt statistics view matches the live one row for row.
 - **SC-1209**: Production behaves exactly as before throughout: the existing suite passes, and the droplet's

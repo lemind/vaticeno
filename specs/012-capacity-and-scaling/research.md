@@ -42,7 +42,10 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 - **Decision**: Kafka (official `apache/kafka` image, KRaft), RabbitMQ (official `rabbitmq` image, pinned to a 4.x
   tag, with its Prometheus plugin), Redis, Postgres 17, PgBouncer and anvil run as plain StatefulSets or Deployments in the
-  app chart. Only `kube-prometheus-stack` and `keda` come in as chart dependencies.
+  infrastructure chart `deploy/helm/vaticeno-infra/`, installed before the application chart
+  `deploy/helm/vaticeno/`. `kube-prometheus-stack` and `keda` are upstream charts installed first, as releases of
+  their own, not as dependencies: their CRDs (ServiceMonitor, ScaledObject) must exist before the application
+  chart that uses them, and a migration hook that runs before install must find the database already up.
 - **Rationale**: one chart, readable in one sitting. RabbitMQ's queues, exchanges and policies are declared in a
   definitions file the chart mounts and the broker loads at boot ("declared by the chart, not left to defaults").
   The Kafka topic is created by a post-install Job with its partition count and retention. Operators (Strimzi,
@@ -111,8 +114,10 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 ## R10. Releases and migrations
 
-- **Decision**: migrations run in a Helm `pre-install,pre-upgrade` hook Job from the Node image
-  (`npm run db:migrate`). Every migration from this feature on is expand-only in its release; a column or table is
+- **Decision**: migrations run in a Helm `pre-install,pre-upgrade` hook Job of the application chart, from the Node
+  image (`npm run db:migrate`). The hook works on a first install because the database (local) is in the
+  infrastructure release, installed before, and the database Secret is created by `up.sh` (from the uncommitted
+  local values file) before either release. Every migration from this feature on is expand-only in its release; a column or table is
   dropped only in a later release, after nothing reads it. `helm rollback` therefore never needs a down migration.
 - The existing `-- Down:` blocks stay as documentation.
 
@@ -136,4 +141,15 @@ Each is a new dependency and needs the owner's approval with this reason (consti
   30-second retry behind it. One queue per delay keeps each queue's TTL constant.
 - **Alternatives**: the delayed-message plugin (not in the official image; an extra plugin to maintain); one queue
   with a constant TTL (no growing delay).
-- Decision 011's text should be updated to match when the owner reviews this plan.
+- Decision 011's text was updated to match on 2026-12-07.
+
+## R13. Reading chain state at the finalized block
+
+- **Decision**: read the finalized block's number once per pass and pin every EVM call to it; on Tron read
+  through the solidity node and fetch the solidified block after the reads.
+- **Why it may fail**: Base and Arbitrum finalize about 15–40 minutes behind the head; non-archive nodes often
+  keep state for only the last ~128 blocks, and Arbitrum's blocks are a quarter second. Whether the public
+  endpoints serve the finalized block's state is **UNRECONCILED** until T1211g measures it.
+- **If they do not**: the events step stops for the pass and says so; settlement is untouched. The fix is an
+  endpoint that keeps that much state, a paid choice left to the owner. Reading `latest` instead was rejected: a
+  reorganisation could record a state that never became final.

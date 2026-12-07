@@ -3,7 +3,9 @@
 **Date**: 2026-12-02 · **Revised**: 2026-12-06, three times: Kubernetes, Kafka, sockets on the status page, the public
 live page dropped; then after review (events from the chain, per-broker delivery, the web/bot split, KEDA,
 queue guarantees, singletons, the transaction pooler); then the second review (chain-state observations, per-claim
-sequence, broker recovery versus view rebuild, exact RabbitMQ settings) · **Decided by**: the owner · **Status**: accepted, spec 012
+sequence, broker recovery versus view rebuild, exact RabbitMQ settings); then 2026-12-07 to match spec 012's design
+(attempts counted in Postgres, four delay queues, claim-page keys, no chain horizon, k6 for mentions, the bot's
+memory in Postgres) · **Decided by**: the owner · **Status**: accepted, spec 012
 to follow · **Relates to**: constitution VII (2.12.0), `docs/decisions/003-redis-and-rabbitmq.md`,
 `specs/003-python-platform/capacity.md`
 
@@ -35,7 +37,7 @@ Each piece does a real job in the product, none as a demo beside it.
 | KEDA | scales the queue and log consumers: RabbitMQ queue depth, Kafka consumer lag |
 | Helm | one chart for the whole system; `values-local.yaml` for k3d, `values-prod.yaml` for production |
 | Prometheus, Grafana | metrics from every service (req/s, p95, queue depth, consumer lag, dead letters); the load runs are read off Grafana |
-| Load tests | Locust for pages (exists), k6 for bursts of events through the brokers; numbers per replica count, with the machine named |
+| Load tests | Locust for pages (exists), k6 for bursts of mentions through the stubbed X, a burst command for events through the brokers; numbers per replica count, with the machine named |
 | ESLint, Prettier | ESLint joins Prettier, both in CI |
 
 ## Events: where they come from
@@ -50,8 +52,9 @@ The `events` table holds every fact once, with its origin.
 A chain fact cannot share a transaction with Postgres, and `payout()`, `refund()` and `expire()` can be called
 by anyone. So chain events are **chain-state observations**, not a transaction history:
 
-- **What is read.** Every pass, the worker picks one finalized block and reads, at that block, every stake of
-  every claim inside the horizon: state, outcome and `settledAt`.
+- **What is read.** Every pass, the worker picks one finalized block and reads, at that block, every stake it
+  knows that has no end state recorded yet, however old: state, outcome and `settledAt`. A payout someone sends
+  months later is still seen.
 - **Finality.** Base and Arbitrum: the `finalized` block tag (final on Ethereum, minutes behind the head). Tron:
   the solidity node's confirmed state, about a minute behind. The worker's own sends still act on the latest
   block; only the events wait for finality.
@@ -108,17 +111,19 @@ The exact settings, declared by the chart, not left to defaults:
 
 | Queue | Type | Settings |
 |---|---|---|
-| `feed.post` (and each task queue) | quorum | `x-dead-letter-exchange: vaticeno.retry`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
-| `feed.post.delay` | quorum | `x-message-ttl` (30 s, then 2, 10, 30 minutes by attempt), `x-dead-letter-exchange: vaticeno.tasks`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
-| `feed.post.dead` | quorum | none; read by the status page's count and by hand |
+| `feed.post` (and each task queue) | quorum | `x-delivery-limit: 3`, `x-dead-letter-exchange: vaticeno.retry` (key `delay.1`), `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
+| `feed.post.delay.1`…`.4` | quorum, one per attempt | `x-message-ttl` 30 s, 2, 10, 30 minutes (one fixed value per queue: a quorum queue expires from its head, so mixed delays in one queue would hold a short retry behind a long one), `x-dead-letter-exchange: vaticeno.tasks`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
+| `feed.post.dead` | quorum | `x-delivery-limit: -1` (RabbitMQ 4 defaults to 20); read by hand |
 
 - **The default is at most once.** Without `at-least-once` and `reject-publish`, a dead-lettered message can be
   lost. With them, it can be repeated, which consumer idempotency absorbs.
-- **Counting attempts.** One attempt is one full main → delay → main cycle. The count is the broker's `x-death`
-  entry for the delay queue with reason `expired`, which grows by one each cycle, not the redelivery count. On
-  the fifth failure the consumer publishes the message to `feed.post.dead` with a confirm, then acks it.
+- **Counting attempts.** In Postgres, one row per task id, raised each time a consumer receives the task, so a
+  crash counts too. Not the broker's `x-death`: RabbitMQ 4 no longer updates it for a message a client republishes,
+  so it would reset every cycle. On the fifth failure the consumer marks the row dead, publishes the message to
+  `feed.post.dead` with a confirm, then acks it. The status page counts the dead rows; it never asks RabbitMQ.
 - **Acknowledgement**: a consumer acks only after its effect is recorded in Postgres.
-- A test drives a task through five failures and finds it in the dead-letter queue exactly once.
+- A test drives a task through five failures and finds exactly one dead-letter record, even when a crash leaves a
+  second copy in the queue.
 - **X quota**: anything that posts goes through the existing reservation and daily caps. More consumers never mean
   more posts: the caps decide, whatever the replica count.
 
@@ -160,9 +165,9 @@ In order, the cheapest first:
    Supabase documents for Postgres.js, proved by a test before use), no session state, and a cursor only inside
    one transaction, which the streaming export must respect. The bot and the workers stay on the session pooler:
    their advisory locks are held per session (`src/jobs/lock.ts`).
-2. **The Redis page cache.** A cached read never reaches Postgres. A claim's cached pages are deleted when
-   `claim.judged` or `claim.corrected` arrives, so a correction is not served stale for 30 seconds. Wager pages
-   show changing offers and are never cached.
+2. **The Redis page cache.** A cached read never reaches Postgres. A claim page's key carries the time its row
+   last changed, so a correction is never served stale, even with the log down; author pages are dropped when
+   `claim.judged` or `claim.corrected` arrives. Wager pages show changing offers and are never cached.
 3. **A larger pool per process**, within the pooler's limits and `max_connections`.
 4. **A paid compute tier or a read replica.** Last, and only when a load run shows items 1–3 are spent.
 
@@ -201,8 +206,9 @@ own. JWT sign-in and class-validator went with it.
 From decision 003, unchanged: correctness stays in Postgres (one reply per mention, lock, verdict, caps, leases);
 a broker delivers at least once, so every consumer is idempotent and anything that posts goes through the
 existing reservation; the X poll stays behind any push. From the constitution: one reply per mention, no post
-text stored (in Postgres, Redis, Kafka or RabbitMQ), the claim pipeline and the X client stay in the one
-TypeScript process.
+text stored (in Postgres, Redis, Kafka or RabbitMQ), the claim pipeline and the X client stay in TypeScript, and
+every post goes through the reservation and caps however many processes run. The bot's memory (answered
+mentions, STOPs, the X login, encrypted) moves from files into Postgres, so a pod's disk holds nothing.
 
 ## Open points
 

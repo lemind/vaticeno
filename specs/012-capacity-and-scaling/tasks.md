@@ -6,10 +6,12 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 1: Setup (blocking: nothing else starts before T1201 and T1202)
 
-- [ ] T1201 Constitution amendment, MINOR 2.12.0 → 2.13.0, owner approval: VII allows Kafka and a Kubernetes cluster on Redis/RabbitMQ/WebSocket terms; the event log is a permitted integration between runtimes (events originate in Postgres); "exactly one instance runs" becomes "exactly one bot and one settlement worker per market; page replicas run no jobs"; V gains "a cache of fetched pages from other sites, at most 10 minutes, in memory only and never X, is not storage" (owner, 2026-12-07) in `.specify/memory/constitution.md` (+ sync report, CLAUDE.md version line)
+- [ ] T1201 Constitution amendment, MINOR 2.12.0 → 2.13.0, owner approval: VII allows Kafka and a Kubernetes cluster on Redis/RabbitMQ/WebSocket terms; the event log is a permitted integration between runtimes (events originate in Postgres); "exactly one instance runs" becomes "exactly one bot, one publisher and one settlement worker per market; page replicas and queue consumers run no scheduled jobs"; "anything that posts stays in one TypeScript process" becomes "stays in TypeScript, every post through the reservation and daily caps, whatever the number of processes"; the second runtime may lock a claim row only with a bounded lock (no network call inside, `lock_timeout` 2 s, `statement_timeout` 5 s); V gains "a cache of fetched pages from other sites, at most 10 minutes, in memory only and never X, is not storage" (owner, 2026-12-07) in `.specify/memory/constitution.md` (+ sync report, CLAUDE.md version line)
 - [ ] T1202 Owner approval of the new dependencies and tools in research R3, recorded with reasons in `package.json`/`pyproject.toml` comments
 - [ ] T1203 [P] `compose.yaml`: a `test` profile with Kafka (KRaft, one node), RabbitMQ (a pinned 4.x tag, management + Prometheus plugins, loading `deploy/rabbitmq/definitions.json`), Redis and PgBouncer (transaction mode, in front of the existing Postgres)
 - [ ] T1203a [P] `deploy/rabbitmq/definitions.json`: exchanges, `feed.post`, `feed.post.delay.1`–`.4`, `feed.post.dead`, bindings and arguments exactly as contracts/events.md, both `x-delivery-limit` values included (used by compose and the chart; moved here from T1219 so the Phase 3 tests have a queue)
+- [ ] T1203b [P] `.github/workflows/test.yml`: the integration job starts the compose `test` profile, so the broker tests of Phases 3–5 run in CI from the start; the Python job installs `.[status,settle,stats,dev]`, gets Postgres and Kafka services, and runs `pytest settle status stats`
+- [ ] T1203c [P] `pyproject.toml`: a `stats` extra (`confluent-kafka`, `prometheus-client`, as approved in T1202) and `prometheus-client` in `status`; `stats/__init__.py`
 - [ ] T1204 [P] `src/config.ts`: `KAFKA_BROKERS`, `RABBITMQ_URL`, `REDIS_URL`, `DATABASE_POOLER`, `RATE_LIMIT_PER_MINUTE`, `TRUSTED_PROXIES`, `X_API_BASE`, `GEMINI_BASE_URL`, `METRICS_PORT`, `EXPORT_MAX_CONCURRENT`, `X_TOKEN_KEY` (32 bytes, base64) with Zod; refuse `DATABASE_POOLER=transaction` with `ENABLE_JOBS=true`, and either base override with `NODE_ENV=production`; `.env.example` and `src/config.test.ts`
 - [ ] T1205 [P] `src/x/client.ts`, `src/x/oauth.ts`, `src/llm/client.ts`: read the base URLs from config (defaults unchanged)
 
@@ -21,7 +23,8 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 - [ ] T1209 [US1] Call `recordEvent` in `src/lifecycle/claims.ts` (recorded), `src/lifecycle/lock.ts` (locked), `src/resolve/resolver.ts` and `src/resolve/manual.ts` (judged), `src/resolve/recheck.ts` both writers (corrected)
 - [ ] T1210 [US1] `settle/tests/test_events.py` (written before T1211), on anvil started by the test itself as `settle/tests/test_worker.py` does (Foundry is already in CI; the cluster's anvil of T1234 is not needed): settle, pay, void, refund, expire → one event per state at the finalized block; a second pass leaves both the event count and `claims.event_seq` unchanged; a third party's `payout()` long after the hold is recorded; every row of the data-model derivation table, including `Refunded` with outcome `Void` → settled and refunded at `settledAt`, and `Refunded` with outcome `None` → matched and refunded with no time; a database error in the step never stops `finish_stakes`
 - [ ] T1211a [US1] `src/cli/events-backfill.ts` (`npm run events:backfill`): for every claim with `event_seq = 0`, the events its rows show (recorded, locked, judged, each corrected) in order, at their original times, `facts.backfilled = true`; `tests/integration/backfill.test.ts`: a judged-then-corrected claim gets four events and author statistics built from them match its published verdict; a rerun writes nothing
-- [ ] T1211 [US1] `settle/events.py` (finalized block on EVM, the solidity node on Tron; every known stake without an end state, no time horizon; the derivation table; claim-row lock, check, then raise and insert only when absent) and its call in `settle/worker.py` `run_once`, inside its own `try`
+- [ ] T1211 [US1] `settle/events.py` (the finalized block's number read once per pass and every EVM call pinned to it; on Tron the solidity node, the block fetched after the reads; a node without that state ends the step for the pass, logged as `events.state_unavailable`; the claim-row transaction bounded by `lock_timeout` 2 s and `statement_timeout` 5 s with no chain call inside; every known stake without an end state, no time horizon; the derivation table; claim-row lock, check, then raise and insert only when absent) and its call in `settle/worker.py` `run_once`, inside its own `try`
+- [ ] T1211g [US1] Measure, with free read-only calls, whether each network's configured RPC (`deploy/network-on.sh`: Base, Arbitrum One, Tron, and their testnets) serves `eth_call` at the finalized block number; record the result in research.md R13 and replace its UNRECONCILED label; a network that does not needs a full-history endpoint, which is the owner's decision (cost)
 
 ### The bot's memory in Postgres (FR-1224, FR-1225; the mention lifecycle: tests first)
 
@@ -43,7 +46,7 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 - [ ] T1215 [US1] `src/events/publisher.ts` + `src/cli/events-publish.ts` (`npm run events:publish [--broker]`): a session advisory lock per broker held for life, anti-join per broker, batches of 500, `delivered`/`not_applicable` rows, routing a listed author's `claim.judged` (`FEED_SHOW_AUTHOR_IDS`) to `feed.post` with `message-id` = the event id, independent backoff per broker, metrics hook points wired in T1237
 - [ ] T1216 [US1] `src/events/reader.ts`: ledger in `processed_events` in the effect's transaction; gap filling from Postgres (R8); `tests/integration/reader.test.ts`: a duplicate acts once, a gap is filled before the later event
 - [ ] T1217 [US1] `src/cli/events-replay.ts` (`npm run events:replay -- --broker … [--from] [--to]`): deletes delivery rows in range, prints the count
-- [ ] T1218 [US1] `tests/integration/crash.test.ts`: 1,000 changes with the publisher and each broker killed at random points → every reader holds each observable and derived event once, in per-claim order (SC-1201)
+- [ ] T1218 [US1] `tests/integration/crash.test.ts`: 1,000 changes with the publisher and each broker killed at random points → every reader holds each observable and derived event once, in per-claim order; and `settle/tests/test_crash.py`: stake changes on anvil with the settlement worker killed at random points → each stake event once, in per-claim order (SC-1201)
 
 ## Phase 4: User Story 5 — reposts through a work queue with retries (P2, posting lifecycle: tests first)
 
@@ -66,21 +69,21 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 - [ ] T1229 [P] [US2] `deploy/docker/node.Dockerfile`, `deploy/docker/python.Dockerfile` (extras `status,settle,stats`, contract ABIs), `.dockerignore` excluding `.env*`, `.state/`, `.git`, `node_modules/`, `.venv/`, `fixtures/replay/`; a CI step that fails when an image holds any of them
 - [ ] T1230 [P] [US2] `.github/workflows/images.yml`: build both on pull requests, build and push to `ghcr.io` tagged with the commit on main
 - [ ] T1231 [US2] `settle/lock.py` + `settle/worker.py` `main`: life-long advisory lock per network and contract (R9); `settle/tests/test_lock.py`: two workers on one market, only one sends; a dropped lock connection exits non-zero
-- [ ] T1232 [US2] `deploy/helm/vaticeno/` chart skeleton: `Chart.yaml` (kube-prometheus-stack, keda), `values.yaml`, `values-local.yaml`, `values-prod.yaml` (3 Kafka brokers, RF 3, `min.insync.replicas` 2; not applied), Secrets from an uncommitted local values file
+- [ ] T1232 [US2] Chart skeletons: `deploy/helm/vaticeno-infra/` and `deploy/helm/vaticeno/`, each with `Chart.yaml` (no chart dependencies), `values.yaml`, `values-local.yaml`, `values-prod.yaml` (infra: 3 Kafka brokers, RF 3, `min.insync.replicas` 2; not applied)
 - [ ] T1233 [US2] Chart workloads: `web` (`ENABLE_JOBS=false`, `DATABASE_POOLER=transaction`), `bot` (Recreate, one replica), `publisher` (Recreate, one replica, session pooler), `status`, `settle` per market (Recreate), `invalidator`, `repost-consumer`, `statistics`, content CronJobs matching the systemd timers, Ingress; every workload that calls X gets the stub's base URL and stub credentials, and `X_TOKEN_KEY` from the Secret; no workload mounts a state volume (the memory is in Postgres)
-- [ ] T1234 [US2] Chart infrastructure: `kafka` StatefulSet + topic Job (6 partitions, 30 days), `rabbitmq` with the definitions ConfigMap, `redis`; local only: `postgres` 17, `pgbouncer`, `anvil` + escrow deploy Job, `stub`
-- [ ] T1235 [US2] Migration hook Job (`pre-install,pre-upgrade`, Node image, `npm run db:migrate`); expand-only rule written in `docs/deploy.md` or the chart's README
-- [ ] T1236 [US2] `deploy/k3d/up.sh`, `down.sh`: create the cluster, build and import images, install the chart, seed 200 claims; quickstart steps 1–2 pass on a clean machine
+- [ ] T1234 [US2] `deploy/helm/vaticeno-infra/` templates: `kafka` StatefulSet + topic Job (6 partitions, 30 days), `rabbitmq` with the definitions ConfigMap, `redis`; local only: `postgres` 17 (`max_connections` 60, as production), `pgbouncer`, `anvil` + escrow deploy Job, `stub`
+- [ ] T1235 [US2] Migration hook Job in `deploy/helm/vaticeno/` (`pre-install,pre-upgrade`, Node image, `npm run db:migrate`); the expand-only rule written in the chart's README
+- [ ] T1236 [US2] `deploy/k3d/up.sh`, `down.sh`: create the cluster, build and import images, create the Secrets from the uncommitted local values file, install `keda` and `kube-prometheus-stack` as upstream releases, then `vaticeno-infra` (waiting until ready), then `vaticeno` (its migration hook finds the database), seed 200 claims; quickstart step 1 passes on a clean machine (step 2 needs Phases 7–9 and is checked at the end of Phase 9)
 
 ## Phase 7: User Story 3 — one table of measured numbers (P1)
 
 - [ ] T1237 [P] [US3] `src/web/metrics.ts` (`prom-client`): pages — request rate and duration histogram per route; workers — messages processed per second, processing duration histogram, lag; publisher — undelivered per broker; served on a listener of its own at `METRICS_PORT` in each Node process, never the public port; unset → no listener (a test)
 - [ ] T1238 [P] [US3] Python metrics (`prometheus-client`) in `status/app.py`, `settle/worker.py`, `stats/`, each on its own `METRICS_PORT` listener, outside `/status` and its sign-in; unset → none
-- [ ] T1239 [US3] Chart: ServiceMonitors, the RabbitMQ and Kafka metrics, the "Vaticeno load" Grafana dashboard ConfigMap (req/s, p95, replicas, queue depth, consumer lag, dead letters, scale events)
+- [ ] T1239 [US3] Chart: ServiceMonitors, the RabbitMQ and Kafka metrics, the "Vaticeno load" Grafana dashboard ConfigMap (req/s, p95, replicas, queue depth, queue lag, consumer lag, dead letters, scale events, memory of each broker, Redis and Prometheus)
 - [ ] T1240 [US3] Chart: HPA for `web` (1–4, CPU); KEDA ScaledObjects for `repost-consumer` (1–3, queue depth) and `statistics`/`invalidator` (1–6, consumer lag)
 - [ ] T1241 [P] [US3] `load/stub/` (FastAPI): the X endpoints the bot calls, the model's generate call, `POST /inject`, `GET /stats`; refuses to start outside the cluster profile
 - [ ] T1242 [P] [US3] `load/k6/burst.js` (mention bursts through the stub; non-local target refused) and `src/cli/load-events.ts` (`npm run load:events`), plus `seeds:judge` in `src/cli/seeds.ts`
-- [ ] T1243 [US3] Run the load scenarios of quickstart step 4 at 1–4 web replicas and under event bursts; record the table (machine, date, replica count, req/s, p95, lag, scale-up time, the database limit point) in `specs/003-python-platform/capacity.md` (SC-1203)
+- [ ] T1243 [US3] Run the load scenarios of quickstart step 4 at 1–4 web replicas and under event bursts, with the local Postgres at `max_connections` 60 (production's, read 2026-12-06) and PgBouncer's pool sizes set to production's once read (UNRECONCILED until then, labelled in the table); repeat the page runs with a larger pool per process (decision 011, lever 3); run one broker down for an hour while the other carries a steady load (SC-1202); record the table (machine, date, replica count, pool size, req/s, p95, queue lag, consumer lag, scale-up time, peak memory per broker, cache and Prometheus, the database limit point) in `specs/003-python-platform/capacity.md` (SC-1203)
 
 ## Phase 8: User Story 4 — the owner's status page updates live (P2)
 
@@ -92,7 +95,9 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 - [ ] T1247 [US7] `stats/consumer.py` (version N, tables `stats_vN_*`, ledger `statistics:vN`, gap filling from Postgres, a new group from the earliest offset, connects as `stats_rw`, daily counts by `coalesce(occurred_at, observed_at)`)
 - [ ] T1248 [US7] `stats/rebuild.py`: Postgres history, then the log from 30 days back, "caught up"; migration creating `stats_v2_*` only when a version 2 is introduced
-- [ ] T1249 [US7] `stats/tests/test_rebuild.py`: version 2 built from nothing equals version 1 row for row (SC-1208); a replay to one broker leaves version 1 unchanged
+- [ ] T1249 [US7] `stats/tests/test_rebuild.py`: the test creates `stats_v2_*` as `like stats_v1_* including all` (a real version 2 brings its own migration); version 2 built from nothing equals version 1 row for row (SC-1208); a replay to one broker leaves version 1 unchanged
+
+**Checkpoint**: quickstart steps 2 and 5 pass in the local cluster.
 
 ## Phase 10: User Story 8 — verdict history export (P3)
 
@@ -102,11 +107,11 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 ## Phase 11: User Story 9 — lint in CI (P3)
 
 - [ ] T1252 [P] [US9] `eslint.config.js` (`typescript-eslint` recommended, Prettier-compatible), `npm run lint`; fix or narrowly configure existing findings without behaviour change
-- [ ] T1253 [US9] `.github/workflows/test.yml`: `npm run lint`, `npm run format:check`, and the compose test profile for the broker tests
+- [ ] T1253 [US9] `.github/workflows/test.yml`: `npm run lint` and `npm run format:check` (the broker services joined CI in T1203b)
 
 ## Phase 12: Polish
 
-- [ ] T1254 Docs: `README.md` (local cluster), `docs/architecture/` current view, `specs/003-python-platform/capacity.md` header; decision 011 text matched to research R12 (one delay queue per attempt) after owner review
+- [ ] T1254 Docs: `README.md` (local cluster), `docs/architecture/` current view, `specs/003-python-platform/capacity.md` header (decision 011 was matched to this design on 2026-12-07)
 - [ ] T1255 Full suite (`npm test`, integration, `pytest settle status stats`), `deploy/deploy.sh` dry run on the droplet's shape with no broker configured (SC-1209)
 - [ ] T1256 `CHANGELOG.md` entry and minor version raise in `package.json` (one per pull request)
 
@@ -114,7 +119,7 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 - T1201, T1202 → everything. Phase 2 → Phases 3–10. Phase 3 → Phases 4, 5 (invalidator), 8, 9. T1203a → Phase 3.
 - The bot's memory (T1211b–f) → Phase 6 (the bot in a pod has no disk of its own to keep).
-- Phase 6 needs Phases 3–5 to have something to run; Phase 7 needs Phase 6.
+- Phase 6 needs Phases 3–5 to have something to run; Phase 7 needs Phase 6; quickstart step 2 needs Phases 7–9.
 - US9 (Phase 11) depends only on T1202 and can run at any time.
 
 ## Parallel opportunities

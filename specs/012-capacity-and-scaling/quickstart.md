@@ -10,10 +10,11 @@ of free memory for the cluster with brokers, cache and dashboards (UNRECONCILED 
 ## 1. Bring the cluster up
 
 ```sh
-deploy/k3d/up.sh            # creates cluster "vaticeno", builds and imports both images, installs the chart
+deploy/k3d/up.sh            # creates cluster "vaticeno", builds and imports both images, installs keda and
+                            # kube-prometheus-stack, then the infrastructure chart, then the application chart
 kubectl -n vaticeno get pods  # all Running/Completed: web, bot, status, settle-base-local, publisher,
-                              # page-cache, repost, statistics, kafka, rabbitmq, redis, postgres, pgbouncer,
-                              # anvil, stub; and the monitoring namespace
+                              # invalidator, repost-consumer, statistics, kafka, rabbitmq, redis, postgres,
+                              # pgbouncer, anvil, stub; and the monitoring and keda namespaces
 ```
 
 `up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Pages are at
@@ -53,7 +54,8 @@ per run in `specs/003-python-platform/capacity.md` with the machine, the date an
 kubectl -n vaticeno exec deploy/statistics -- python -m stats.rebuild --version 2
 ```
 
-Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row.
+Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row. The version 2 tables come from a version 2
+migration; until one exists, the rebuild test (T1249) creates them as copies of version 1's shape.
 
 ## 6. Down
 

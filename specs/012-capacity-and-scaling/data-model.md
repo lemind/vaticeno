@@ -35,6 +35,9 @@ Every enum column carries a CHECK (constitution VII). No column holds X post tex
 - **Writing a chain event without moving the sequence**: in one transaction the worker locks the claim row
   (`select … for update`), checks the unique key, and only if the event is absent raises `event_seq` and inserts.
   The lock makes the check safe; a repeated observation therefore changes neither the events nor the sequence.
+  The transaction is bounded so a stalled worker never holds up the TypeScript side (constitution VII as amended):
+  no chain call inside it (the state is read before), `SET LOCAL lock_timeout = '2s'` and `statement_timeout =
+  '5s'`; a timeout ends the step for this pass, and the next pass observes again.
 - Index `(claim_id, seq)` from the unique constraint serves gap filling (R8).
 - Grants, each with its RLS policy for that role and command (RLS is on for every table and a grant alone reads
   zero rows: drizzle/0019, 0020, 0032):
@@ -61,6 +64,15 @@ sends months after the hold is still observed. A stake with an end state is neve
 | `Refunded`, outcome `Void` (an on-chain VOID refunds in the same call) | matched, settled, refunded | settled and refunded = `settledAt` |
 | `Refunded`, outcome `None` (the timeout refund) | matched, refunded | unknown |
 | `Expired` (an offer never taken) | expired | unknown |
+
+**Reading at the finalized block.** EVM: the finalized block's number is read once per pass, and every stake is
+read with `block_identifier` = that number, so all reads describe one block. Base and Arbitrum finalize about
+15–40 minutes behind the head, older than many non-archive nodes keep state for: whether the public endpoints
+(`mainnet.base.org`, `arb1.arbitrum.io/rpc`) serve it is UNRECONCILED until T1211g measures it. A node that cannot
+("missing trie node", "historical state unavailable") ends the step for the pass with one log line
+(`events.state_unavailable`); events are delayed, never written from an unfinalized block. Tron: the stake is read
+through the solidity node (`walletsolidity/triggerconstantcontract`), and the solidified block is fetched after
+the read, so the recorded block is never older than the state it describes.
 
 Already recorded states are skipped; only the missing ones are written. What this cannot give, by design: the time
 of a match or a payout, and a state that came and went between two passes beyond what the end state implies.
@@ -163,5 +175,6 @@ the same order of steps, so behaviour does not change.
 ## Load results
 
 Recorded as a table in `specs/003-python-platform/capacity.md` (the existing capacity document), one row per run:
-machine, date, scenario, replica count, requests a second, p95, consumer lag p95, scale-up seconds. Not a database
+machine, date, scenario, replica count, pool size per process, requests a second, p95, queue lag p95, consumer
+lag p95, scale-up seconds, peak memory of Kafka, RabbitMQ, Redis and Prometheus. Not a database
 table: the runs are few and hand-read from Grafana.
