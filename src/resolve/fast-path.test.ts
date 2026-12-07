@@ -250,6 +250,9 @@ test('the contract source saying pending or gone holds the gate, as it holds the
     });
     assert.equal(reasonOf([read(), read(), source]), 'primary_holds');
   }
+  // A stale primary page saying pending does not hold a primary page that passed with the result (004 FR-016).
+  const stale = read({ says: 'pending', trust: 'primary', passed: false, gates: { final: false } });
+  assert.notEqual(reasonOf([read({ trust: 'primary' }), read(), stale]), 'primary_holds');
   // Without its quote on the page it backs nothing (decide.ts primarySays), and a lesser source never holds.
   const unquoted = read({
     says: 'pending',

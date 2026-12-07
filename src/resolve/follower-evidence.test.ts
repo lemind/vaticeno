@@ -33,6 +33,7 @@ test('the resolver\'s first run after the deadline decides, and passes every gat
   const miss = await read(2400, new Date('2026-10-14T01:00:00Z'));
   assert.equal(miss.draft.says, 'miss');
   assert.equal(miss.passed, true);
+  assert.equal(miss.resultSummary, '2,400 followers', 'the verdict reply shows the count (ymjep)');
 });
 
 test('a read days after the deadline still decides: the current count is the answer (owner decision 2026-10-15)', async () => {
@@ -43,7 +44,9 @@ test('a read days after the deadline still decides: the current count is the ans
 });
 
 test('before the deadline it waits, a gone account is entity_gone, and an API failure is an outage', async () => {
-  assert.equal((await read(5000, new Date('2026-10-12T00:00:00Z'))).draft.says, 'pending');
+  const pending = await read(5000, new Date('2026-10-12T00:00:00Z'));
+  assert.equal(pending.draft.says, 'pending');
+  assert.equal(pending.resultSummary, null, 'no count is shown before the deadline decides');
   assert.equal((await read(null, new Date('2026-10-14T00:00:00Z'))).draft.says, 'entity_gone');
   const failing = { getFollowerCount: async () => { throw new Error('X API 503'); } };
   await assert.rejects(gatherFollowerEvidence(failing, TERMS, 'u', DEADLINE, new Date(), []), SourceUnavailable);

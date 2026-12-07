@@ -37,7 +37,10 @@ export function decideResolution(evidences: readonly EvidenceRow[], now: Date, d
   }
 
   // A primary source says the result exists but is not final yet: wait; after 30 days a human decides.
-  if (latest.some((e) => primarySays(e, 'pending'))) {
+  // Not when a page of that same source passed with the final result: the site speaks through its best page,
+  // and a stale events list held #hwca8 16 days behind its own results page (004 FR-016).
+  const primaryFinal = latest.some((e) => e.passed && e.trustLevel === 'primary' && (e.says === 'hit' || e.says === 'miss'));
+  if (!primaryFinal && latest.some((e) => primarySays(e, 'pending'))) {
     if (now.getTime() - deadlineAt.getTime() > PENDING_LIMIT_MS) return { kind: 'needs_human', reason: 'pending_too_long' };
     return { kind: 'wait', reason: 'pending' };
   }

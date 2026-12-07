@@ -186,6 +186,28 @@ was discarded for another reason, so it did no harm this time.
 - **FR-014**: Price-feed evidence is out of scope. It is not a judged page: the feed is the contract's own
   named source, read for one asset and one day, so there is no event identity to report and the `relevant`
   gate does not apply to it — as `quote_found` and independence already do not (001 FR-019, FR-020).
+- **FR-015**: A prediction on a named participant (a fighter, horse, team, driver, candidate) who did not take
+  part in the named event is VOID, never MISS or HIT: withdrawn, scratched, replaced by another opponent, or
+  the event called off. A fight with a changed opponent is not the fight that was predicted or staked on.
+  This holds even where the contract's "no" wording lists a cancellation as a loss; that wording is never
+  written into a new contract. A verdict already published against this rule is corrected to VOID (owner,
+  2026-12-07, after #h4fhv; first stated for judging 2026-11-16, T438).
+- **FR-016**: A primary page saying the result is pending holds a claim back only while no page of the primary
+  source has passed with the final result. The site speaks through its best page (US2): a results page that
+  passed every gate outranks a schedule or events page of the same site that has not caught up. Established
+  results alone still wait for the primary source (001 resolution table). Owner, 2026-12-07, after #hwca8
+  was decided 16 days late although the UFC's own results page and Sherdog reported the result the next day.
+- **FR-017**: Pages are read on a ladder: the contract's own record, then 3, 5, 7 and 9 more pages (25 at
+  most, plus the issuer's linked reports, read first), one step at a time. The next step is read only while the
+  pages so far are not enough: fewer than two independent sources (counted after grouping, so one story on two
+  sites is one) passed with a result (001 FR-034), or a primary page says pending and no primary page passed
+  with the result. When only the primary source has the result, the search for a second one stops after step 3
+  (9 pages): an official-only event, or an admissible absence, has no second source to find. Links come from
+  the search results not yet read; the first search is always both independent passes (judge models A and B),
+  their links interleaved, and a further pass runs only when no link is left, at most 4 per run. A page
+  already read through another link does not count toward a step. A search that fails part-way keeps what was
+  found and read: an outage only if nothing settled. One log line per run (`evidence.ladder`). This lifts
+  FR-013 for that case (owner, 2026-12-07: "1, 3, 5, 7, 9").
 
 ### Key Entities
 

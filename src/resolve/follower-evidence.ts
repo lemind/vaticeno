@@ -29,7 +29,12 @@ export async function gatherFollowerEvidence(
   deadlineAt: Date,
   now: Date,
   costs: CallCost[],
-): Promise<{ draft: EvidenceDraft; value: number | null; contentSha256: string }> {
+): Promise<{
+  draft: EvidenceDraft;
+  value: number | null;
+  resultSummary: string | null; // the reply's "877 followers"; without it the verdict says only "Source: X"
+  contentSha256: string;
+}> {
   if (!x) throw new SourceUnavailable('no X client configured for follower counts');
   let count: number | null;
   try {
@@ -70,6 +75,10 @@ export async function gatherFollowerEvidence(
       simhash: null,
     },
     value: count,
+    resultSummary:
+      count !== null && !before
+        ? `${count.toLocaleString('en-US')} followers`
+        : null,
     contentSha256: createHash('sha256')
       .update(JSON.stringify({ user_id: terms.user_id, count }))
       .digest('hex'),

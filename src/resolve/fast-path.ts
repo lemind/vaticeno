@@ -40,12 +40,20 @@ export function fastPathDecision(
     ({ kind: 'escalate', reason, confidence }) as const;
   if (contract.resolution_method !== 'model' || contract.followers)
     return escalate('not_web');
-  // A primary pending or entity-gone page fails the gates by design, yet decide.ts still waits on it.
+  // A primary pending or entity-gone page fails the gates by design, yet decide.ts still waits on it; a pending
+  // one only while no primary page passed with the result (004 FR-016).
+  const primaryFinal = reads.some(
+    ({ item }) =>
+      item.passed &&
+      item.draft.trustLevel === 'primary' &&
+      (item.draft.says === 'hit' || item.draft.says === 'miss'),
+  );
   if (
     reads.some(
       ({ item: { draft, gates } }) =>
         draft.trustLevel === 'primary' &&
-        (draft.says === 'pending' || draft.says === 'entity_gone') &&
+        (draft.says === 'entity_gone' ||
+          (draft.says === 'pending' && !primaryFinal)) &&
         gates.quote_found !== false,
     )
   )

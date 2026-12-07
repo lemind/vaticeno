@@ -176,14 +176,15 @@ export async function gatherEvidence(
     ];
   }
   if (contract.followers) {
-    const { draft, value, contentSha256 } = await gatherFollowerEvidence(
-      deps.x?.getFollowerCount ? (deps.x as FollowerReader) : undefined,
-      contract.followers,
-      contract.source.locator,
-      window.deadlineAt,
-      now,
-      costs,
-    );
+    const { draft, value, resultSummary, contentSha256 } =
+      await gatherFollowerEvidence(
+        deps.x?.getFollowerCount ? (deps.x as FollowerReader) : undefined,
+        contract.followers,
+        contract.source.locator,
+        window.deadlineAt,
+        now,
+        costs,
+      );
     const { gates, passed } = runGates(draft, {
       ...window,
       absenceIsMeaningful: false,
@@ -196,6 +197,7 @@ export async function gatherEvidence(
         value,
         sourceName: 'x.com',
         trustReason: "the account's own profile, read from the X API",
+        resultSummary,
         contentSha256,
         searchQuery: null,
         modelId: null,
