@@ -97,6 +97,7 @@ Both claims went VOID on 2026-10-15 with `insufficient_evidence`. Neither lacked
 - [x] T440 **Done 2026-12-07.** ymjep's verdict said only "Source: X": a follower count is read from the X API with no model, so nothing wrote the result line FR-032 asks for (001). The read now writes "877 followers" (`src/resolve/follower-evidence.ts`).
 - [x] T441 **Done 2026-12-07.** h4fhv ("Magomedov beats Adesanya") published MISS after Magomedov withdrew and Kopylov fought instead: the contract's "no" listed a cancellation as a loss, and one ufc.com page saying "miss" outvoted four saying "irrelevant". FR-015 written; corrected to VOID by hand, code 2 (2129815134893678832).
 - [x] T442 **Done 2026-12-07.** hwca8 waited 16 days and 5 paid runs although ufc.com's results page and Sherdog passed with MISS the day after the fight: a stale ufc.com events page saying "pending" held every run (FR-016). A primary pending now holds only while no primary page passed with the result (`src/resolve/decide.ts`).
+- [x] T443 **Done 2026-12-07.** A run that would wait reads 3 more pages (FR-017): the next search results, then a third search if they run out (`src/resolve/web-evidence.ts`, `evidence.ladder` in the log). Test: a stale primary "pending" with the results page ninth in the search decides in one run.
 
 ---
 

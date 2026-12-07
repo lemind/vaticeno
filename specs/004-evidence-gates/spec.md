@@ -197,6 +197,11 @@ was discarded for another reason, so it did no harm this time.
   passed every gate outranks a schedule or events page of the same site that has not caught up. Established
   results alone still wait for the primary source (001 resolution table). Owner, 2026-12-07, after #hwca8
   was decided 16 days late although the UFC's own results page and Sherdog reported the result the next day.
+- **FR-017**: A run whose pages would leave the claim waiting — a primary page says pending and no page of the
+  primary source passed with the result, or no page passed with a result at all — reads 3 more pages in the
+  same run: first the search results not yet read, then one more search if fewer than 3 remain. Once per run,
+  so a claim costs at most one search and 3 page reads more per run. This lifts FR-013 for that case (owner,
+  2026-12-07: "if sources say pending, check the next 3").
 
 ### Key Entities
 

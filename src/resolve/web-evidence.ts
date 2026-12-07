@@ -15,6 +15,7 @@ import { capTrust, hostOf, registrableDomain } from './trust.js';
 
 const MAX_PAGES = 8;
 const MAX_DOCUMENTS = 2; // the issuer's linked reports per run, on top of MAX_PAGES (009 FR-902)
+const LADDER_PAGES = 3; // read once more when the first pages would leave the claim waiting (004 FR-017)
 const TRUST_ORDER = { primary: 0, established: 1, weak: 2 } as const;
 
 export type WebDeps = {
@@ -82,7 +83,43 @@ export async function gatherWebEvidence(
   let transientFailures = 0; // timeouts, 429, 5xx: the page may answer next time
   let unreadable = 0; // any page that could not be fetched or judged
   const seen = new Set<string>(); // search redirect links often land on the same page: judge it once
-  for (let next = 0; next < urls.length; next++) {
+  const knownStart = contract.event_start_at
+    ? new Date(contract.event_start_at)
+    : undefined;
+  const gateWindow = {
+    ...window,
+    absenceIsMeaningful: contract.source.absence_is_meaningful,
+    startTimeCounts: SCHEDULED_EVENT_KINDS.includes(contract.source.kind),
+    knownStart,
+  };
+  let laddered = false;
+  for (let next = 0; ; next++) {
+    // The pages read would leave the claim waiting: read the next results, then search once more (004 FR-017).
+    if (next >= urls.length) {
+      if (laddered || !leavesWaiting(judged, gateWindow)) break;
+      laddered = true;
+      let more = found.filter((url) => !urls.includes(url));
+      if (more.length < LADDER_PAGES) {
+        const passC = await searchSources(
+          deps.llm,
+          deps.judgeModelA,
+          contract,
+          window,
+          3,
+          knownSources,
+        );
+        costs.push(...passC.costs);
+        more = [
+          ...new Set([...more, ...passC.urls.filter((url) => !urls.includes(url))]),
+        ];
+      }
+      log('info', 'more sources read', {
+        event: 'evidence.ladder',
+        pages: Math.min(more.length, LADDER_PAGES),
+      });
+      if (more.length === 0) break;
+      urls.push(...more.slice(0, LADDER_PAGES));
+    }
     const url = urls[next]!;
     let page;
     try {
@@ -179,15 +216,6 @@ export async function gatherWebEvidence(
   }
 
   // Each page on its own merits first (004 FR-005); which of them speaks for its source comes after.
-  const knownStart = contract.event_start_at
-    ? new Date(contract.event_start_at)
-    : undefined;
-  const gateWindow = {
-    ...window,
-    absenceIsMeaningful: contract.source.absence_is_meaningful,
-    startTimeCounts: SCHEDULED_EVENT_KINDS.includes(contract.source.kind),
-    knownStart,
-  };
   const gated: GatheredItem[] = judged.map((item) => ({
     ...item,
     ...runGates(item.draft, gateWindow),
@@ -212,6 +240,27 @@ export async function gatherWebEvidence(
   // An empty search still writes one row, so "nothing found" runs can be counted (data-model evidences.run_at).
   if (items.length === 0) items.push(emptySearchItem(searchQuery, now));
   return items;
+}
+
+// The run as read so far would wait: a primary page says pending and none of the primary source passed with
+// the result, or no page passed with a result at all (decide.ts, 004 FR-016).
+function leavesWaiting(
+  judged: ReadonlyArray<Omit<GatheredItem, 'gates' | 'passed'>>,
+  gateWindow: Parameters<typeof runGates>[1],
+): boolean {
+  const results = judged.filter(
+    (item) =>
+      (item.draft.says === 'hit' || item.draft.says === 'miss') &&
+      runGates(item.draft, gateWindow).passed,
+  );
+  const pendingHeld =
+    judged.some(
+      (item) =>
+        item.draft.trustLevel === 'primary' &&
+        item.draft.says === 'pending' &&
+        item.draft.quoteFound !== false,
+    ) && !results.some((item) => item.draft.trustLevel === 'primary');
+  return pendingHeld || results.length === 0;
 }
 
 function siteOf(url: string): string | null {

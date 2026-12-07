@@ -309,6 +309,26 @@ describe('web claims', () => {
     assert.equal((await resolutionRow(claim.id))!.outcome, 'hit');
   });
 
+  test('a stale primary page saying pending: the run reads the next results and decides from them (#hwca8, 004 FR-016, FR-017)', async () => {
+    const claim = await lockedClaim(WEB_CONTRACT);
+    const fdaResults = 'https://www.fda.gov/approvals/2026-10';
+    const filler = Array.from({ length: 7 }, (_, i) => `https://example${i}.org/x`);
+    const pages: Record<string, WebPage> = {
+      [fda]: { says: 'pending', quote: null, event_date: null, text: 'Upcoming decisions.' },
+      ...Object.fromEntries(
+        filler.map((url) => [url, { says: 'irrelevant', quote: null, event_date: null, text: 'other news', trust: 'established' as const }]),
+      ),
+      [fdaResults]: { says: 'hit', quote, event_date: '2026-10-03', text: `Today the ${quote} in adults.` },
+      [reuters]: { says: 'hit', quote, event_date: '2026-10-03', text: `Reuters: ${quote}.`, trust: 'established' as const },
+    };
+    // The locator and seven fillers fill the eight pages; the results page is ninth in the search results.
+    const search = [...filler, fdaResults, reuters];
+    assert.equal((await resolveDueClaims(deps({ pages, search }).deps, AFTER)).final, 1);
+    assert.equal((await resolutionRow(claim.id))!.outcome, 'hit');
+    const read = await t.sql`select url from evidences where claim_id = ${claim.id}`;
+    assert.ok(read.some((r) => r.url === fdaResults), 'the next result was read in the same run');
+  });
+
   test('a quote not on the page fails the gate and does not count', async () => {
     const claim = await lockedClaim(WEB_CONTRACT);
     const pages = {
