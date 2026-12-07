@@ -69,9 +69,10 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 ## R6. Caches and their lifetimes
 
-- **Claim pages: versioned keys.** The key carries the claim's `updated_at`, which a `before update` trigger
-  moves on every write to the claim row, whoever writes it. `event_seq` alone was not enough: an amendment in the
-  edit window, an expiry and the verdict reply change the page and write no event. A request reads `updated_at`
+- **Claim pages: versioned keys.** The key carries the claim's `row_version`, which a `before update` trigger
+  raises by one on every write to the claim row, whoever writes it. `event_seq` alone was not enough: an amendment
+  in the edit window, an expiry and the verdict reply change the page and write no event. A timestamp was
+  rejected: `now()` is the transaction's start, so two writes can share one. A request reads `row_version`
   (one indexed row, far cheaper than the page's queries) and then the cache. An amendment, lock, expiry, verdict
   or correction is therefore fresh on the first request after it commits, with no reliance on the asynchronous
   invalidator. What lives in other tables (positions, evidence rows, handles, a void sent on chain) may lag up to
@@ -83,12 +84,15 @@ Each is a new dependency and needs the owner's approval with this reason (consti
   invalidator outage, serve stale pages).
 - **Evidence pages**: 10 minutes, keyed by URL hash, never X. Longer would break the resolver's hourly re-read of
   a page that said "pending" (004 FR-016/017); 10 minutes still saves repeat fetches inside one run.
+- **Nothing on disk**: Redis runs with `--save ""` and `--appendonly no`, with no persistent volume: a cache, and
+  the evidence pages it holds must stay in memory only (constitution V as amended). A restart empties it.
 - **Cache down**: every read falls through to the database or the network; a cache error is logged, never thrown.
 - **Rate limit**: a fixed one-minute window per address, counted in the cache. A forwarded address is believed
   only from the proxies in `TRUSTED_PROXIES` (Fastify's `trustProxy` given those addresses, never `true`: Fastify
   warns that blanket trust lets any client spoof the header). Over the limit: 429. No cache configured (production) or the cache down: the window is counted in the
-  process's memory, so the limit still applies; per process rather than shared, which is enough to stop one
-  address. Load runs set the
+  process's memory, so the limit still applies; per process rather than shared, so with N page replicas one
+  address may get up to N times the limit until the cache is back. An accepted degraded mode: it still stops
+  one address from flooding, and production runs one process. Load runs set the
   limit high through values, otherwise one Locust host would measure the limiter.
 
 ## R7. Stubs for load runs

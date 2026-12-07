@@ -15,10 +15,12 @@ The pieces are named because building and running them **is** the feature (decis
 2.12.0): an event log, a task queue, a cache, live pushes, container images, a cluster with autoscaling,
 metrics and load runs. Each piece does a job in the product; a piece with no job is cut.
 
-Production does not move. The droplet keeps running as today, deployed as today, until the owner chooses a
-larger server or a managed cluster (decision 011, "Where it runs"). Everything that needs a broker, a cache or
-the cluster runs in the local cluster only. What reaches production in this feature is only what is safe without
-them: the event history in Postgres, and code that behaves exactly as before when no broker is configured.
+Production does not move: no new server, no cluster, no broker or cache there, until the owner chooses a larger
+server or a managed cluster (decision 011, "Where it runs"). Everything that needs a broker, a cache or the
+cluster runs in the local cluster only. What reaches production is what is safe without them, deployed by the
+same script to the same services: additive migrations (the event history, the bot's memory), code that behaves
+as before when no broker, cache or metrics port is configured, and one documented step, importing the bot's
+memory files into the database.
 
 ## User Scenarios & Testing
 
@@ -129,7 +131,8 @@ seconds.
 ### User Story 5 — Reposts of listed authors' verdicts go through a work queue with retries (Priority: P2)
 
 When a claim by an author on the owner's list is judged, a repost task is queued. A failing task is retried with
-growing delays; after the fifth failure it lands in a dead-letter queue, once, where the status page counts it.
+growing delays; after its fifth failed delivery it lands in a dead-letter queue, once, where the status page
+counts it. A task already done is never counted again, however often it is redelivered.
 More consumers never mean more posts: the daily caps and the posting reservation still decide.
 
 **Independent Test**: in the local cluster, make the repost fail five times; it appears in the dead-letter queue
@@ -246,7 +249,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   is recorded, however long that takes. A stake first seen in a later state also yields the states that must have
   preceded it (data-model derivation table), including both settlement and refund for a VOID settled on chain. An
   event's time is the chain's where the chain keeps one (`settledAt`), and otherwise left unknown beside its
-  observation time. A repeated observation changes nothing, not even the claim's sequence. A node that cannot
+  observation time. A repeated observation changes nothing, not even the claim's sequence. Each pass reads a
+  bounded batch, least recently read first, so the work per pass stays fixed and every stake is read again in
+  turn. A node that cannot
   serve the finalized state delays the events; they are never written from state that is not final.
 - **FR-1204**: One publisher, a singleton, feeds both brokers with an independent loop and a delivery record per
   broker; one broker's outage never delays the other. The log receives every event. The queue receives only events
@@ -265,7 +270,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 ### Work queue
 
 - **FR-1209**: Repost tasks go through the task queue with the retry delays of User Story 5 and a dead-letter
-  queue after five failures; every queue setting is declared, the delivery limit included, never left to defaults.
+  queue after five failed deliveries (a delivery of a task already done is acknowledged, never counted); every queue setting is declared, the delivery limit included, never left to defaults.
   Each task has a stable id; a dead letter is one record per task id, whatever the copies. Attempts are counted in
   Postgres, every delivery counting, never from the broker's headers.
 - **FR-1209a**: Tasks are queued only for authors on the owner's list. A verdict reply deliberately withheld
@@ -283,7 +288,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   seconds and also dropped by the invalidator. Wager pages are never cached; fetched evidence pages (not X) are
   cached.
 - **FR-1213**: Public pages are rate-limited per address, reading forwarded addresses only from the named proxies.
-  With no cache configured or the cache down, the limit is counted in each process's memory and still applies.
+  With no cache configured or the cache down, the limit is counted in each process's memory and still applies,
+  per process: with several page replicas an address may get up to that many times the limit until the cache is
+  back, an accepted degraded mode.
 - **FR-1214**: Page replicas reach Postgres through the transaction pooler with a setting proved by a test; the bot
   and the workers stay on the session pooler.
 - **FR-1215**: The owner's status page pushes a fresh snapshot over a live connection behind its sign-in when an
@@ -307,7 +314,8 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   overlapping in a rollout. Each settlement worker holds a session lock per network and contract for its whole life
   and sends nothing without it; the publisher holds one per broker and publishes nothing without it.
 - **FR-1221**: Migrations run before a release starts and stay backward compatible, so a rollback never needs a
-  down migration.
+  down migration. The bot's memory moves into the database but keeps the old files current on every write until
+  the owner closes the rollback window, so a rolled-back bot never answers twice or forgets a STOP.
 - **FR-1222**: Page services expose request rate and p95 per route; workers expose messages processed per second,
   processing p95 and their lag; the brokers expose queue depth and consumer lag; dead letters are counted from
   their records. Dashboards show them all. Metrics are served on a port of their own, never the public one and
@@ -350,7 +358,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   consumer lag under a burst, each autoscaler's scale-up time, the peak memory of each broker, the cache and the
   metrics store, and the replica count at which the database becomes the limit, with the local database held to
   production's connection limit and measured again with a larger pool per process.
-- **SC-1204**: A repost failing five times has exactly one dead-letter record, including when the consumer is killed
+- **SC-1204**: A repost whose five deliveries all fail has exactly one dead-letter record, including when the consumer is killed
   between dead-lettering and acknowledging; with three consumers, posts never exceed the daily cap.
 - **SC-1205**: A correction is visible on its claim page on the first request after it commits, under load and
   with the event log stopped; on its author's page within 30 seconds.
@@ -358,8 +366,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   settlement's event waits for the chain to finalize and the worker's next pass, minutes on Base and Arbitrum.)
 - **SC-1207**: Exporting 100,000 verdicts to a slow client keeps server memory flat (within 10% of idle).
 - **SC-1208**: A rebuilt statistics view matches the live one row for row.
-- **SC-1209**: Production behaves exactly as before throughout: the existing suite passes, and the droplet's
-  services and deploy are unchanged.
+- **SC-1209**: Production behaves for its users exactly as before throughout: the existing suite passes; the
+  droplet keeps its server, its services and its deploy script, which gains only additive migrations, the
+  one-time import of the bot's memory.
 - **SC-1210**: A bot restarted on an empty disk answers no mention twice and keeps every STOP; two processes
   refreshing the X login at once leave one working login that both use.
 

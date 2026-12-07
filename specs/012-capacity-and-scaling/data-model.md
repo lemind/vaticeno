@@ -6,10 +6,15 @@ Every enum column carries a CHECK (constitution VII). No column holds X post tex
 
 ## `claims` (existing): two new columns
 
+Every change the claim page shows writes the claim row in its own transaction, so the trigger moves
+`row_version` with it: an amendment and a lock (`src/lifecycle/claims.ts`, `lock.ts`), an expiry (`expire.ts`), a
+verdict and the verdict reply (the status and reply columns), a correction (its event raises `event_seq`).
+T1224's test covers each path.
+
 | Column | Type | Rule |
 |---|---|---|
 | `event_seq` | `integer not null default 0` | raised by one in each transaction that writes an event for the claim; the update takes the row lock that orders the claim's events |
-| `updated_at` | `timestamptz not null default now()` | set to `now()` by a `before update` trigger on `claims`, whoever writes the row (Node or Python); the claim page's cache key (contracts/http-and-cli.md). The trigger is in 0033 and named in `src/db/schema.ts`'s comment |
+| `row_version` | `bigint not null default 0` | raised by one (`new.row_version = old.row_version + 1`) by a `before update` trigger on `claims`, whoever writes the row (Node or Python); the claim page's cache key (contracts/http-and-cli.md). Monotonic, so two quick writes never share a key, as two equal timestamps could. The trigger is in 0033 and named in `src/db/schema.ts`'s comment |
 
 ## `events` (new): every fact, once
 
@@ -54,6 +59,13 @@ Every enum column carries a CHECK (constitution VII). No column holds X post tex
 The worker watches every stake it knows (from `settlement_outbox` and the stakes it records as matched) until an
 **end state** is recorded: `Paid`, `Voided`, `Refunded` or `Expired`. There is no time horizon: a payout anyone
 sends months after the hold is still observed. A stake with an end state is never read again.
+
+**Bounded and fair**: the watch list is a table, `stake_watch` (`network`, `contract`, `stake_id` primary key;
+`claim_id`; `last_read_at timestamptz`, null until first read; `done_at timestamptz`, set at the end state). Each
+pass reads at most `EVENTS_STAKES_PER_PASS` (default 200) unfinished stakes, never-read first, then the longest
+unread, and stamps `last_read_at`. Progress survives restarts, every stake is read again within
+⌈unfinished ÷ 200⌉ passes, and none starves however long the list grows. `settle_rw` gets `SELECT, INSERT,
+UPDATE` on it with its RLS policies.
 
 | First seen as | Events written (in this order) | Times |
 |---|---|---|
@@ -130,7 +142,7 @@ Exact transactions need the contract's logs, not built (decision 011).
 |---|---|---|
 | `task_id` | `uuid primary key` | the task's stable id: the event id that created it |
 | `queue` | `text not null` | CHECK in `feed.post` |
-| `attempts` | `smallint not null default 0` | raised by one, in its own transaction, each time a consumer receives the task and before any work, so a crash counts too |
+| `attempts` | `smallint not null default 0` | raised by one, in its own transaction, each time a consumer receives the task unfinished (its ledger row absent) and before any work, so a crash counts too; a finished task's redelivery is acked without counting |
 | `last_error` | `text` | an error tag, never post text |
 | `dead_at` | `timestamptz` | set (only if null) when the task is dead-lettered; a dead letter is a row with `dead_at` set |
 
@@ -184,7 +196,15 @@ the same order of steps, so behaviour does not change.
   014), in one transaction, `select … for update`, decrypt, ask X, encrypt the new pair, update. A process that
   waited reads the row again and uses the token the other one got, as it re-reads the file today.
 - **Import once**: `npm run state:import` reads both files into empty tables and refuses when the tables already
-  hold data; the files stay on the droplet as a backup and are never read again.
+  hold data (`--replace` overwrites them, for going forward after a rollback); after it the new code never reads
+  the files.
+- **Rollback stays safe: the files are kept current.** The tables are the source of truth, but while a rollback to
+  a file-reading release is possible, every write of the memory also rewrites the two files, as today (atomic
+  rename; the token file decrypted, mode 0600). A rollback therefore needs no step: the older bot finds files as
+  current as the tables, answers nothing twice and keeps every STOP. A guard in the new release could not help,
+  because a rollback runs the older release's code. The mirror is removed by a later release, once the owner
+  closes the rollback window. Going forward again after a rollback: `npm run state:import -- --replace` (the
+  files are then the newer copy). In the cluster the mirror writes to the pod's own disk and is never read.
 - **Grants**: none beyond the Node processes' owner connection; RLS on with no policies, so `status_ro`,
   `settle_rw` and `stats_rw` read nothing here.
 - Ids, states and times only: no post text (constitution V).

@@ -165,8 +165,8 @@ In order, the cheapest first:
    Supabase documents for Postgres.js, proved by a test before use), no session state, and a cursor only inside
    one transaction, which the streaming export must respect. The bot and the workers stay on the session pooler:
    their advisory locks are held per session (`src/jobs/lock.ts`).
-2. **The Redis page cache.** A cached read never reaches Postgres. A claim page's key carries the time its row
-   last changed, so a correction is never served stale, even with the log down; author pages are dropped when
+2. **The Redis page cache.** A cached read never reaches Postgres. A claim page's key carries its row's version,
+   raised on every write, so a correction is never served stale, even with the log down; author pages are dropped when
    `claim.judged` or `claim.corrected` arrives. Wager pages show changing offers and are never cached.
 3. **A larger pool per process**, within the pooler's limits and `max_connections`.
 4. **A paid compute tier or a read replica.** Last, and only when a load run shows items 1–3 are spent.

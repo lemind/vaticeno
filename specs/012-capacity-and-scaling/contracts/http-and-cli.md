@@ -4,7 +4,7 @@
 
 | Route | Change |
 |---|---|
-| `GET /claim/:slug`, `/c/:slug` | the claim's `updated_at` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<updated_at in ms>`. Every write to the claim's row (amendment, lock, expiry, verdict, correction, verdict reply, a new event) moves `updated_at` through the trigger, so the page is never stale after one. What other tables add (who joined, evidence rows, handles, a void sent on chain) shows within 30 s. Header `x-cache: hit\|miss` |
+| `GET /claim/:slug`, `/c/:slug` | the claim's `row_version` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<row_version>`. Every write to the claim's row (amendment, lock, expiry, verdict, correction, verdict reply, a new event) raises `row_version` through the trigger, so the page is never stale after one. What other tables add (who joined, evidence rows, handles, a void sent on chain) shows within 30 s. Header `x-cache: hit\|miss` |
 | `GET /u/:id` | cached 30 s under `page:author:<id>`; dropped by the invalidator on `claim.judged`/`claim.corrected`; at most 30 s stale if the invalidator is down |
 | `GET /claim/:slug/wager`… (wager pages) | never cached |
 | every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end). The window is counted in Redis when it is configured and up, otherwise in the process's own memory, so the limit always applies (production has no Redis). The address is the socket's, or the forwarded one only when the socket is a trusted proxy (`TRUSTED_PROXIES`: Caddy's 127.0.0.1 on the droplet, the ingress's pod CIDR in the cluster); never blanket `trustProxy` |
@@ -35,7 +35,7 @@
 | `npm run events:publish` | the publisher loop (both brokers; `--broker` to run one) |
 | `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | for that broker, deletes the `delivered` rows whose `delivered_at` is in `[from, to)` and makes those events pending again, in one transaction; `not_applicable` rows are left alone; prints the count; the publisher re-sends |
 | `npm run events:backfill` | once, after migration 0033: writes the events of every claim older than the log (data-model); skips claims that have events |
-| `npm run state:import` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; refuses when the tables already hold data |
+| `npm run state:import` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; refuses when the tables already hold data, unless `--replace` (going forward again after a rollback, when the files are the newer copy) |
 | `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |
 | `npm run content:consume` | the repost consumer for `feed.post` |
 | `python -m stats.consumer --version N` | the statistics reader for version N |

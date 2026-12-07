@@ -79,11 +79,14 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
   'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, retried next pass, logged.
 - **One delay queue per attempt** (research R12): a quorum queue expires messages from its head, so mixed delays in
   one queue would hold a 30-second retry behind a 30-minute one.
-- **Attempt** = `task_attempts.attempts` after the consumer raises it on receipt, in its own transaction, before
-  any work. Never the broker's `x-death`: RabbitMQ 4 does not update it for a message a client republishes, so it
+- **Order on receipt**: first the ledger: a task already finished (its `repost:v1` row exists) is acked at once,
+  never counted and never dead-lettered, however often a crash made the broker redeliver it. Only then the count.
+- **Attempt** = one delivery of a task not yet finished: `task_attempts.attempts` after the consumer raises it,
+  in its own transaction, before any work. Never the broker's `x-death`: RabbitMQ 4 does not update it for a message a client republishes, so it
   would reset every cycle and a failing task would loop forever (RabbitMQ 4.0.1 release notes). The RabbitMQ
   image is pinned to a 4.x tag (research R4).
-- **On receipt** with attempt > 5 (earlier receipts all crashed): dead-letter at once, without running the step.
+- **On receipt** of an unfinished task with attempt > 5 (earlier deliveries all crashed): dead-letter at once,
+  without running the step.
 - **On failure** at attempt n < 5: publish a copy (same body) to `vaticeno.retry` with key `delay.<n>`, confirmed,
   then ack. At attempt 5: set `task_attempts.dead_at` (only if null), publish to `feed.post.dead`, confirmed, then
   ack. A crash between the steps can leave a second physical copy in a queue; the ledger and the one

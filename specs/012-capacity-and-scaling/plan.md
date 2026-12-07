@@ -5,7 +5,7 @@
 (correctness in Postgres), ADR 013 (`published_verdicts`), spec 011 (the worker's void step),
 `specs/003-python-platform/capacity.md` · **Revised** 2026-12-07 after review (chain observation, delivery status,
 dead-letter records, versioned claim-page keys, publisher singleton, STOP-withheld replies); again 2026-12-07
-(attempts counted in Postgres, claim keys by `updated_at`, grants per role, statistics backfill, listed authors
+(attempts counted in Postgres, claim keys by a row version, grants per role, statistics backfill, listed authors
 only, metrics port, export limits, secrets out of images, the bot's memory in Postgres with an encrypted token)
 
 ## Summary
@@ -106,7 +106,7 @@ per change), nobody publishes them until production moves, and the publisher the
   refuses to start, and nothing else needs them.
 - `reader.ts`: the shared reader loop for Node readers: ledger in `processed_events`, gap filling from Postgres (R8).
 - `invalidator.ts`: group `page-cache:v1`; on `claim.judged`/`claim.corrected` drops the author's page key
-  (claim pages need no deletion: their keys carry the claim row's `updated_at`). Deletes first, then writes its
+  (claim pages need no deletion: their keys carry the claim row's `row_version`). Deletes first, then writes its
   ledger row.
 - `src/cli/events-replay.ts`, `events-publish.ts`, `events-invalidate.ts`, `events-backfill.ts` (claims older than
   the log, once), `load-events.ts`, and a `seeds:judge` command in `src/cli/seeds.ts`.
@@ -115,7 +115,8 @@ per change), nobody publishes them until production moves, and the publisher the
 
 - `settle/events.py`: each pass picks the finalized block (its number from the `finalized` tag on EVM, read once,
   then every call pinned to it; on Tron the solidity node, its block fetched after the reads) and reads, at that
-  block, every known stake without an end-state event, however old. A node that cannot serve that block's state
+  block, the next batch of known stakes without an end-state event (at most 200, least recently read first, from
+  `stake_watch`), however old. A node that cannot serve that block's state
   ends the step for the pass (data-model); nothing is read from `latest` for events. For each it writes the missing
   states of the derivation table (data-model.md), each under the claim-row lock: check, then raise `event_seq` and
   insert only if absent. Called from `run_once` inside its own `try`, like the void step (a failure never stops
@@ -124,8 +125,8 @@ per change), nobody publishes them until production moves, and the publisher the
 
 ### Queue consumer (`src/content/repost-consumer.ts`)
 
-Prefetch 1. Per message: raise `task_attempts.attempts` (its own transaction); over 5 → dead-letter at once;
-ledger check; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
+Prefetch 1. Per message: ledger check first (finished → ack, nothing counted); raise `task_attempts.attempts`
+(its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
 reply not posted yet → wait through the delays, then final `skipped`; run `runVerdictRepost`; record the ledger
 row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
 (contracts/events.md).
@@ -133,8 +134,8 @@ row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead
 ### Cache and limits (`src/cache/`)
 
 - `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op.
-- `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<updated_at ms>`, the
-  column a trigger moves on every write to the claim row) and the author renderer (`page:author:<id>`) in
+- `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<row_version>`, the
+  column a trigger raises on every write to the claim row) and the author renderer (`page:author:<id>`) in
   `src/web/server.ts`.
 - `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120), in
   Redis when it is up, otherwise in the process's memory (production has no Redis); `trustProxy` set to
