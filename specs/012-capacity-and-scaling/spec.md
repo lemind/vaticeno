@@ -135,11 +135,13 @@ More consumers never mean more posts: the daily caps and the posting reservation
 exactly once and is never posted twice.
 
 **Acceptance Scenarios**:
-1. **Given** a judged claim by a listed author, **Then** one repost task is queued.
+1. **Given** a judged claim by a listed author, **Then** one repost task is queued; by any other author, none.
 2. **Given** a task that fails, **Then** it is retried after 30 seconds, then 2, 10 and 30 minutes; after the fifth
    failure it has exactly one dead-letter record, whatever the number of copies the broker holds.
 3. **Given** a judged claim whose verdict reply was deliberately withheld (the author sent STOP), **Then** the task
    ends at once as skipped; it is never retried or dead-lettered.
+3a. **Given** a judged claim whose verdict reply is not posted yet, **Then** the task waits through the delays;
+   still unposted after the last, it ends as skipped, never as a dead letter.
 4. **Given** three consumers and ten due tasks, **Then** no more posts are made than the daily cap allows.
 5. **Given** a consumer that crashes after posting but before acknowledging, **Then** the repeat delivery finds the
    post already recorded and does not post again.
@@ -149,9 +151,10 @@ exactly once and is never posted twice.
 
 ### User Story 6 — Public pages stay fast and correct under load (Priority: P2)
 
-Claim and author pages are served from a short-lived cache. A claim page is never served stale: its cache entry
-belongs to one version of the claim, and any change to the claim makes a new version. An author page may lag by
-up to 30 seconds. Public pages are rate-limited per address; page replicas share database connections through the
+Claim and author pages are served from a short-lived cache. A claim page is never served stale after a change to
+the claim itself (an amendment, its lock, expiry, verdict or correction): its cache entry belongs to one version
+of the claim. What sits beside the claim (who joined, evidence, handles) and an author page may lag by up to 30
+seconds. Public pages are rate-limited per address; page replicas share database connections through the
 transaction pooler.
 
 **Independent Test**: under load in the local cluster, correct a verdict; the claim page shows the correction on
@@ -160,7 +163,8 @@ the next request, and the database's connection count stays inside its limit at 
 **Acceptance Scenarios**:
 1. **Given** a claim page served recently and the claim unchanged, **Then** a repeat within 30 seconds is served
    from the cache.
-2. **Given** a claim locked, judged or corrected, **Then** the next request for its page renders the new version,
+2. **Given** a claim amended, locked, expired, judged or corrected, **Then** the next request for its page renders
+   the new version,
    even if the event log or the invalidator is down.
 3. **Given** a claim judged or corrected, **Then** its author's page shows it within 30 seconds.
 4. **Given** a wager page, **Then** it is never cached.
@@ -221,6 +225,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **An unroutable task**: returned to the publisher, not dropped.
 - **The cluster's own database**: load runs never use production's database or posting accounts.
 - **X post text**: never stored in any of the new stores (history, log, queue, cache), as nowhere else.
+- **The bot restarts on a fresh disk**: its memory is in Postgres, so nothing is answered twice and no STOP is
+  forgotten.
+- **Claims older than the history**: given their events once by a backfill; statistics never miss them.
 - **Several page replicas and the session-bound locks**: the bot and the workers keep the session pooler; only
   page replicas use the transaction pooler, which the export's cursor must respect (one transaction).
 
@@ -247,7 +254,9 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **FR-1206**: Every reader is idempotent by event id and never acts out of a claim's sequence: a gap is filled
   from the history first.
 - **FR-1207**: Broker recovery replays a time range to one broker; view rebuild starts a new reader version with
-  its own identity, ledger and tables. A rebuild never reuses an old ledger.
+  its own identity, ledger and tables. A rebuild never reuses an old ledger. A new reader starts from the oldest
+  event in the log, and claims older than the log get their events once, by a backfill, so a view counts every
+  claim.
 - **FR-1208**: The log topic is keyed by claim, has 6 partitions and keeps 30 days; a partition change is a new
   topic filled by replay.
 
@@ -255,26 +264,32 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 - **FR-1209**: Repost tasks go through the task queue with the retry delays of User Story 5 and a dead-letter
   queue after five failures; every queue setting is declared, the delivery limit included, never left to defaults.
-  Each task has a stable id; a dead letter is one record per task id, whatever the copies.
-- **FR-1209a**: A verdict reply deliberately withheld (STOP) ends the task as skipped. Only a reply that is still
-  expected (judged, not withheld, not yet posted) makes a task retryable.
+  Each task has a stable id; a dead letter is one record per task id, whatever the copies. Attempts are counted in
+  Postgres, every delivery counting, never from the broker's headers.
+- **FR-1209a**: Tasks are queued only for authors on the owner's list. A verdict reply deliberately withheld
+  (STOP), or sent with an uncertain result, ends the task as skipped. A reply not yet posted makes the task wait
+  through the delays; still unposted after the last, it ends as skipped. Only errors make dead letters.
 - **FR-1210**: A consumer acknowledges only after its effect is recorded in Postgres; anything that posts goes
   through the existing reservation and daily caps.
 - **FR-1211**: With no broker configured, the bot, the feed and the settlement worker behave exactly as today.
 
 ### Pages, cache, live updates
 
-- **FR-1212**: Claim pages are cached 30 seconds under a key that changes with every change to the claim, so a
-  stale claim page is never served, whether or not the log and the invalidator are up. Author pages are cached 30
+- **FR-1212**: Claim pages are cached 30 seconds under a key that changes with every write to the claim itself,
+  so a claim page is never stale after an amendment, lock, expiry, verdict or correction, whether or not the log
+  and the invalidator are up; what other records add (who joined, evidence, handles) shows within 30 seconds. Author pages are cached 30
   seconds and also dropped by the invalidator. Wager pages are never cached; fetched evidence pages (not X) are
   cached.
 - **FR-1213**: Public pages are rate-limited per address, reading forwarded addresses only from the named proxies.
+  With no cache configured or the cache down, the limit is counted in each process's memory and still applies.
 - **FR-1214**: Page replicas reach Postgres through the transaction pooler with a setting proved by a test; the bot
   and the workers stay on the session pooler.
 - **FR-1215**: The owner's status page pushes a fresh snapshot over a live connection behind its sign-in when an
   event arrives.
 - **FR-1216**: The verdict history export streams from a database cursor inside one transaction and honours the
   client's pace; a client that disconnects ends the transaction at once, and an export runs at most 10 minutes.
+  Exports run one at a time per process by default, on a connection of their own, so an export never holds a
+  connection that pages or jobs need.
 
 ### Running and scaling
 
@@ -291,17 +306,31 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   down migration.
 - **FR-1222**: Page services expose request rate and p95 per route; workers expose messages processed per second,
   processing p95 and their lag; the brokers expose queue depth and consumer lag; dead letters are counted from
-  their records. Dashboards show them all.
+  their records. Dashboards show them all. Metrics are served on a port of their own, never the public one and
+  never past the status page's sign-in; with no metrics port set (production today), nothing is exposed.
 - **FR-1223**: Load runs run only in the local cluster against its own database, a local chain and stubbed X and
-  model, and fill one results table that names machine, date and replica count.
+  model, and fill one results table that names machine, date and replica count. Images never contain secrets or
+  state: environment files and the state directory are excluded from every build, and cluster workloads get stub
+  credentials only.
+
+### The bot's memory
+
+- **FR-1224**: The bot's memory (the mention cursor, the mentions answered, failing or waiting for a quote, who
+  said STOP and where, and the X login) lives in Postgres, not in files, so a restart, a second machine or a
+  command run as any user sees the same memory. Behaviour is unchanged; the existing files are imported once.
+- **FR-1225**: The X login is stored encrypted with a key kept only in the environment; the database alone never
+  yields a usable token. One refresh happens at a time across every process, and every process then uses the
+  new token.
 
 ### Key Entities
 
 - **Event**: one fact, once: type, origin (database or chain), claim, per-claim sequence, the facts at the time,
   and for chain events the network, contract, stake, state and observed block.
 - **Event delivery**: one per event per broker: delivered (with its time) or not applicable.
-- **Dead letter**: one per task id: the task, its last error and when it was dead-lettered. The status page counts
-  these.
+- **Task attempts**: one per task id: its attempt count, its last error and, for a dead letter, when it was
+  dead-lettered. The status page counts the dead letters.
+- **Bot memory**: the mention cursor, one record per mention the bot handled, who said STOP and where, and the
+  encrypted X login.
 - **Processed event**: one per event per reader version, so a reader acts once.
 - **Repost task**: a queued instruction to repost a listed author's verdict, with its attempt count.
 - **Statistics view**: author records and business metrics, one set of tables per reader version.
@@ -324,6 +353,8 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **SC-1208**: A rebuilt statistics view matches the live one row for row.
 - **SC-1209**: Production behaves exactly as before throughout: the existing suite passes, and the droplet's
   services and deploy are unchanged.
+- **SC-1210**: A bot restarted on an empty disk answers no mention twice and keeps every STOP; two processes
+  refreshing the X login at once leave one working login that both use.
 
 ## Assumptions
 
@@ -338,7 +369,8 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 - **Constitution amendment before code**: VII names Redis, RabbitMQ and WebSocket but not the event log or the
   cluster, and "Operational Constraints" still says exactly one instance runs. Decision 011 is accepted; the
-  constitution must say so (a MINOR bump) before implementation starts.
+  constitution must say so (a MINOR bump) before implementation starts. The same amendment clarifies V: a cache of
+  other sites' pages, at most 10 minutes, in memory only and never X, is not storage (owner, 2026-12-07).
 - New dependencies (broker and cache clients, lint, load tool) each need the owner's approval with a reason.
 - Decision 003's rules hold: correctness stays in Postgres, delivery is at least once, the X poll stays behind any
   push.

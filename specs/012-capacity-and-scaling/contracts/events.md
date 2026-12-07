@@ -32,7 +32,8 @@ pydantic-free dataclass check (Python) by logging it and moving it to its own de
 | `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3) |
 | `stake.*` | `network`, `contract`, `stakeId`, `state`, `outcome?`, `settledAt?`, `observedBlock`, `derived` (true when inferred from a later state) |
 
-Ids and enums only: no post text, no reason prose, no handles (a handle is a display cache, INIT_SPEC §3).
+Ids and enums only: no post text, no reason prose, no handles (a handle is a display cache, INIT_SPEC §3). Any
+type may carry `backfilled: true`: written by `events:backfill` for a claim older than the log (data-model).
 
 ## Log topic `claim-events`
 
@@ -42,8 +43,9 @@ Ids and enums only: no post text, no reason prose, no handles (a handle is a dis
 - Producer: idempotent, `acks=all`. Delivered = the delivery report succeeded → `event_deliveries (id, 'kafka',
   'delivered')`. The publisher is a singleton (Recreate, plus a session advisory lock per broker), so one claim's
   events reach the topic in sequence order.
-- Consumer groups: `status-live` (starts at latest, no ledger: it only triggers a snapshot), `statistics:v<N>`,
-  `page-cache:v<N>`. A partition change is a new topic `claim-events.v2` filled by replay.
+- Consumer groups: `status-live` (starts at latest, no ledger: it only triggers a snapshot), `statistics:v<N>`
+  and `page-cache:v<N>` (a new group starts at the earliest offset, `auto.offset.reset=earliest`). A partition
+  change is a new topic `claim-events.v2` filled by replay.
 
 ## Task queue
 
@@ -53,30 +55,39 @@ Ids and enums only: no post text, no reason prose, no handles (a handle is a dis
 | `vaticeno.retry` | direct exchange, durable | — |
 | `feed.post` | quorum queue, `vaticeno.tasks` key `feed.post` | `x-delivery-limit: 3`, `x-dead-letter-exchange: vaticeno.retry`, `x-dead-letter-routing-key: delay.1`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
 | `feed.post.delay.1`…`.4` | quorum queues, `vaticeno.retry` keys `delay.1`…`delay.4` | `x-message-ttl` 30 s, 2 min, 10 min, 30 min; `x-dead-letter-exchange: vaticeno.tasks`, `x-dead-letter-routing-key: feed.post`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
-| `feed.post.dead` | quorum queue, `vaticeno.tasks` key `feed.post.dead` | `x-delivery-limit: 3` (it is read by hand; nothing dead-letters out of it) |
+| `feed.post.dead` | quorum queue, `vaticeno.tasks` key `feed.post.dead` | `x-delivery-limit: -1` (unlimited, replacing RabbitMQ 4's default of 20: it is read by hand, and a message read and requeued is never dropped) |
 
-- Published by the publisher for every `claim.judged` event, with `message-id` = the event id (the task's stable
-  id). Every other event gets `event_deliveries (id, 'rabbitmq', 'not_applicable')`: the queue carries tasks, not
-  the history. The task is a trigger: the consumer runs the
-  existing verdict-repost step (`src/content/verdict-run.ts`), which keeps its own selection (listed authors, never
-  a corrected verdict, newest first, one a day, spec 005 FR-014b), its reservation and its caps.
-- **Retryable** only when the verdict reply is still expected: the claim is judged, `verdict_withheld` is not set,
-  and the reply is not on X yet (the bot posts it in a later step). The retries (30 s, 2, 10, 30 minutes) cover that
-  wait. A reply withheld by STOP, and any other result (posted, cap reached, nothing new, not listed, corrected),
-  is the task's final effect: recorded and acked, never retried.
+- Published by the publisher only for a `claim.judged` event whose author is on the owner's list
+  (`FEED_SHOW_AUTHOR_IDS`, decision 011), with `message-id` = the event id (the task's stable id). Every other
+  event, an unlisted author's verdict included, gets `event_deliveries (id, 'rabbitmq', 'not_applicable')`: the
+  queue carries tasks, not the history. The task is a trigger: the consumer runs the existing verdict-repost step
+  (`src/content/verdict-run.ts`), which keeps its own selection (listed authors, never a corrected verdict, newest
+  first, one a day, spec 005 FR-014b), its reservation and its caps.
+- **What each result does**:
+  - posted, cap reached, nothing new, not listed, corrected: final, recorded and acked.
+  - a reply withheld by STOP (`verdict_withheld`), or one marked sent with no post id (an uncertain send, never
+    retried, INIT_SPEC §6.7): final `skipped`.
+  - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld): **waiting**, retried through the
+    delays; still waiting after the last one → final `skipped: reply not posted`, never a dead letter (the daily
+    verdict run picks the claim up later).
+  - an error (X refuses or fails, the database fails, a crash): retried through the delays; after the fifth
+    attempt, a dead letter.
 - Published persistent, `mandatory`, on a confirm channel. Delivered = confirmed → `event_deliveries (id,
-  'rabbitmq')`. A returned (unroutable) message is an error: not marked delivered, retried next pass, logged.
+  'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, retried next pass, logged.
 - **One delay queue per attempt** (research R12): a quorum queue expires messages from its head, so mixed delays in
   one queue would hold a 30-second retry behind a 30-minute one.
-- **Attempt** = the sum of the `x-death` counts with reason `expired` across the four delay queues, plus one; it
-  grows by one per full main → delay → main cycle, never with redeliveries.
-- **On failure** at attempt n < 5: publish a copy (same body, same headers) to `vaticeno.retry` with key
-  `delay.<n>`, confirmed, then ack. At attempt 5: insert the `dead_letters` row (one per task id), publish to
-  `feed.post.dead`, confirmed, then ack. A crash between the steps can leave a second physical copy in a queue;
-  the ledger and the one `dead_letters` row per task id absorb it. "Exactly once" means one logical record, never
-  one physical message.
+- **Attempt** = `task_attempts.attempts` after the consumer raises it on receipt, in its own transaction, before
+  any work. Never the broker's `x-death`: RabbitMQ 4 does not update it for a message a client republishes, so it
+  would reset every cycle and a failing task would loop forever (RabbitMQ 4.0.1 release notes). The RabbitMQ
+  image is pinned to a 4.x tag (research R4).
+- **On receipt** with attempt > 5 (earlier receipts all crashed): dead-letter at once, without running the step.
+- **On failure** at attempt n < 5: publish a copy (same body) to `vaticeno.retry` with key `delay.<n>`, confirmed,
+  then ack. At attempt 5: set `task_attempts.dead_at` (only if null), publish to `feed.post.dead`, confirmed, then
+  ack. A crash between the steps can leave a second physical copy in a queue; the ledger and the one
+  `task_attempts` row per task id absorb it. "Exactly once" means one logical record, never one physical message.
 - A message the consumer never acks (a crash) is redelivered by the broker; after 3 deliveries (`x-delivery-limit`)
-  it dead-letters to `delay.1` through the queue's own settings, so it is retried, never lost.
+  it dead-letters to `delay.1` through the queue's own settings, so it is retried, never lost. Each receipt raised
+  the attempt count, so a task that always crashes the consumer still reaches the dead queue.
 
 ## Readers that act outside Postgres
 

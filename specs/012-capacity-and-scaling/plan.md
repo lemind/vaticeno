@@ -4,7 +4,9 @@
 [011 — capacity and scaling](../../docs/decisions/011-capacity-and-scaling.md) · **Builds on**: decision 003
 (correctness in Postgres), ADR 013 (`published_verdicts`), spec 011 (the worker's void step),
 `specs/003-python-platform/capacity.md` · **Revised** 2026-12-07 after review (chain observation, delivery status,
-dead-letter records, versioned claim-page keys, publisher singleton, STOP-withheld replies)
+dead-letter records, versioned claim-page keys, publisher singleton, STOP-withheld replies); again 2026-12-07
+(attempts counted in Postgres, claim keys by `updated_at`, grants per role, statistics backfill, listed authors
+only, metrics port, export limits, secrets out of images, the bot's memory in Postgres with an encrypted token)
 
 ## Summary
 
@@ -22,7 +24,8 @@ the droplet, unchanged in behaviour: with no broker configured, every path works
 **Primary Dependencies** (new, each to be approved, research R3): Node `@confluentinc/kafka-javascript`,
 `amqplib`, `redis`, `prom-client`, `eslint`, `typescript-eslint`; Python `confluent-kafka`, `prometheus-client`.
 Tools, not packages: k3d, Helm, k6. Chart dependencies: `kube-prometheus-stack`, `keda`.
-**Storage**: Postgres (Supabase in production; Postgres 17 in the cluster) with one migration, `0033_events.sql`;
+**Storage**: Postgres (Supabase in production; Postgres 17 in the cluster) with two migrations, `0033_events.sql`
+and `0034_bot_state.sql` (the bot's memory, today in `.state/` files);
 Kafka (30 days); RabbitMQ quorum queues; Redis (cache only, never a source of truth).
 **Testing**: `node:test` unit and integration tests on real Postgres; integration tests against real Kafka, RabbitMQ,
 Redis and PgBouncer started by `compose.yaml` (new services there, test profile); pytest for the worker's events and
@@ -45,7 +48,7 @@ decided; tasks T1201 is the amendment and comes before any code.*
 | II. Checkable by construction | unaffected: verdicts are decided exactly as before; events copy them |
 | III. An outage is never a verdict | strengthened in shape: a broker outage delays delivery only, never a decision; the cache failing falls through to the database |
 | IV. Speak only when spoken to | unchanged: the repost consumer runs the existing step with its reservation and caps; more consumers never mean more posts |
-| V. IDs, not text | events, messages, cache keys and statistics hold ids and enums only; cached pages are the public page HTML, which already carries no post text |
+| V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache needs the amendment's V clarification**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
 | VI. Platform policy | unchanged: no new kind of post |
 | VII. Boring by design | **needs the amendment**: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table |
 | Operational constraint "exactly one instance runs" | **needs the amendment**: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
@@ -53,7 +56,8 @@ decided; tasks T1201 is the amendment and comes before any code.*
 **The amendment (T1201, MINOR, owner approval)**: VII allows Kafka and a Kubernetes cluster on the same terms as
 Redis, RabbitMQ and WebSocket (a real job, its own spec, decision 003's rules); the event log is a permitted
 integration between runtimes because every event originates in a Postgres table; "exactly one instance" becomes
-"exactly one bot and one settlement worker per market; page replicas run no jobs".
+"exactly one bot and one settlement worker per market; page replicas run no jobs"; V gains "a cache of fetched
+pages from other sites, at most 10 minutes, in memory only and never X, is not storage".
 
 After design: no further violation. The design adds processes, not services with their own data: every process
 uses the one database and comes from one of two images.
@@ -91,15 +95,16 @@ per change), nobody publishes them until production moves, and the publisher the
 - `publisher.ts`: a singleton (Deployment with one replica and `Recreate`). Per broker, an independent loop that
   holds a session advisory lock (`events:publish:<broker>`, session pooler) for its life and publishes nothing
   without it: select up to 500 undelivered events by `pos`, send in order, write delivery rows (`delivered`, or
-  `not_applicable` for the queue) as acks arrive. One broker's failure backs off that loop only. Metrics:
+  `not_applicable` for the queue: every event but a listed author's `claim.judged`) as acks arrive. One broker's failure backs off that loop only. Metrics:
   undelivered count per broker, send latency.
 - `kafka.ts`, `rabbit.ts`: the two clients, configured from `KAFKA_BROKERS`, `RABBITMQ_URL`; absent → the publisher
   refuses to start, and nothing else needs them.
 - `reader.ts`: the shared reader loop for Node readers: ledger in `processed_events`, gap filling from Postgres (R8).
 - `invalidator.ts`: group `page-cache:v1`; on `claim.judged`/`claim.corrected` drops the author's page key
-  (claim pages need no deletion: their keys are versioned). Deletes first, then writes its ledger row.
-- `src/cli/events-replay.ts`, `events-publish.ts`, `events-invalidate.ts`, `load-events.ts`, and a `seeds:judge`
-  command in `src/cli/seeds.ts`.
+  (claim pages need no deletion: their keys carry the claim row's `updated_at`). Deletes first, then writes its
+  ledger row.
+- `src/cli/events-replay.ts`, `events-publish.ts`, `events-invalidate.ts`, `events-backfill.ts` (claims older than
+  the log, once), `load-events.ts`, and a `seeds:judge` command in `src/cli/seeds.ts`.
 
 ### Chain events (`settle/`)
 
@@ -112,17 +117,21 @@ per change), nobody publishes them until production moves, and the publisher the
 
 ### Queue consumer (`src/content/repost-consumer.ts`)
 
-Prefetch 1. Per message: ledger check; read the claim; a reply withheld by STOP (`verdict_withheld`) → final
-`skipped`; run `runVerdictRepost`; a reply still expected (judged, not withheld, not yet posted) is retryable;
-record the ledger row; ack. Fifth failure → `dead_letters` row, then the dead queue, then ack (contracts/events.md).
+Prefetch 1. Per message: raise `task_attempts.attempts` (its own transaction); over 5 → dead-letter at once;
+ledger check; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
+reply not posted yet → wait through the delays, then final `skipped`; run `runVerdictRepost`; record the ledger
+row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
+(contracts/events.md).
 
 ### Cache and limits (`src/cache/`)
 
 - `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op.
-- `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<event_seq>`) and the
-  author renderer (`page:author:<id>`) in `src/web/server.ts`.
-- `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120);
-  `trustProxy` set to `TRUSTED_PROXIES` only.
+- `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<updated_at ms>`, the
+  column a trigger moves on every write to the claim row) and the author renderer (`page:author:<id>`) in
+  `src/web/server.ts`.
+- `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120), in
+  Redis when it is up, otherwise in the process's memory (production has no Redis); `trustProxy` set to
+  `TRUSTED_PROXIES` only.
 - Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts.
 
 ### Database client (`src/db/client.ts`)
@@ -130,11 +139,27 @@ record the ledger row; ack. Fifth failure → `dead_letters` row, then the dead 
 `DATABASE_POOLER=session|transaction` (default session). Transaction: the options proved by the PgBouncer test
 (R5); config refuses it with `ENABLE_JOBS=true`.
 
+### The bot's memory (`src/ingest/state.ts`, `src/x/oauth.ts`)
+
+The two `.state/` files become the tables of data-model.md (`0034_bot_state.sql`). `readIngestState` and
+`writeIngestState` keep their signatures and read and write the tables in one transaction where they read and
+write the file today. `loadToken`/`saveToken` read and write the `x_token` row, sealed with AES-256-GCM
+(`node:crypto`) under `X_TOKEN_KEY`; the refresh runs under the existing advisory lock with the row locked.
+`src/cli/state-import.ts` imports the files once. On the droplet: deploy, import, restart; the files stay as a
+backup. A root-run command can no longer take the token file away from the bot.
+
 ### Export (`src/web/export.ts`)
 
 `GET /verdicts.csv`: `sql.begin` → `cursor(500)` over `published_verdicts` → CSV lines → `stream.pipeline` into the
 reply, which honours `drain`. The request's `close` aborts the pipeline, which closes the cursor and ends the
-transaction; a 10-minute timer does the same.
+transaction; a 10-minute timer does the same. A per-process counter allows `EXPORT_MAX_CONCURRENT` exports
+(default 1), answering `429` beyond it; the export's pool is its own, one connection, so pages and jobs never
+wait for it.
+
+### Metrics
+
+Every process that serves metrics does so on its own listener, `METRICS_PORT`, never on the public port and never
+under `/status`. Unset → no listener: the droplet sets none, so production exposes nothing new (SC-1209).
 
 ### Status page live push (`status/live.py`)
 
@@ -145,11 +170,15 @@ broadcaster sends `/status.json`'s snapshot to every signed-in socket, at most o
 
 `consumer.py` (version N, its tables `stats_vN_*`, its ledger name `statistics:vN`), `rebuild.py` (Postgres history
 to the end, then the log from 30 days back, the ledger absorbing the overlap), `metrics.py` (business gauges for
-Grafana). Tables are created by the version's migration.
+Grafana). Tables are created by the version's migration. A new group starts at the earliest offset; claims older
+than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily counts use
+`coalesce(occurred_at, observed_at)`.
 
 ### Images, chart, cluster
 
-- `deploy/docker/node.Dockerfile`, `deploy/docker/python.Dockerfile`, `.dockerignore`.
+- `deploy/docker/node.Dockerfile`, `deploy/docker/python.Dockerfile`, `.dockerignore` excluding `.env*`, `.state/`,
+  `.git`, `node_modules/`, `.venv/` and `fixtures/replay/`: no secret or state ever enters an image. Cluster
+  workloads get stub X credentials and `X_API_BASE` from the chart; an `.env` is never present to fall back on.
 - `.github/workflows/images.yml`; `test.yml` gains `npm run lint` and the compose services for broker tests.
 - `deploy/helm/vaticeno/`: `Chart.yaml` (dependencies: kube-prometheus-stack, keda), `values.yaml`,
   `values-local.yaml`, `values-prod.yaml`; templates: `web`, `bot` (Recreate), `status`, `settle` (one per market,
@@ -191,10 +220,12 @@ src/content/       repost-consumer.ts
 src/web/           export.ts, metrics.ts; server.ts (cache, limit, routes)
 src/db/            client.ts (pooler mode), schema.ts (events tables)
 src/lifecycle/, src/resolve/   recordEvent calls
-src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, load-events.ts, seeds.ts
+src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, events-backfill.ts, state-import.ts,
+                   load-events.ts, seeds.ts
+src/ingest/, src/x/  state.ts, oauth.ts (the bot's memory in Postgres)
 src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
-                   X_API_BASE, GEMINI_BASE_URL
-drizzle/           0033_events.sql
+                   X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY
+drizzle/           0033_events.sql, 0034_bot_state.sql
 settle/            events.py, lock.py, worker.py
 status/            live.py, app.py, templates
 stats/             consumer.py, rebuild.py, metrics.py, tests/
@@ -209,7 +240,8 @@ eslint.config.js, compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
 ## Delivery order
 
 1. Amendment and approvals (constitution, dependencies).
-2. Events in Postgres (migration, `recordEvent`, chain observations): safe for production alone, shippable first.
+2. Events in Postgres (migration, `recordEvent`, chain observations, backfill) and the bot's memory in Postgres:
+   safe for production alone, shippable first.
 3. Publisher and readers against compose brokers (tests), then the repost consumer.
 4. Cache, rate limit, pooler mode, export.
 5. Images, CI, chart, k3d, singletons and lock.

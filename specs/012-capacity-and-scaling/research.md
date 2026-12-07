@@ -40,8 +40,8 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 ## R4. Running the brokers in the cluster: plain StatefulSets, two upstream charts
 
-- **Decision**: Kafka (official `apache/kafka` image, KRaft), RabbitMQ (official `rabbitmq` image with its
-  Prometheus plugin), Redis, Postgres 17, PgBouncer and anvil run as plain StatefulSets or Deployments in the
+- **Decision**: Kafka (official `apache/kafka` image, KRaft), RabbitMQ (official `rabbitmq` image, pinned to a 4.x
+  tag, with its Prometheus plugin), Redis, Postgres 17, PgBouncer and anvil run as plain StatefulSets or Deployments in the
   app chart. Only `kube-prometheus-stack` and `keda` come in as chart dependencies.
 - **Rationale**: one chart, readable in one sitting. RabbitMQ's queues, exchanges and policies are declared in a
   definitions file the chart mounts and the broker loads at boot ("declared by the chart, not left to defaults").
@@ -63,10 +63,13 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 ## R6. Caches and their lifetimes
 
-- **Claim pages: versioned keys.** The key carries the claim's `event_seq`, which every claim change raises in its
-  own transaction. A request reads the sequence (one indexed row, far cheaper than the page's queries) and then the
-  cache. A correction is therefore fresh on the first request after it commits, with no reliance on the
-  asynchronous invalidator, and `claim.locked` is covered too. Old keys expire in 30 seconds.
+- **Claim pages: versioned keys.** The key carries the claim's `updated_at`, which a `before update` trigger
+  moves on every write to the claim row, whoever writes it. `event_seq` alone was not enough: an amendment in the
+  edit window, an expiry and the verdict reply change the page and write no event. A request reads `updated_at`
+  (one indexed row, far cheaper than the page's queries) and then the cache. An amendment, lock, expiry, verdict
+  or correction is therefore fresh on the first request after it commits, with no reliance on the asynchronous
+  invalidator. What lives in other tables (positions, evidence rows, handles, a void sent on chain) may lag up to
+  30 seconds, the keys' lifetime.
 - **Author pages: bounded staleness.** They depend on many claims, so no single version fits: 30 seconds, and the
   invalidator drops them early on `claim.judged`/`claim.corrected`.
 - **Rejected**: delete-after-commit in the writer (the bot would need the cache, and a crash between commit and
@@ -77,7 +80,9 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 - **Cache down**: every read falls through to the database or the network; a cache error is logged, never thrown.
 - **Rate limit**: a fixed one-minute window per address, counted in the cache. A forwarded address is believed
   only from the proxies in `TRUSTED_PROXIES` (Fastify's `trustProxy` given those addresses, never `true`: Fastify
-  warns that blanket trust lets any client spoof the header). Over the limit: 429. Cache down: the limit is not applied (pages stay correct). Load runs set the
+  warns that blanket trust lets any client spoof the header). Over the limit: 429. No cache configured (production) or the cache down: the window is counted in the
+  process's memory, so the limit still applies; per process rather than shared, which is enough to stop one
+  address. Load runs set the
   limit high through values, otherwise one Locust host would measure the limiter.
 
 ## R7. Stubs for load runs
@@ -123,8 +128,9 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 ## R12. Retry delays: one delay queue per attempt (a departure from decision 011's wording)
 
 - **Decision**: four delay queues with a fixed TTL each (30 s, 2, 10, 30 minutes). On a failure the consumer
-  publishes a copy, headers included, to the delay queue for its attempt, then acks; the broker's `x-death` entries
-  still count the cycles, as decision 011 says.
+  publishes a copy to the delay queue for its attempt, then acks. The attempt is counted in Postgres
+  (`task_attempts`), raised on every receipt: decision 011 counted it from `x-death`, but RabbitMQ 4 no longer
+  updates `x-death` on a message a client republishes (4.0.1 release notes), so that count resets every cycle.
 - **Rationale**: decision 011 lists one delay queue whose `x-message-ttl` changes by attempt. A queue's TTL is one
   value, and a per-message TTL in one queue expires only from the head, so a 30-minute retry would hold every
   30-second retry behind it. One queue per delay keeps each queue's TTL constant.

@@ -1,13 +1,15 @@
 # Data model: The full backend, measured under load
 
-One migration, `drizzle/0033_events.sql`, expand-only (research R10), with a `-- Down:` block for the record.
+Two migrations, expand-only (research R10), each with a `-- Down:` block for the record: `drizzle/0033_events.sql`
+(events, deliveries, readers, tasks, statistics) and `drizzle/0034_bot_state.sql` (the bot's memory).
 Every enum column carries a CHECK (constitution VII). No column holds X post text (constitution V).
 
-## `claims` (existing): one new column
+## `claims` (existing): two new columns
 
 | Column | Type | Rule |
 |---|---|---|
 | `event_seq` | `integer not null default 0` | raised by one in each transaction that writes an event for the claim; the update takes the row lock that orders the claim's events |
+| `updated_at` | `timestamptz not null default now()` | set to `now()` by a `before update` trigger on `claims`, whoever writes the row (Node or Python); the claim page's cache key (contracts/http-and-cli.md). The trigger is in 0033 and named in `src/db/schema.ts`'s comment |
 
 ## `events` (new): every fact, once
 
@@ -34,9 +36,15 @@ Every enum column carries a CHECK (constitution VII). No column holds X post tex
   (`select … for update`), checks the unique key, and only if the event is absent raises `event_seq` and inserts.
   The lock makes the check safe; a repeated observation therefore changes neither the events nor the sequence.
 - Index `(claim_id, seq)` from the unique constraint serves gap filling (R8).
-- Grants: `INSERT, SELECT` on `events` to `settle_rw`; on `claims`, `settle_rw` gets column-level
-  `UPDATE (event_seq)` only, with an RLS `UPDATE` policy for that role (it already has `SELECT`); never general
-  update rights on claims. `SELECT` on `events` to `status_ro` and to the statistics role.
+- Grants, each with its RLS policy for that role and command (RLS is on for every table and a grant alone reads
+  zero rows: drizzle/0019, 0020, 0032):
+
+| Role | Grants and policies |
+|---|---|
+| `settle_rw` (existing) | `INSERT, SELECT` on `events`; column-level `UPDATE (event_seq)` on `claims` (it already has `SELECT`); never general update rights on claims |
+| `status_ro` (existing) | `SELECT` on `events`, `task_attempts`, `stats_v1_author`, `stats_v1_daily` |
+| `stats_rw` (new, login role, the statistics reader and rebuild) | `SELECT` on `events`, `claims`, `published_verdicts`; `SELECT, INSERT, UPDATE` on `processed_events` (its own reader names only, by policy) and `stats_v1_*` (and each later version's tables, by that version's migration) |
+| Node processes | the owner connection they use today; no new role |
 
 ### Chain observation: which stakes, and what is derived
 
@@ -83,36 +91,74 @@ Exact transactions need the contract's logs, not built (decision 011).
 
 - Primary key `(reader, event_id)`; index `(reader, claim_id, seq desc)` gives a reader's last applied sequence per
   claim. A reader writes its row in the same transaction as its effect.
+- A history reader of a new group (`statistics:vN`, `page-cache:vN`) starts at the log's earliest offset, never the
+  latest, so it skips nothing published before it first connected.
 - A new reader version never reads another version's rows (spec FR-1207).
 
-## `dead_letters` (new): one logical record per task
+## `task_attempts` (new): one record per task, its attempts and its dead letter
 
 | Column | Type | Rule |
 |---|---|---|
 | `task_id` | `uuid primary key` | the task's stable id: the event id that created it |
 | `queue` | `text not null` | CHECK in `feed.post` |
-| `attempts` | `smallint not null` | |
-| `last_error` | `text not null` | an error tag, never post text |
-| `dead_at` | `timestamptz not null default now()` | |
+| `attempts` | `smallint not null default 0` | raised by one, in its own transaction, each time a consumer receives the task and before any work, so a crash counts too |
+| `last_error` | `text` | an error tag, never post text |
+| `dead_at` | `timestamptz` | set (only if null) when the task is dead-lettered; a dead letter is a row with `dead_at` set |
 
-The consumer inserts it (`ON CONFLICT DO NOTHING`) before publishing to `feed.post.dead`, so a crash that leaves two
-physical copies in the queue still leaves one record. The status page's dead-letter count reads this table; Python
-never asks RabbitMQ.
+The attempt count lives here, not in the broker: RabbitMQ 4 no longer updates `x-death` on a message a client
+republishes (4.0.1 release notes), so a header count would reset on every cycle. The consumer sets `dead_at` before
+publishing to `feed.post.dead`, so a crash that leaves two physical copies in the queue still leaves one record.
+The status page's dead-letter count is `count(*) where dead_at is not null`; Python never asks RabbitMQ.
 
 ## Statistics view, per version: `stats_v1_author`, `stats_v1_daily`
 
 | Table | Columns | Built from |
 |---|---|---|
 | `stats_v1_author` | `author_x_user_id` (pk), `hits`, `misses`, `voids`, `corrected`, `updated_at` | `claim.judged`, `claim.corrected` (a correction moves one count to another) |
-| `stats_v1_daily` | `day` (pk), `recorded`, `judged`, `corrected`, `stakes_matched`, `stakes_paid`, `stakes_voided`, `stakes_refunded` | every event type, by `occurred_at` day |
+| `stats_v1_daily` | `day` (pk), `recorded`, `judged`, `corrected`, `stakes_matched`, `stakes_settled`, `stakes_paid`, `stakes_voided`, `stakes_refunded`, `stakes_expired` | every event type, on the day of `coalesce(occurred_at, observed_at)`: a chain state whose time the chain does not keep counts on the day it was observed |
 
 Version 2 creates `stats_v2_*` beside them; readers switch by setting; `v1` is dropped in a later release (R10).
 
-## No new table for repost tasks
+**History older than the log**: claims recorded before 0033 have no events. `npm run events:backfill`, run once
+after the migration, writes for each such claim the events its rows already show (`claim.recorded`, then
+`claim.locked`, `claim.judged` and each `claim.corrected`, in that order, at their original times) with
+`facts.backfilled = true`. A claim with `event_seq > 0` is skipped, so a rerun changes nothing. Stakes need no
+backfill: the worker observes every known stake. Without it, author records would miss every older verdict, and
+a correction of one would take away a count that was never added.
 
-A repost task is a queue message (contracts/messages.md). Its effect is the existing `feed_posts` row, which is
-already unique per claim ("never twice" lives in the database, spec 002), and its cap is the existing daily
-reservation. The attempt count is the broker's own `x-death` count.
+## Repost tasks
+
+A repost task is a queue message (contracts/events.md) and its `task_attempts` row. Its effect is the existing
+`feed_posts` row, which is already unique per claim ("never twice" lives in the database, spec 002), and its cap
+is the existing daily reservation.
+
+## The bot's memory (`drizzle/0034_bot_state.sql`): the `.state/` files become tables
+
+Today the bot keeps its memory in two files on the droplet's disk (`.state/ingest.json`, `.state/x-oauth.json`);
+INIT_SPEC §3 always meant them to be tables. A pod's disk is its own and is wiped on restart, so in the cluster a
+file would forget answered mentions and every process would rotate its own copy of the X token. The tables keep
+the files' fields one for one; the code reads and writes them where it reads and writes the files today, with
+the same order of steps, so behaviour does not change.
+
+| Table | Columns | Replaces |
+|---|---|---|
+| `ingest_state` | `id smallint primary key` (CHECK `id = 1`), `mentions_since_id text`, `last_successful_poll_at timestamptz` | the cursor fields |
+| `processed_mentions` | `tweet_id text primary key`, `author_x_user_id text not null`, `state text not null` (CHECK in `replied`, `failing`, `waiting_quote`), `attempts smallint not null default 0`, `next_at timestamptz`, `conversation_id text`, `quote_topic text` (the quote topic the bot derived, as the file keeps it; never post text), `replied_at timestamptz` | `replied_tweet_ids`, `failing`, `pending_quotes`; `reply_log` becomes `count(*) where state = 'replied' and replied_at > now() - 24 h` per author |
+| `mention_stops` | `author_x_user_id text primary key`, `conversation_id text not null`, `stopped_at timestamptz not null default now()` | `stopped_in` |
+| `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null`, `auth_tag bytea not null`, `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
+
+- **The token is encrypted** with AES-256-GCM from `node:crypto` (no new dependency). The key is `X_TOKEN_KEY`
+  (32 bytes, base64), in the environment only, never in the database or the images; `key_id` names which key
+  sealed the row, so a key can be rotated. The database alone never yields a usable token. `expires_at` stays in
+  clear, so knowing when to refresh needs no decryption.
+- **One refresh at a time, for every process on every machine**: under the existing advisory refresh lock (ADR
+  014), in one transaction, `select … for update`, decrypt, ask X, encrypt the new pair, update. A process that
+  waited reads the row again and uses the token the other one got, as it re-reads the file today.
+- **Import once**: `npm run state:import` reads both files into empty tables and refuses when the tables already
+  hold data; the files stay on the droplet as a backup and are never read again.
+- **Grants**: none beyond the Node processes' owner connection; RLS on with no policies, so `status_ro`,
+  `settle_rw` and `stats_rw` read nothing here.
+- Ids, states and times only: no post text (constitution V).
 
 ## Load results
 

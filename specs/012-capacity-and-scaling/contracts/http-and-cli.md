@@ -4,20 +4,20 @@
 
 | Route | Change |
 |---|---|
-| `GET /claim/:slug`, `/c/:slug` | the claim's `event_seq` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<event_seq>`, so any change to the claim is a new key and a stale page is never served. Header `x-cache: hit\|miss` |
+| `GET /claim/:slug`, `/c/:slug` | the claim's `updated_at` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<updated_at in ms>`. Every write to the claim's row (amendment, lock, expiry, verdict, correction, verdict reply, a new event) moves `updated_at` through the trigger, so the page is never stale after one. What other tables add (who joined, evidence rows, handles, a void sent on chain) shows within 30 s. Header `x-cache: hit\|miss` |
 | `GET /u/:id` | cached 30 s under `page:author:<id>`; dropped by the invalidator on `claim.judged`/`claim.corrected`; at most 30 s stale if the invalidator is down |
 | `GET /claim/:slug/wager`… (wager pages) | never cached |
-| every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end). The address is the socket's, or the forwarded one only when the socket is a trusted proxy (`TRUSTED_PROXIES`: Caddy's 127.0.0.1 on the droplet, the ingress's pod CIDR in the cluster); never blanket `trustProxy` |
-| `GET /verdicts.csv` (new) | streams the full published verdict history, oldest first. A client disconnect closes the cursor and ends the transaction at once; an export longer than 10 minutes is cut off and the transaction ended. Columns: `slug, deadline_at, outcome, decided_by, decided_at, corrected`. `content-type: text/csv; charset=utf-8`, chunked. Reads `published_verdicts` only (ADR 013). No post text |
-| `GET /metrics` (new) | Prometheus exposition; reachable inside the cluster only (not routed by the ingress) |
+| every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end). The window is counted in Redis when it is configured and up, otherwise in the process's own memory, so the limit always applies (production has no Redis). The address is the socket's, or the forwarded one only when the socket is a trusted proxy (`TRUSTED_PROXIES`: Caddy's 127.0.0.1 on the droplet, the ingress's pod CIDR in the cluster); never blanket `trustProxy` |
+| `GET /verdicts.csv` (new) | streams the full published verdict history, oldest first. A client disconnect closes the cursor and ends the transaction at once; an export longer than 10 minutes is cut off and the transaction ended. At most `EXPORT_MAX_CONCURRENT` exports run at once per process (default 1); one more → `429` with `retry-after: 60`. An export reads through a one-connection pool of its own, never the pool pages and jobs share. Columns: `slug, deadline_at, outcome, decided_by, decided_at, corrected`. `content-type: text/csv; charset=utf-8`, chunked. Reads `published_verdicts` only (ADR 013). No post text |
+| `GET /metrics` (new) | Prometheus exposition on a listener of its own, port `METRICS_PORT`, never the public port. Unset (production, the droplet) → no metrics listener at all |
 
 ## Owner's status page (Python, `status/app.py`)
 
 | Route | Change |
 |---|---|
-| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from the `dead_letters` table, which changes without a log event; hence the 30-second refresh |
+| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from `task_attempts` (`dead_at` set), which changes without a log event; hence the 30-second refresh |
 | `GET /` | the page opens `/live`; on close it shows "stale" and reconnects with backoff; a reload always works |
-| `GET /metrics` (new) | Prometheus exposition, cluster only |
+| metrics (new) | not a route of the app: a listener of its own on `METRICS_PORT`, outside `/status` and its sign-in; unset (production) → none. The settlement worker the same: a metrics server only when `METRICS_PORT` is set |
 
 ## Load stub (Python, `load/stub/`, local cluster only)
 
@@ -34,6 +34,8 @@
 |---|---|
 | `npm run events:publish` | the publisher loop (both brokers; `--broker` to run one) |
 | `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | deletes that broker's delivery rows in range; prints the count; the publisher re-sends |
+| `npm run events:backfill` | once, after migration 0033: writes the events of every claim older than the log (data-model); skips claims that have events |
+| `npm run state:import` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; refuses when the tables already hold data |
 | `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |
 | `npm run content:consume` | the repost consumer for `feed.post` |
 | `python -m stats.consumer --version N` | the statistics reader for version N |
