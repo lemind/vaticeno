@@ -100,6 +100,15 @@ test('primary pending: wait; more than 30 days after the deadline → human', ()
   assert.deepEqual(decide([pending], new Date(day30.getTime() + 1000)), { kind: 'needs_human', reason: 'pending_too_long' });
 });
 
+test('a stale primary page saying pending never holds back a primary page that passed with the result (#hwca8, 004 FR-016)', () => {
+  const stale = row('primary', 'pending', RUN1, false);
+  const results = row('primary', 'miss');
+  const report = row('established', 'miss');
+  assert.deepEqual(decide([stale, results, report]), { kind: 'final', outcome: 'miss', decidingEvidenceId: results.id });
+  assert.deepEqual(decide([stale, report, row('established', 'miss')]), { kind: 'wait', reason: 'pending' }, 'only established results: the official source still holds');
+  assert.deepEqual(decide([stale, row('primary', 'miss', RUN1, false)]), { kind: 'wait', reason: 'pending' }, 'a primary result that failed its gates does not count');
+});
+
 test('an absence never outranks reports of the event (001 FR-034)', () => {
   // The live defect of 2026-10-11: one primary fixtures page that did not list the match beat three
   // outlets reporting the score, and a 3-0 win was published as a MISS.

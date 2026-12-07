@@ -331,7 +331,7 @@ shown but never count as a contradiction.
 | only 1 established, no primary | flagged **needs human review** |
 | none, though sources were checked, in two runs at least 24 h apart | final: VOID, insufficient evidence (after one such run: wait, results may be reported late) |
 | a primary source shows the entity no longer exists in 3 separate runs | final: VOID, unresolvable (fewer runs: wait) |
-| a primary source says the result is pending | wait and retry; still pending 30 days after the deadline → flagged **needs human review** |
+| a primary source says the result is pending, and no page of it passed with the final result (004 FR-016) | wait and retry; still pending 30 days after the deadline → flagged **needs human review** |
 
 - A source that cannot be reached produces no evidence; the claim waits for the next run.
 - A claim flagged for human review stays open and is listed for the operator (command line in Stage

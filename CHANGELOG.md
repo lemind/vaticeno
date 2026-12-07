@@ -6,10 +6,14 @@ then the small ones together in one line; versions deployed while it was open sh
 
 ## 1.17.5 — 2026-12-07
 
-A follower-count verdict shows the count it was decided on.
+Verdicts show their result, come on time, and a changed fighter is void.
 
 - The verdict reply for a follower prediction now says how many followers the account had at the deadline
   ("877 followers · X") instead of only naming X as the source.
+- A prediction on a fighter, horse or team that did not take part is void, not lost, even when the opponent
+  was replaced; the Magomedov–Adesanya verdict was corrected to void.
+- An official events page that has not caught up no longer holds back a verdict its own results page already
+  shows; the Procházka–Stirling verdict came 16 days late because of it.
 
 ## 1.17.4 — 2026-12-06
 
