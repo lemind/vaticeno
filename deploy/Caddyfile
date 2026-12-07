@@ -1,4 +1,8 @@
 # HTTPS for the public pages (research: Caddy in front, automatic certificates). /etc/caddy/Caddyfile.
+
+# Other projects on this server keep their own sites in /etc/caddy/sites/ (Print Lab: printer.n30sk.cc), because
+# every deploy overwrites this file. An empty or missing folder is fine.
+import /etc/caddy/sites/*.caddy
 vaticeno.n30sk.cc {
 	encode gzip
 
