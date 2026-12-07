@@ -1,0 +1,125 @@
+# Research: The full backend, measured under load
+
+Decisions behind `plan.md`. Decision 011 settles *what*; this settles *how*, with the existing code.
+
+## R1. Where the publisher and each reader live
+
+- **Decision**: the publisher, the page-cache invalidator and the repost consumer are TypeScript processes from the
+  Node image (`src/events/`, `src/content/`). The status page's live push and the statistics reader are Python
+  (`status/`, `stats/`).
+- **Rationale**: the repost consumer posts to X, so it must be TypeScript (constitution VII: anything that posts
+  stays TypeScript). The invalidator drops keys the Node pages wrote, so it stays on the Node side rather than
+  sharing a cache between runtimes. The status page is already FastAPI. The statistics reader is operational and
+  read-only toward the product, which is Python's allowed lane.
+- **Alternatives**: a Python publisher (saves Node one client, but Node needs the log client for the invalidator
+  anyway); everything in Node (the status page would lose its live push or gain a second server).
+
+## R2. The "cursor" per broker is the set of undelivered events, not a high-water mark
+
+- **Decision**: the publisher selects events with no `event_deliveries` row for its broker, oldest id first, in
+  batches. Nothing stores "last id sent".
+- **Rationale**: ids are allocated at insert, not at commit. Transaction A (id 10) can commit after B (id 11); a
+  high-water mark at 11 would skip 10 forever. The anti-join cannot skip. Per claim, order is safe: the event
+  insert follows the claim-row lock that allocates the sequence, so a claim's later event cannot be visible before
+  its earlier one has committed.
+- **Cost**: a partial index on undelivered events per broker keeps the query cheap.
+
+## R3. Clients
+
+| Need | Node | Python | Why |
+|---|---|---|---|
+| Event log | `@confluentinc/kafka-javascript` | `confluent-kafka` | librdkafka on both sides: idempotent producer, `acks=all`, consumer groups, maintained by the vendor. `kafkajs` is no longer maintained |
+| Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue |
+| Cache | `redis` (node-redis) | — | only Node reads or writes the cache |
+| Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes |
+| Lint | `eslint`, `typescript-eslint` | ruff (exists) | ESLint beside Prettier (decision 011) |
+| Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server |
+| Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages |
+
+Each is a new dependency and needs the owner's approval with this reason (constitution VII).
+
+## R4. Running the brokers in the cluster: plain StatefulSets, two upstream charts
+
+- **Decision**: Kafka (official `apache/kafka` image, KRaft), RabbitMQ (official `rabbitmq` image with its
+  Prometheus plugin), Redis, Postgres 17, PgBouncer and anvil run as plain StatefulSets or Deployments in the
+  app chart. Only `kube-prometheus-stack` and `keda` come in as chart dependencies.
+- **Rationale**: one chart, readable in one sitting. RabbitMQ's queues, exchanges and policies are declared in a
+  definitions file the chart mounts and the broker loads at boot ("declared by the chart, not left to defaults").
+  The Kafka topic is created by a post-install Job with its partition count and retention. Operators (Strimzi,
+  RabbitMQ's cluster operator) add CRDs and a second control loop for a one-node local cluster; Bitnami's charts
+  moved to a paid image catalogue in 2025.
+- **Production values**: three Kafka brokers, replication factor 3, `min.insync.replicas` 2, written into
+  `values-prod.yaml` and not applied (spec: production does not move).
+
+## R5. The transaction pooler, locally and in production
+
+- **Decision**: locally, PgBouncer in transaction mode stands in for Supabase's transaction pooler. A new setting,
+  `DATABASE_POOLER=transaction`, changes the Node client's options and refuses `ENABLE_JOBS=true` at start: jobs
+  hold session advisory locks (`src/jobs/lock.ts`).
+- **Pipelining**: Supabase documents `prepare: false` for Postgres.js (already set). Whether Postgres.js must also
+  limit pipelining behind a transaction pooler is **UNRECONCILED**: an integration test against PgBouncer runs
+  concurrent queries, transactions and a cursor on one client before web replicas use it.
+- **The export** runs its cursor inside one `begin` block, which the transaction pooler pins to one connection.
+
+## R6. Caches and their lifetimes
+
+- **Pages**: 30 seconds (decision 011). Keys per claim slug and per author id; the invalidator drops the claim's
+  pages and its author's page on `claim.judged` and `claim.corrected`.
+- **Evidence pages**: 10 minutes, keyed by URL hash, never X. Longer would break the resolver's hourly re-read of
+  a page that said "pending" (004 FR-016/017); 10 minutes still saves repeat fetches inside one run.
+- **Cache down**: every read falls through to the database or the network; a cache error is logged, never thrown.
+- **Rate limit**: a fixed one-minute window per address, counted in the cache, behind the proxy's forwarded
+  address. Over the limit: 429. Cache down: the limit is not applied (pages stay correct). Load runs set the
+  limit high through values, otherwise one Locust host would measure the limiter.
+
+## R7. Stubs for load runs
+
+- **Decision**: one stub service (`load/stub/`, Python) answers the X endpoints the bot calls and the model's
+  generate call with canned, valid answers, and accepts injected mentions (`POST /inject`) that k6 sends in bursts.
+  The bot reaches it through two new settings, `X_API_BASE` and `GEMINI_BASE_URL`, which default to the real hosts.
+- **Guard**: config refuses either override when `NODE_ENV=production`; `load/guard.py` already refuses non-local
+  targets for Locust, and the k6 script carries the same check.
+
+## R8. Consumers and sequence gaps
+
+- **Decision**: every reader keeps a ledger of processed event ids (its own per version) and the last sequence it
+  applied per claim. An event with a sequence beyond the next is not skipped or parked: the reader loads the
+  missing events of that claim from the history in Postgres and applies them first.
+- **Rationale**: Postgres is the source of every event, so filling from it is deterministic, and the reader never
+  stalls on a gap that a broker cannot fill (a replay to the other broker, say).
+
+## R9. Singletons
+
+- **Bot and settlement workers**: Deployment, one replica, `strategy: Recreate`.
+- **Settlement worker lock**: at start, a dedicated psycopg connection takes
+  `pg_try_advisory_lock(hashtext('settle:' || network || ':' || contract))` and holds it for life. No lock: the
+  worker logs, waits and retries without sending. A dropped lock connection: the worker exits non-zero, and
+  Kubernetes restarts it. The workers reach Postgres through the session pooler.
+
+## R10. Releases and migrations
+
+- **Decision**: migrations run in a Helm `pre-install,pre-upgrade` hook Job from the Node image
+  (`npm run db:migrate`). Every migration from this feature on is expand-only in its release; a column or table is
+  dropped only in a later release, after nothing reads it. `helm rollback` therefore never needs a down migration.
+- The existing `-- Down:` blocks stay as documentation.
+
+## R11. Images and CI
+
+- **Decision**: `deploy/docker/node.Dockerfile` (Node 22, `npm ci` and `node --import tsx` exactly as `deploy/deploy.sh` and the systemd
+  units run it today; `tsx` is a dev dependency, so dev dependencies stay in the image) and
+  `deploy/docker/python.Dockerfile` (Python 3.12, extras `status,settle,stats`, contracts' ABIs). A new workflow,
+  `images.yml`, builds both on every push to main, tags them with the commit, and pushes to `ghcr.io`. On pull
+  requests it builds without pushing. The local cluster can import locally built images instead (`k3d image
+  import`), so the quickstart needs no registry login.
+
+## R12. Retry delays: one delay queue per attempt (a departure from decision 011's wording)
+
+- **Decision**: four delay queues with a fixed TTL each (30 s, 2, 10, 30 minutes). On a failure the consumer
+  publishes a copy, headers included, to the delay queue for its attempt, then acks; the broker's `x-death` entries
+  still count the cycles, as decision 011 says.
+- **Rationale**: decision 011 lists one delay queue whose `x-message-ttl` changes by attempt. A queue's TTL is one
+  value, and a per-message TTL in one queue expires only from the head, so a 30-minute retry would hold every
+  30-second retry behind it. One queue per delay keeps each queue's TTL constant.
+- **Alternatives**: the delayed-message plugin (not in the official image; an extra plugin to maintain); one queue
+  with a constant TTL (no growing delay).
+- Decision 011's text should be updated to match when the owner reviews this plan.
