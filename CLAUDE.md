@@ -3,12 +3,15 @@
 <!-- SPECKIT START -->
 **Constitution**: `.specify/memory/constitution.md` (v2.12.0) — principles every plan must pass.
 
-**Active plan**: `specs/011-corrected-settlements/plan.md` — a verdict corrected inside the hold is voided on chain
+**Active plan**: `specs/012-capacity-and-scaling/plan.md` — the full backend in a local cluster, measured under load
+(decision 011). Before it: `specs/011-corrected-settlements/plan.md` — a verdict corrected inside the hold is voided on chain
 (ADR 015). Before it: `specs/010-architecture-refactor/plan.md` — one authoritative place per rule (ADRs 012–014;
 `docs/architecture/`). Before it: `specs/007-usdt-tron/plan.md` — USDT on Tron, a fourth real-money market (ADR 010). Before that:
 `specs/006-odds-command/plan.md` — `@vaticeno odds` (ADR 009). Before that: `specs/004-evidence-gates/plan.md` (001's plan, research, data-model and contracts/ stay the reference for the claim pipeline).
 
-**Active feature**: `specs/011-corrected-settlements/spec.md` — a verdict corrected while its stakes are in the
+**Active feature**: `specs/012-capacity-and-scaling/spec.md` — every fact recorded once and delivered to an event
+log and a task queue; cache, live status page, images, a local cluster with autoscaling, and one table of load
+numbers; production unchanged. Before it: `specs/011-corrected-settlements/spec.md` — a verdict corrected while its stakes are in the
 72-hour hold is voided on chain by the referee; corrections carry the contract's reason code. Before it:
 `specs/010-architecture-refactor/spec.md` — a structural refactor, no new features: one reading of a post for
 every path into the model, one published verdict for every surface and settlement, one gate for every reply.

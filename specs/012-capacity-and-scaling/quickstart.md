@@ -1,0 +1,64 @@
+# Quickstart: the local cluster and a load run
+
+Everything here runs on the owner's machine. Nothing touches production, its database or X.
+
+## Prerequisites
+
+Docker, `k3d`, `kubectl`, `helm`, `k6`, and the repository's Python venv with the `load` extra (Locust). About 8 GB
+of free memory for the cluster with brokers, cache and dashboards (UNRECONCILED until the first run measures it).
+
+## 1. Bring the cluster up
+
+```sh
+deploy/k3d/up.sh            # creates cluster "vaticeno", builds and imports both images, installs keda and
+                            # kube-prometheus-stack, then the infrastructure chart, then the application chart
+kubectl -n vaticeno get pods  # all Running/Completed: web, bot, status, settle-base-local, publisher,
+                              # invalidator, repost-consumer, statistics, kafka, rabbitmq, redis, postgres,
+                              # pgbouncer, anvil, stub; and the monitoring and keda namespaces
+```
+
+`up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Pages are at
+`http://localhost:8080`, the status page at `http://status.localhost:8080`, Grafana at
+`http://grafana.localhost:8080`.
+
+## 2. Watch one claim's events go through
+
+```sh
+kubectl -n vaticeno exec deploy/bot -- npm run seeds:judge -- --count 1
+```
+
+Expect: one `claim.judged` row in `events`, two rows in `event_deliveries`, the statistics view's counts up by one,
+the claim page's `x-cache` header back to `miss`, the status page updated without a reload.
+
+## 3. Kill things
+
+```sh
+kubectl -n vaticeno scale statefulset kafka --replicas 0   # the task queue keeps receiving events
+kubectl -n vaticeno scale statefulset kafka --replicas 1   # the log catches up, in order
+```
+
+## 4. Load runs
+
+```sh
+.venv/bin/locust -f load/locustfile.py --headless -H http://localhost:8080 -u 400 -r 20 -t 5m --only-summary
+k6 run -e TARGET=http://stub.localhost:8080 load/k6/burst.js      # mention bursts through the bot
+kubectl -n vaticeno exec deploy/bot -- npm run load:events -- --count 10000   # an event burst through both brokers
+```
+
+Read req/s, p95, page replicas, consumer lag and scale-up times off the "Vaticeno load" dashboard; record one row
+per run in `specs/003-python-platform/capacity.md` with the machine, the date and the replica count.
+
+## 5. Rebuild a view
+
+```sh
+kubectl -n vaticeno exec deploy/statistics -- python -m stats.rebuild --version 2
+```
+
+Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row. The version 2 tables come from a version 2
+migration; until one exists, the rebuild test (T1249) creates them as copies of version 1's shape.
+
+## 6. Down
+
+```sh
+deploy/k3d/down.sh
+```

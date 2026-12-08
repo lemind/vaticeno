@@ -1,0 +1,47 @@
+# Contract: HTTP endpoints and commands
+
+## Public pages (Node, `src/web/server.ts`)
+
+| Route | Change |
+|---|---|
+| `GET /claim/:slug`, `/c/:slug` | the claim's `row_version` is read first (one indexed row); the page is cached 30 s under `page:claim:<slug>:<row_version>`. Every write to the claim's row (amendment, lock, expiry, verdict, correction, verdict reply, a new event) raises `row_version` through the trigger, so the page is never stale after one. What other tables add (who joined, evidence rows, handles, a void sent on chain) shows within 30 s. Header `x-cache: hit\|miss` |
+| `GET /u/:id` | cached 30 s under `page:author:<id>`; dropped by the invalidator on `claim.judged`/`claim.corrected`; at most 30 s stale if the invalidator is down |
+| `GET /claim/:slug/wager`… (wager pages) | never cached |
+| every public route | rate-limited per address: over the limit → `429` with `retry-after` (seconds to the window's end). The window is counted in Redis when it is configured and up, otherwise in the process's own memory, so the limit always applies (production has no Redis). The address is the socket's, or the forwarded one only when the socket is a trusted proxy (`TRUSTED_PROXIES`: Caddy's 127.0.0.1 on the droplet, the ingress's pod CIDR in the cluster); never blanket `trustProxy` |
+| `GET /verdicts.csv` (new) | streams the full published verdict history, oldest first. A client disconnect closes the cursor and ends the transaction at once; an export longer than 10 minutes is cut off and the transaction ended. At most `EXPORT_MAX_CONCURRENT` exports run at once per process (default 1); one more → `429` with `retry-after: 60`. An export reads through a one-connection pool of its own, never the pool pages and jobs share. Columns: `slug, deadline_at, outcome, decided_by, decided_at, corrected`. `content-type: text/csv; charset=utf-8`, chunked. Reads `published_verdicts` only (ADR 013). No post text |
+| `GET /metrics` (new) | Prometheus exposition on a listener of its own, port `METRICS_PORT`, never the public port. Unset (production, the droplet) → no metrics listener at all |
+
+## Owner's status page (Python, `status/app.py`)
+
+| Route | Change |
+|---|---|
+| `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. The handshake's `Origin` must be the status page's own (`STATUS_ORIGIN`), else 4403: the cookie is `SameSite=Lax`, which a sibling site on the same domain would still send. The session is checked again before every snapshot; a socket whose session ended or was signed out is closed with 4401. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from `task_attempts` (`dead_at` set), which changes without a log event; hence the 30-second refresh |
+| `GET /` | the page opens `/live`; on close it shows "stale" and reconnects with backoff; a reload always works |
+| metrics (new) | not a route of the app: a listener of its own on `METRICS_PORT`, outside `/status` and its sign-in; unset (production) → none. The settlement worker the same: a metrics server only when `METRICS_PORT` is set |
+
+## Load stub (Python, `load/stub/`, local cluster only)
+
+| Route | Behaviour |
+|---|---|
+| X endpoints the bot calls (mentions, post lookup, reply, repost, token) | canned valid answers; posts are counted, not sent anywhere |
+| model generate call | canned valid JSON for the contract normalizer and the resolver |
+| `POST /inject` | body `{count, rate}`; queues `count` synthetic mentions that the next polls return |
+| `GET /stats` | posts made, mentions served |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `npm run events:publish` | the publisher loop (both brokers; `--broker` to run one) |
+| `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | for that broker, deletes the `delivered` rows whose `delivered_at` is in `[from, to)` and makes those events pending again, in one transaction; `not_applicable` rows are left alone; prints the count; the publisher re-sends |
+| `npm run events:backfill` | once, after migration 0033: writes the events of every claim older than the log (data-model); skips claims that have events |
+| `npm run state:import` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; refuses when the tables already hold data, unless `--replace` (going forward again after a rollback, when the files are the newer copy) |
+| `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |
+| `npm run content:consume` | the repost consumer for `feed.post` |
+| `python -m stats.consumer --version N` | the statistics reader for version N |
+| `python -m stats.rebuild --version N` | builds version N from Postgres history, then follows the log until caught up; prints "caught up" |
+| `npm run seeds:judge -- --count N` | local cluster only: judges N seeded claims through the normal resolver path with stubbed evidence |
+| `npm run load:events -- --count N` | local cluster only: writes N synthetic `claim.*` changes on seeded claims, each with its event, in one burst |
+| `npm run lint` | ESLint over `src/`, `tests/` |
+| `deploy/k3d/up.sh` / `down.sh` | creates or deletes the local cluster and installs the chart with `values-local.yaml` |
+| `k6 run load/k6/burst.js` | injects mention bursts through the stub; refuses a non-local target |
