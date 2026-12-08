@@ -2,10 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { xApiBase } from '../config.js';
 
 // OAuth 2.0 Authorization Code + PKCE, confidential client (INIT_SPEC §2: user context for writes).
 const AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
-const TOKEN_URL = 'https://api.x.com/2/oauth2/token';
+const TOKEN_URL = `${xApiBase()}/2/oauth2/token`;
 // media.write: event posters (spec 005 FR-024). A token granted before it lacks it; uploads then fail and the post
 // goes out as text until the owner logs the bot in again (`poc:auth`).
 export const OAUTH_SCOPES = [

@@ -17,6 +17,7 @@ export function buildDeps(config: CoreConfig) {
       mode: config.LLM_MODE,
       apiKey: config.GEMINI_API_KEY,
       store,
+      baseUrl: config.GEMINI_BASE_URL,
     }),
     coinbase: createCoinbase({ mode: config.LLM_MODE, store }),
     normalizerModel: config.NORMALIZER_MODEL,

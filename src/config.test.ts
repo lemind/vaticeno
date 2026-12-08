@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadCoreConfig } from './config.js';
+import { loadCoreConfig, xApiBase } from './config.js';
 
 const DB = 'postgres://postgres:dev@localhost:5432/vaticeno';
 
@@ -70,5 +70,81 @@ test('a Tron entry in WAGER_NETWORKS is refused until ENABLE_TRON is true (spec 
     loadCoreConfig({ DATABASE_URL: DB, WAGER_NETWORKS, ENABLE_TRON: 'true' })
       .ENABLE_TRON,
     true,
+  );
+});
+
+test('spec 012 settings: defaults leave every new part off', () => {
+  const config = loadCoreConfig({ DATABASE_URL: DB });
+  assert.deepEqual(config.KAFKA_BROKERS, []);
+  assert.equal(config.RABBITMQ_URL, undefined);
+  assert.equal(config.REDIS_URL, undefined);
+  assert.equal(config.DATABASE_POOLER, 'session');
+  assert.equal(config.RATE_LIMIT_PER_MINUTE, 120);
+  assert.deepEqual(config.TRUSTED_PROXIES, []);
+  assert.equal(config.METRICS_PORT, undefined);
+  assert.equal(config.EXPORT_MAX_CONCURRENT, 1);
+  assert.equal(config.X_TOKEN_KEY, undefined);
+});
+
+test('the transaction pooler refuses jobs', () => {
+  assert.throws(
+    () =>
+      loadCoreConfig({
+        DATABASE_URL: DB,
+        DATABASE_POOLER: 'transaction',
+        ENABLE_JOBS: 'true',
+      }),
+    /DATABASE_POOLER/,
+  );
+  const web = loadCoreConfig({ DATABASE_URL: DB, DATABASE_POOLER: 'transaction' });
+  assert.equal(web.DATABASE_POOLER, 'transaction');
+});
+
+test('production refuses the stub hosts', () => {
+  for (const name of ['X_API_BASE', 'GEMINI_BASE_URL']) {
+    const env = { DATABASE_URL: DB, [name]: 'http://stub:8080' };
+    assert.equal(loadCoreConfig(env)[name as 'X_API_BASE'], 'http://stub:8080');
+    assert.throws(
+      () => loadCoreConfig({ ...env, NODE_ENV: 'production' }),
+      new RegExp(name),
+    );
+  }
+  assert.equal(xApiBase({}), 'https://api.x.com');
+  assert.equal(xApiBase({ X_API_BASE: 'http://stub:8080/' }), 'http://stub:8080');
+  assert.throws(
+    () => xApiBase({ X_API_BASE: 'http://stub:8080', NODE_ENV: 'production' }),
+    /production/,
+  );
+});
+
+test('X_TOKEN_KEY is 32 bytes of base64; proxies are addresses or ranges', () => {
+  const key = Buffer.alloc(32, 7).toString('base64');
+  assert.equal(
+    loadCoreConfig({ DATABASE_URL: DB, X_TOKEN_KEY: key }).X_TOKEN_KEY,
+    key,
+  );
+  assert.throws(
+    () =>
+      loadCoreConfig({
+        DATABASE_URL: DB,
+        X_TOKEN_KEY: Buffer.alloc(16).toString('base64'),
+      }),
+    /X_TOKEN_KEY/,
+  );
+  assert.deepEqual(
+    loadCoreConfig({
+      DATABASE_URL: DB,
+      TRUSTED_PROXIES: '127.0.0.1, 10.42.0.0/16,::1',
+    }).TRUSTED_PROXIES,
+    ['127.0.0.1', '10.42.0.0/16', '::1'],
+  );
+  for (const bad of ['*', '10.0.0.0/33', 'caddy'])
+    assert.throws(
+      () => loadCoreConfig({ DATABASE_URL: DB, TRUSTED_PROXIES: bad }),
+      /TRUSTED_PROXIES/,
+    );
+  assert.throws(
+    () => loadCoreConfig({ DATABASE_URL: DB, PORT: '3000', METRICS_PORT: '3000' }),
+    /METRICS_PORT/,
   );
 });

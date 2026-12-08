@@ -29,17 +29,18 @@ Decisions behind `plan.md`. Decision 011 settles *what*; this settles *how*, wit
 
 ## R3. Clients
 
-| Need | Node | Python | Why |
-|---|---|---|---|
-| Event log | `@confluentinc/kafka-javascript` | `confluent-kafka` | librdkafka on both sides: idempotent producer, `acks=all`, consumer groups, maintained by the vendor. `kafkajs` is no longer maintained |
-| Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue |
-| Cache | `redis` (node-redis) | — | only Node reads or writes the cache |
-| Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes |
-| Lint | `eslint`, `typescript-eslint` | ruff (exists) | ESLint beside Prettier (decision 011) |
-| Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server |
-| Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages |
+| Need | Node | Python | Why | Approved |
+|---|---|---|---|---|
+| Event log | `@confluentinc/kafka-javascript` | `confluent-kafka` | librdkafka on both sides: idempotent producer, `acks=all`, consumer groups, maintained by the vendor. `kafkajs` is no longer maintained | owner, 2026-12-08 |
+| Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue | owner, 2026-12-08 |
+| Cache | `redis` (node-redis) | — | only Node reads or writes the cache | owner, 2026-12-08 |
+| Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes | owner, 2026-12-08 |
+| Lint | `eslint`, `typescript-eslint` | ruff (exists) | ESLint beside Prettier (decision 011) | owner, 2026-12-08 |
+| Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server | owner, 2026-12-08 |
+| Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages | owner, 2026-12-08 |
 
-Each is a new dependency and needs the owner's approval with this reason (constitution VII).
+Each is a new dependency and needs the owner's approval with this reason (constitution VII). The owner approved
+every row on 2026-12-08 (T1202).
 
 ## R4. Running the brokers in the cluster: plain StatefulSets, two upstream charts
 

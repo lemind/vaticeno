@@ -39,6 +39,8 @@ jobs:
       # Coverage is reported, never enforced: ~55% is a cap, not a floor.
       - run: npm run test:coverage
       - run: npm run db:migrate
+      # Kafka, RabbitMQ (its queues loaded from deploy/rabbitmq), Redis and PgBouncer for the broker tests (012 T1203b).
+      - run: docker compose --profile test up -d --wait
       - run: npm run test:integration
       # 60 historical price claims on frozen candles (SC-002: must be 100%)
       - run: npm run seeds:crypto
@@ -52,8 +54,8 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.8.5
-      - run: pip install ".[settle,dev]"
-      - run: pytest settle
+      - run: pip install ".[settle,stats,dev]"
+      - run: pytest settle stats
         env:
           REQUIRE_CHAIN_TESTS: '1'
       # The wager page's hand-encoded calls against the compiled contract and `cast` (003 T371a).
