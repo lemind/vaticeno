@@ -163,10 +163,13 @@ The status page's dead-letter count is `count(*) where dead_at is not null`; Pyt
 
 Version 2 creates `stats_v2_*` beside them; readers switch by setting; `v1` is dropped in a later release (R10).
 
-**History older than the log**: claims recorded before 0033 have no events. `npm run events:backfill`, run once
-after the migration, writes for each such claim the events its rows already show (`claim.recorded`, then
+**History older than the log**: claims recorded before 0033 have no events. `npm run events:backfill`, run by
+every deploy after the migration and before any new process starts (`deploy/deploy.sh`; the chart's migration
+hook Job), writes for each such claim the events its rows already show (`claim.recorded`, then
 `claim.locked`, `claim.judged` and each `claim.corrected`, in that order, at their original times) with
-`facts.backfilled = true`. A claim with `event_seq > 0` is skipped, so a rerun changes nothing. Stakes need no
+`facts.backfilled = true`. A claim with `event_seq > 0` is skipped, so a rerun changes nothing. It runs before the new code because a live
+event written first would take the claim's first sequence numbers: the backfill would then skip the claim, or,
+widened, put its verdict after a correction, and readers apply events in sequence order. Stakes need no
 backfill: the worker observes every known stake. Without it, author records would miss every older verdict, and
 a correction of one would take away a count that was never added.
 

@@ -1,5 +1,5 @@
-// npm run events:backfill — once, after drizzle/0033: the events of every claim older than the log (spec 012 T1211a).
-// A rerun writes nothing.
+// npm run events:backfill — the events of every claim older than the log (spec 012 T1211a). Run by every deploy
+// after the migration, before new code starts; a rerun writes nothing.
 import { backfillEvents } from '../events/backfill.js';
 import { buildDeps, printJson, runCli } from './run.js';
 
