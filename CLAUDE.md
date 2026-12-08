@@ -1,7 +1,7 @@
 @AGENTS.md
 
 <!-- SPECKIT START -->
-**Constitution**: `.specify/memory/constitution.md` (v2.12.0) — principles every plan must pass.
+**Constitution**: `.specify/memory/constitution.md` (v2.13.0) — principles every plan must pass.
 
 **Active plan**: `specs/012-capacity-and-scaling/plan.md` — the full backend in a local cluster, measured under load
 (decision 011). Before it: `specs/011-corrected-settlements/plan.md` — a verdict corrected inside the hold is voided on chain

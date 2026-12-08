@@ -39,8 +39,8 @@ any store; production behaviour unchanged (SC-1209); bot and settlement workers 
 
 ## Constitution Check
 
-*Before Phase 0 and after Phase 1 design. Result: **blocked on one amendment**, which decision 011 already
-decided; tasks T1201 is the amendment and comes before any code.*
+*Before Phase 0 and after Phase 1 design. Result: **passes since amendment 2.13.0** (T1201, 2026-12-08),
+which decision 011 had decided.*
 
 | Principle | Effect |
 |---|---|
@@ -48,10 +48,10 @@ decided; tasks T1201 is the amendment and comes before any code.*
 | II. Checkable by construction | unaffected: verdicts are decided exactly as before; events copy them |
 | III. An outage is never a verdict | strengthened in shape: a broker outage delays delivery only, never a decision; the cache failing falls through to the database |
 | IV. Speak only when spoken to | unchanged: the repost consumer runs the existing step with its reservation and caps; more consumers never mean more posts |
-| V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache needs the amendment's V clarification**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
+| V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache rests on V's clarification (2.13.0)**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
 | VI. Platform policy | unchanged: no new kind of post |
-| VII. Boring by design | **needs the amendment**: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table; the repost consumers (1–3 copies) post from processes other than the bot, which VII's "one TypeScript process" forbids; the Python worker now takes a claim-row lock, so a stalled worker could hold up the TypeScript side unless the lock is bounded |
-| Operational constraint "exactly one instance runs" | **needs the amendment**: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
+| VII. Boring by design | **amended in 2.13.0**; before it: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table; the repost consumers (1–3 copies) post from processes other than the bot, which VII's "one TypeScript process" forbids; the Python worker now takes a claim-row lock, so a stalled worker could hold up the TypeScript side unless the lock is bounded |
+| Operational constraint "exactly one instance runs" | **amended in 2.13.0** to one bot, one publisher, one settlement worker per market: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
 
 **The amendment (T1201, MINOR, owner approval)**: VII allows Kafka and a Kubernetes cluster on the same terms as
 Redis, RabbitMQ and WebSocket (a real job, its own spec, decision 003's rules); the event log is a permitted

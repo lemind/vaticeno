@@ -297,5 +297,6 @@ Fastify (server-rendered pages; one browser script, for the wallet) · node-cron
 the feed's on systemd timers).
 Python 3.12 · FastAPI + Jinja2 (the status page) · ONNX Runtime on Cloud Run (the verifier; trained
 with PyTorch and Transformers on Colab). Solidity + Foundry on Base and Arbitrum One, Tron's solc and tronpy for Tron (the escrows,
-[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis, RabbitMQ and WebSocket, allowed
-without a measured trigger since 2026-12-02 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md)).
+[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis, RabbitMQ, WebSocket, Kafka and a
+Kubernetes cluster, allowed without a measured trigger since 2026-12-02 and 2026-12-08 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md),
+[decision 011](docs/decisions/011-capacity-and-scaling.md)).
