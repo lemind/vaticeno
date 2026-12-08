@@ -46,7 +46,8 @@ export const DB_EVENT_FACTS = {
     from: z.enum(OUTCOMES),
     to: z.enum(OUTCOMES),
     decidedBy: z.enum(DECIDED_BY),
-    reasonCode: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    // Null only for a backfilled correction written before 0032 gave every correction its code.
+    reasonCode: z.union([z.literal(1), z.literal(2), z.literal(3)]).nullable(),
     backfilled,
   }),
 } as const;

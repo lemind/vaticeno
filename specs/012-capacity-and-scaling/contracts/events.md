@@ -32,7 +32,7 @@ rebuilt over it.
 | `claim.recorded` | `slug`, `authorXUserId`, `deadlineAt` (null when none), `sourceKind` (the claim's resolution method, `price_feed`/`model`; null when none) |
 | `claim.locked` | `slug`, `lockedAt` |
 | `claim.judged` | `slug`, `authorXUserId`, `outcome` (`hit`/`miss`/`void`), `decidedBy`, `voidReason?` |
-| `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3) |
+| `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3; null only on a backfilled correction older than 0032) |
 | `stake.*` | `network`, `contract`, `stakeId`, `state`, `outcome?`, `settledAt?`, `observedBlock`, `derived` (true when inferred from a later state) |
 
 Ids and enums only: no post text, no reason prose, no handles (a handle is a display cache, INIT_SPEC §3). Any
