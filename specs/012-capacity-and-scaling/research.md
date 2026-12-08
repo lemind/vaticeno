@@ -156,8 +156,13 @@ every row on 2026-12-08 (T1202).
 - **Decision**: read the finalized block's number once per pass and pin every EVM call to it; on Tron read
   through the solidity node and fetch the solidified block after the reads.
 - **Why it may fail**: Base and Arbitrum finalize about 15–40 minutes behind the head; non-archive nodes often
-  keep state for only the last ~128 blocks, and Arbitrum's blocks are a quarter second. Whether the public
-  endpoints serve the finalized block's state is **UNRECONCILED** until T1211g measures it.
+  keep state for only the last ~128 blocks, and Arbitrum's blocks are a quarter second.
+- **Measured 2026-12-08 (T1211g)**: every configured endpoint serves it. `eth_call` (a token's `totalSupply`)
+  at the finalized block and at 2,000 blocks before it answered on `mainnet.base.org` (finalized 6,014 blocks
+  behind the head), `arb1.arbitrum.io/rpc` (4,386 behind), `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`
+  and `sepolia-rollup.arbitrum.io/rpc`. On Tron, `walletsolidity/triggerconstantcontract` answered on
+  `api.trongrid.io` and `nile.trongrid.io`, their solidified block 19 behind the head. One measurement: a provider
+  may change its pruning, which the step reports as `events.state_unavailable`.
 - **If they do not**: the events step stops for the pass and says so; settlement is untouched. The fix is an
   endpoint that keeps that much state, a paid choice left to the owner. Reading `latest` instead was rejected: a
   reorganisation could record a state that never became final.

@@ -83,7 +83,7 @@ UPDATE` on it with its RLS policies.
 **Reading at the finalized block.** EVM: the finalized block's number is read once per pass, and every stake is
 read with `block_identifier` = that number, so all reads describe one block. Base and Arbitrum finalize about
 15–40 minutes behind the head, older than many non-archive nodes keep state for: whether the public endpoints
-(`mainnet.base.org`, `arb1.arbitrum.io/rpc`) serve it is UNRECONCILED until T1211g measures it. A node that cannot
+(`mainnet.base.org`, `arb1.arbitrum.io/rpc`) serve it was measured on 2026-12-08: they do (research R13). A node that cannot
 ("missing trie node", "historical state unavailable") ends the step for the pass with one log line
 (`events.state_unavailable`); events are delayed, never written from an unfinalized block. Tron: the stake is read
 through the solidity node (`walletsolidity/triggerconstantcontract`), and the solidified block is fetched after
