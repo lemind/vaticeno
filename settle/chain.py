@@ -108,6 +108,16 @@ class Stake:
     outcome: str = "none"  # the verdict the chain holds: none, hit, miss or void
 
 
+@dataclass(frozen=True)
+class Observation:
+    """The chain events step's reads (spec 012), all at one block."""
+    block_number: int
+    block_hash: str
+    block_time: int
+    stakes: dict[int, Stake]
+    listed: dict[bytes, list[int]]  # claim hash → its stake ids
+
+
 class Escrow:
     def __init__(self, w3: Web3, address: str, chain_id: int, account: LocalAccount, version: int = 1,
                  network: str | None = None):
@@ -167,10 +177,18 @@ class Escrow:
     def stakes_of(self, hash_: bytes) -> list[Stake]:
         return [self.stake(int(i)) for i in self.contract.functions.stakesOf(hash_).call()]
 
-    def stake(self, stake_id: int) -> Stake:
-        row = self.contract.functions.stakes(stake_id).call()
-        return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+    def stake(self, stake_id: int, block: int | str = "latest") -> Stake:
+        return _stake(stake_id, self.contract.functions.stakes(stake_id).call(block_identifier=block))
+
+    def observe(self, stake_ids: list[int], hashes: list[bytes]):
+        """Stakes and claims' stake lists, all read at the finalized block (spec 012 R13): a state a reorganisation
+        could take back is never recorded. A node that no longer keeps that block's state raises."""
+        block = self.w3.eth.get_block("finalized")
+        number = int(block["number"])
+        listed = {h: [int(i) for i in self.contract.functions.stakesOf(h).call(block_identifier=number)]
+                  for h in hashes}
+        stakes = {i: self.stake(i, number) for i in stake_ids}
+        return Observation(number, "0x" + bytes(block["hash"]).hex(), int(block["timestamp"]), stakes, listed)
 
     def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
         """Void one settled stake inside its hold, refunding both sides (spec 011). Asked first and sent only if the
@@ -261,3 +279,9 @@ class Escrow:
         # HACK(base-sepolia-rpc): OBSERVED 2026-10-19 in the end-to-end run: the public RPC is several nodes and
         # one may answer a block behind. REVISIT: if the worker moves to a single dedicated RPC node.
         return max(self._next_nonce, self.w3.eth.get_transaction_count(self.account.address, "pending"))
+
+
+def _stake(stake_id: int, row) -> Stake:
+    """The `stakes(id)` getter's tuple, the same on EVM and Tron."""
+    return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
+                 offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])

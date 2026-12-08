@@ -550,6 +550,8 @@ export const settlementOutbox = pgTable(
     // Any stake on the claim matched, read from the chain by the worker once the deadline passed (0026):
     // null until then. Node pays for a second read of the verdict only when it is true.
     matched: boolean('matched'),
+    // The claim's stake list read in full at a finalized block past its deadline (spec 012, drizzle/0033).
+    stakesListedAt: utc('stakes_listed_at'),
   },
   (t) => [
     check(

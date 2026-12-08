@@ -31,6 +31,7 @@ from web3.exceptions import Web3Exception
 
 from settle.alerts import Alerts
 from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, Stake, claim_hash, correction_ref, evidence_ref
+from settle.events import observe_stakes
 from settle.health import record_health
 from settle.tron import TRON_CHAIN_IDS, TRX_USD, TronEscrow
 
@@ -54,6 +55,7 @@ class Run:
     retrying: int = 0
     finished: int = 0
     voided: int = 0
+    events: int = 0
     tx_references: list[str] = field(default_factory=list)
 
 
@@ -75,6 +77,11 @@ def run_once(conn: psycopg.Connection, escrow: Escrow, now: datetime, sign: bool
         log.exception("settle.void_step_failed network=%s", escrow.network)
         if alerts:
             alerts.raise_once("void_step_failed", escrow.network, repr(error))
+    # Chain events only record (spec 012): any failure in them leaves payouts, refunds and expiries untouched.
+    try:
+        run.events = observe_stakes(conn, escrow)
+    except Exception:  # noqa: BLE001 — logged; the next pass observes again
+        log.exception("events.step_failed network=%s", escrow.network)
     finish_stakes(conn, escrow, run)
     return run
 

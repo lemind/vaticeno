@@ -125,6 +125,9 @@ CREATE TABLE "stake_watch" (
 --> statement-breakpoint
 CREATE INDEX "stake_watch_due_idx" ON "stake_watch" ("last_read_at" NULLS FIRST) WHERE "done_at" IS NULL;
 --> statement-breakpoint
+-- Set once a claim's stake list was read at a finalized block past its deadline: no stake can be added after it.
+ALTER TABLE "settlement_outbox" ADD COLUMN "stakes_listed_at" timestamptz;--> statement-breakpoint
+GRANT UPDATE ("stakes_listed_at") ON "settlement_outbox" TO settle_rw;--> statement-breakpoint
 ALTER TABLE "events" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "event_deliveries" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "event_pending" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -179,6 +182,8 @@ CREATE POLICY "stats_v1_daily_stats_rw_all" ON "stats_v1_daily" FOR ALL TO stats
 -- Down: DROP POLICY on stats_v1_daily, stats_v1_author, processed_events (three), corrections, resolutions, claims and
 -- events for stats_rw; REVOKE ALL ON every table above FROM stats_rw; REVOKE USAGE ON SCHEMA public FROM stats_rw;
 -- DROP ROLE stats_rw;
+-- REVOKE UPDATE ("stakes_listed_at") ON "settlement_outbox" FROM settle_rw;
+-- ALTER TABLE "settlement_outbox" DROP COLUMN "stakes_listed_at";
 -- DROP POLICY claims_settle_rw_update ON "claims"; REVOKE UPDATE ("event_seq") ON "claims" FROM settle_rw;
 -- DROP TABLE "stake_watch", "stats_v1_daily", "stats_v1_author", "task_attempts", "processed_events",
 --   "event_pending", "event_deliveries", "events";

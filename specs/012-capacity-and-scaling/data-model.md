@@ -63,7 +63,10 @@ sends months after the hold is still observed. A stake with an end state is neve
 **Bounded and fair**: the watch list is a table, `stake_watch` (`network`, `contract`, `stake_id` primary key;
 `claim_id`; `last_read_at timestamptz`, null until first read; `done_at timestamptz`, set at the end state). Each
 pass reads at most `EVENTS_STAKES_PER_PASS` (default 200) unfinished stakes, never-read first, then the longest
-unread, and stamps `last_read_at`. Progress survives restarts, every stake is read again within
+unread, and stamps `last_read_at`. New stakes are found by reading each claim's `stakesOf` at the same finalized
+block until that block is an hour past the claim's deadline (no stake can be opened after it); then
+`settlement_outbox.stakes_listed_at` is set and the claim's list is never read again. So a stake that existed
+before 0033 is found once too. Progress survives restarts, every stake is read again within
 ⌈unfinished ÷ 200⌉ passes, and none starves however long the list grows. `settle_rw` gets `SELECT, INSERT,
 UPDATE` on it with its RLS policies.
 
