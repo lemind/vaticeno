@@ -2,6 +2,7 @@
 // migrations (drizzle/0001_triggers.sql, drizzle/0002_rls.sql); the database is the authority.
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -11,6 +12,7 @@ import {
   numeric,
   pgTable,
   pgView,
+  primaryKey,
   real,
   smallint,
   text,
@@ -147,6 +149,10 @@ export const claims = pgTable(
     // Set with verdictReplyAt when the verdict is deliberately not posted (ADR 014): the audit does not count it owed.
     verdictWithheld: text('verdict_withheld', { enum: ['stopped'] }),
     createdAt: utc('created_at').notNull().defaultNow(),
+    // Spec 012 (drizzle/0033): raised with each event written for the claim, under the row lock that orders them.
+    eventSeq: integer('event_seq').notNull().default(0),
+    // Raised on every update by the `claims_row_version` trigger, whoever writes: the claim page's cache key.
+    rowVersion: bigint('row_version', { mode: 'number' }).notNull().default(0),
   },
   (t) => [
     check('claims_status_check', oneOf(t.status, CLAIM_STATUSES)),
@@ -705,4 +711,175 @@ export const stakeVoids = pgTable(
     finishedAt: utc('finished_at'),
   },
   (t) => [unique('stake_voids_stake_unique').on(t.network, t.escrow, t.stakeId)],
+);
+
+// Spec 012 (drizzle/0033, data-model.md): every fact once, in Postgres first; the publisher sends it on.
+export const EVENT_TYPES = [
+  'claim.recorded',
+  'claim.locked',
+  'claim.judged',
+  'claim.corrected',
+  'stake.matched',
+  'stake.settled',
+  'stake.paid',
+  'stake.voided',
+  'stake.refunded',
+  'stake.expired',
+] as const;
+export const BROKERS = ['kafka', 'rabbitmq'] as const;
+
+// The origin CHECK (db events carry no chain columns, chain events all of them) lives in the migration.
+export const events = pgTable(
+  'events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => claims.id),
+    seq: integer('seq').notNull(),
+    type: text('type', { enum: EVENT_TYPES }).notNull(),
+    origin: text('origin', { enum: ['db', 'chain'] }).notNull(),
+    schemaVersion: smallint('schema_version').notNull().default(1),
+    facts: jsonb('facts').notNull(),
+    occurredAt: utc('occurred_at'),
+    observedAt: utc('observed_at').notNull().defaultNow(),
+    network: text('network'),
+    contract: text('contract'),
+    stakeId: numeric('stake_id', { precision: 78, scale: 0 }),
+    observedBlockNumber: bigint('observed_block_number', { mode: 'number' }),
+    observedBlockHash: text('observed_block_hash'),
+  },
+  (t) => [
+    unique('events_pos_unique').on(t.pos),
+    unique('events_claim_seq_unique').on(t.claimId, t.seq),
+    check('events_seq_check', sql`${t.seq} >= 1`),
+    check('events_type_check', oneOf(t.type, EVENT_TYPES)),
+    uniqueIndex('events_chain_state_unique')
+      .on(t.network, t.contract, t.stakeId, t.type)
+      .where(sql`${t.origin} = 'chain'`),
+  ],
+);
+
+export const eventDeliveries = pgTable(
+  'event_deliveries',
+  {
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id),
+    broker: text('broker', { enum: BROKERS }).notNull(),
+    status: text('status', { enum: ['delivered', 'not_applicable'] }).notNull(),
+    deliveredAt: utc('delivered_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'event_deliveries_pkey', columns: [t.eventId, t.broker] }),
+    check('event_deliveries_broker_check', oneOf(t.broker, BROKERS)),
+    check(
+      'event_deliveries_status_check',
+      sql`${t.status} in ('delivered', 'not_applicable')`,
+    ),
+  ],
+);
+
+// What each broker has not been sent yet; `pos` copied so the publisher reads this table alone, in order.
+export const eventPending = pgTable(
+  'event_pending',
+  {
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id),
+    broker: text('broker', { enum: BROKERS }).notNull(),
+    pos: bigint('pos', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'event_pending_pkey', columns: [t.broker, t.pos] }),
+    unique('event_pending_event_broker_unique').on(t.eventId, t.broker),
+    check('event_pending_broker_check', oneOf(t.broker, BROKERS)),
+  ],
+);
+
+// Each reader's ledger, written in the transaction of its effect.
+export const processedEvents = pgTable(
+  'processed_events',
+  {
+    reader: text('reader').notNull(),
+    eventId: uuid('event_id').notNull(),
+    claimId: uuid('claim_id').notNull(),
+    seq: integer('seq').notNull(),
+    outcome: text('outcome', { enum: ['applied', 'rejected'] })
+      .notNull()
+      .default('applied'),
+    processedAt: utc('processed_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'processed_events_pkey', columns: [t.reader, t.eventId] }),
+    check(
+      'processed_events_outcome_check',
+      sql`${t.outcome} in ('applied', 'rejected')`,
+    ),
+    index('processed_events_claim_seq_idx').on(t.reader, t.claimId, t.seq.desc()),
+  ],
+);
+
+// A queue task's attempts and dead letter, counted here, never by the broker (research R12).
+export const taskAttempts = pgTable(
+  'task_attempts',
+  {
+    taskId: uuid('task_id').primaryKey(),
+    queue: text('queue', { enum: ['feed.post'] }).notNull(),
+    attempts: smallint('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    deadAt: utc('dead_at'),
+  },
+  (t) => [
+    check('task_attempts_queue_check', sql`${t.queue} in ('feed.post')`),
+    check('task_attempts_attempts_check', sql`${t.attempts} >= 0`),
+  ],
+);
+
+export const statsV1Author = pgTable('stats_v1_author', {
+  authorXUserId: text('author_x_user_id').primaryKey(),
+  hits: integer('hits').notNull().default(0),
+  misses: integer('misses').notNull().default(0),
+  voids: integer('voids').notNull().default(0),
+  corrected: integer('corrected').notNull().default(0),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+});
+
+export const statsV1Daily = pgTable('stats_v1_daily', {
+  day: date('day').primaryKey(),
+  recorded: integer('recorded').notNull().default(0),
+  judged: integer('judged').notNull().default(0),
+  corrected: integer('corrected').notNull().default(0),
+  stakesMatched: integer('stakes_matched').notNull().default(0),
+  stakesSettled: integer('stakes_settled').notNull().default(0),
+  stakesPaid: integer('stakes_paid').notNull().default(0),
+  stakesVoided: integer('stakes_voided').notNull().default(0),
+  stakesRefunded: integer('stakes_refunded').notNull().default(0),
+  stakesExpired: integer('stakes_expired').notNull().default(0),
+});
+
+// The settlement worker's watch list: bounded, fair batches, least recently read first (FR-1203).
+export const stakeWatch = pgTable(
+  'stake_watch',
+  {
+    network: text('network').notNull(),
+    contract: text('contract').notNull(),
+    stakeId: numeric('stake_id', { precision: 78, scale: 0 }).notNull(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => claims.id),
+    lastReadAt: utc('last_read_at'),
+    doneAt: utc('done_at'),
+  },
+  (t) => [
+    primaryKey({
+      name: 'stake_watch_pkey',
+      columns: [t.network, t.contract, t.stakeId],
+    }),
+    check('stake_watch_contract_check', sql`${t.contract} = lower(${t.contract})`),
+    index('stake_watch_due_idx')
+      .on(t.lastReadAt.asc().nullsFirst())
+      .where(sql`${t.doneAt} is null`),
+  ],
 );

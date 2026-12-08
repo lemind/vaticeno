@@ -232,6 +232,13 @@
       "when": 1792821600000,
       "tag": "0032_corrected_settlements",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1792908000000,
+      "tag": "0033_events",
+      "breakpoints": true
     }
   ]
 }

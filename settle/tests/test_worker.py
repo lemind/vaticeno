@@ -165,8 +165,9 @@ def db():
         owner = psycopg.connect(url, autocommit=True, connect_timeout=3)
     except psycopg.Error:
         _require("the local database is not running")
-    owner.execute("""truncate stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources, cost_events,
-        recheck_findings, wager_replies,
+    owner.execute("""truncate stake_watch, stats_v1_daily, stats_v1_author, task_attempts, processed_events,
+        event_pending, event_deliveries, events, stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources,
+        cost_events, recheck_findings, wager_replies,
         verifier_shadow, outcome_confirmations, settlement_outbox, corrections, resolutions, evidences, positions,
         claims""")
     owner.execute("delete from job_state where job like 'settle-%%'")
