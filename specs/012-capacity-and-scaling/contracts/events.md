@@ -29,7 +29,7 @@ rebuilt over it.
 
 | Type | Facts |
 |---|---|
-| `claim.recorded` | `slug`, `authorXUserId`, `deadlineAt`, `sourceKind` |
+| `claim.recorded` | `slug`, `authorXUserId`, `deadlineAt` (null when none), `sourceKind` (the claim's resolution method, `price_feed`/`model`; null when none) |
 | `claim.locked` | `slug`, `lockedAt` |
 | `claim.judged` | `slug`, `authorXUserId`, `outcome` (`hit`/`miss`/`void`), `decidedBy`, `voidReason?` |
 | `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3) |

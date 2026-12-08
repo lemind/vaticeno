@@ -1,0 +1,94 @@
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import type { Db } from '../db/client.js';
+import {
+  BROKERS,
+  claims,
+  DECIDED_BY,
+  eventPending,
+  events,
+  OUTCOMES,
+  RESOLUTION_METHODS,
+  VOID_REASONS,
+} from '../db/schema.js';
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+// Facts per type (specs/012-capacity-and-scaling/contracts/events.md, schema version 1): ids and enums only, never
+// post text. Strict, so a field nobody declared cannot slip in.
+const slug = z.string().min(1);
+// X user ids are numeric; seeds and fixtures use their own markers, so only the shape of an id is checked.
+const xUserId = z.string().regex(/^[\w-]{1,64}$/);
+const backfilled = z.literal(true).optional();
+const iso = z.iso.datetime({ offset: true });
+
+export const DB_EVENT_FACTS = {
+  'claim.recorded': z.strictObject({
+    slug,
+    authorXUserId: xUserId,
+    deadlineAt: iso.nullable(),
+    // The claim's resolution method; null while the claim has none (needs info, rejected).
+    sourceKind: z.enum(RESOLUTION_METHODS).nullable(),
+    backfilled,
+  }),
+  'claim.locked': z.strictObject({ slug, lockedAt: iso, backfilled }),
+  'claim.judged': z.strictObject({
+    slug,
+    authorXUserId: xUserId,
+    outcome: z.enum(OUTCOMES),
+    decidedBy: z.enum(DECIDED_BY),
+    voidReason: z.enum(VOID_REASONS).optional(),
+    backfilled,
+  }),
+  'claim.corrected': z.strictObject({
+    slug,
+    authorXUserId: xUserId,
+    from: z.enum(OUTCOMES),
+    to: z.enum(OUTCOMES),
+    decidedBy: z.enum(DECIDED_BY),
+    reasonCode: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    backfilled,
+  }),
+} as const;
+
+export type DbEventType = keyof typeof DB_EVENT_FACTS;
+export type DbEventFacts<T extends DbEventType> = z.input<
+  (typeof DB_EVENT_FACTS)[T]
+>;
+
+// One fact about a claim, in the transaction that made the change (spec 012 FR-1201). Raising `event_seq` takes the
+// claim's row lock, so two writers on one claim get consecutive numbers in commit order; both brokers' pending rows
+// go in with it, and a rollback leaves nothing behind.
+export async function recordEvent<T extends DbEventType>(
+  tx: Tx,
+  claimId: string,
+  type: T,
+  facts: DbEventFacts<T>,
+  occurredAt: Date,
+): Promise<{ id: string; seq: number; pos: number }> {
+  const parsed = DB_EVENT_FACTS[type].parse(facts);
+  const [claim] = await tx
+    .update(claims)
+    .set({ eventSeq: sql`${claims.eventSeq} + 1` })
+    .where(eq(claims.id, claimId))
+    .returning({ seq: claims.eventSeq });
+  if (!claim) throw new Error(`recordEvent: no claim ${claimId}`);
+  const [event] = await tx
+    .insert(events)
+    .values({
+      claimId,
+      seq: claim.seq,
+      type,
+      origin: 'db',
+      schemaVersion: 1,
+      facts: parsed,
+      occurredAt,
+    })
+    .returning({ id: events.id, pos: events.pos });
+  await tx
+    .insert(eventPending)
+    .values(
+      BROKERS.map((broker) => ({ eventId: event!.id, broker, pos: event!.pos })),
+    );
+  return { id: event!.id, seq: claim.seq, pos: event!.pos };
+}
