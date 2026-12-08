@@ -53,10 +53,29 @@ Not on the server: the database (Supabase), the verifier (Cloud Run, `verifier/s
 |------|------|
 | `/opt/vaticeno/.env` | the bot's keys: X, models, database, Sentry, wager networks |
 | `/opt/vaticeno/.env.status` | the status page's read-only database login (`deploy/status-role.md`) |
-| `/opt/vaticeno/.state/` | the X login, rotated on every refresh; the verifier's account key; the mention cursor |
+| `/opt/vaticeno/.state/` | the verifier's account key; a copy of the bot's memory and X login, kept for a rollback |
 | `/etc/vaticeno-settle/` | each settlement worker's env file and oracle key |
 
 `deploy/move.sh` copies all four from the old server to the new one.
+
+## The bot's memory in the database (spec 012)
+
+The mention cursor, the mentions answered, failing or waiting, who said STOP, and the X login live in Postgres. The
+login is encrypted with `X_TOKEN_KEY`, which is kept only in `.env`. Without that key the database holds no usable
+login, so keep the key out of database backups. The files in `.state/` are still written after every change, so a
+rollback to an older release needs no step.
+
+The first deploy of this release, once:
+
+1. Add `X_TOKEN_KEY` to `/opt/vaticeno/.env`, as 32 random bytes in base64 (`openssl rand -base64 32`).
+2. Deploy. Until step 3 the bot answers nothing and logs "run `npm run state:import`". No mention is lost: the
+   cursor does not move.
+3. `sudo -u vaticeno npm run state:import` in `/opt/vaticeno`. It copies both files into the tables. A second
+   run refuses.
+4. Restart the bot. The next poll picks up where the files left off.
+
+Going forward again after a rollback: the files are then the newer copy, so run
+`sudo -u vaticeno npm run state:import -- --replace` before restarting.
 
 ## Moving to a new server
 

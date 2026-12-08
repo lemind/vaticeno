@@ -1,8 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
-import { xApiBase } from '../config.js';
+import { loadCoreConfig, xApiBase } from '../config.js';
+import { type Db, getDb } from '../db/client.js';
+import { xToken } from '../db/schema.js';
 
 // OAuth 2.0 Authorization Code + PKCE, confidential client (INIT_SPEC §2: user context for writes).
 const AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
@@ -107,9 +115,76 @@ export function exchangeCodeForToken(
   });
 }
 
+// The login lives in the `x_token` row, sealed with X_TOKEN_KEY (spec 012 FR-1225); the file is the rollback
+// mirror, written after every save as before (data-model.md, "The bot's memory").
+export type TokenStore = { db?: Db; key?: Buffer; path?: string };
+
+const KEY_ID = 1; // the only key so far; a rotation adds a second id beside it
+const AAD = Buffer.from('vaticeno x_token 1');
+
+export type SealedToken = {
+  ciphertext: Buffer;
+  iv: Buffer;
+  authTag: Buffer;
+  keyId: number;
+};
+
+export function sealToken(token: StoredToken, key: Buffer): SealedToken {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(AAD);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(token), 'utf8'),
+    cipher.final(),
+  ]);
+  return { ciphertext, iv, authTag: cipher.getAuthTag(), keyId: KEY_ID };
+}
+
+export function openToken(sealed: SealedToken, key: Buffer): StoredToken {
+  if (sealed.keyId !== KEY_ID)
+    throw new Error(`x_token is sealed with key ${sealed.keyId}, not ${KEY_ID}`);
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, sealed.iv)
+      .setAAD(AAD)
+      .setAuthTag(sealed.authTag);
+    const plain = Buffer.concat([
+      decipher.update(sealed.ciphertext),
+      decipher.final(),
+    ]);
+    return StoredTokenSchema.parse(JSON.parse(plain.toString('utf8')));
+  } catch (error) {
+    throw new Error('x_token does not open with X_TOKEN_KEY: wrong key?', {
+      cause: error,
+    });
+  }
+}
+
+function tokenKey(store: TokenStore): Buffer {
+  if (store.key) return store.key;
+  const key = loadCoreConfig().X_TOKEN_KEY;
+  if (!key) throw new Error('X_TOKEN_KEY is not set: the X login cannot be read');
+  return Buffer.from(key, 'base64');
+}
+
 export async function saveToken(
   token: StoredToken,
-  path = OAUTH_TOKEN_PATH,
+  store: TokenStore = {},
+): Promise<void> {
+  const sealed = sealToken(token, tokenKey(store));
+  const row = {
+    ...sealed,
+    expiresAt: new Date(token.expires_at),
+    updatedAt: new Date(),
+  };
+  await (store.db ?? getDb())
+    .insert(xToken)
+    .values({ id: 1, ...row })
+    .onConflictDoUpdate({ target: xToken.id, set: row });
+  await writeTokenFile(token, store.path ?? OAUTH_TOKEN_PATH);
+}
+
+export async function writeTokenFile(
+  token: StoredToken,
+  path: string,
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmpPath = `${path}.tmp`;
@@ -117,51 +192,83 @@ export async function saveToken(
   await rename(tmpPath, path);
 }
 
-async function loadToken(path = OAUTH_TOKEN_PATH): Promise<StoredToken> {
+// The file as the release before spec 012 reads it; null when there is none.
+export async function readTokenFile(path: string): Promise<StoredToken | null> {
   try {
     return StoredTokenSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error(
-        `No OAuth token at ${path}. Run \`npm run poc:auth\` signed in as the bot.`,
-      );
-    }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 }
 
-// What the saved login allows. An old token without a recorded scope allows nothing extra.
-export async function tokenScopes(path = OAUTH_TOKEN_PATH): Promise<string[]> {
-  return (await loadToken(path)).scope?.split(' ').filter(Boolean) ?? [];
+async function loadToken(store: TokenStore): Promise<StoredToken> {
+  const key = tokenKey(store);
+  const [row] = await (store.db ?? getDb())
+    .select()
+    .from(xToken)
+    .where(eq(xToken.id, 1));
+  if (row) return openToken(row, key);
+  const path = store.path ?? OAUTH_TOKEN_PATH;
+  if (await readTokenFile(path))
+    throw new Error(
+      `the X login is still only in ${path}: run \`npm run state:import\` (docs/server.md)`,
+    );
+  throw new Error('No X login saved. Run `npm run poc:auth` signed in as the bot.');
 }
 
-// Serializes refreshes across every process that shares the token file (ADR 014).
+// What the saved login allows. An old token without a recorded scope allows nothing extra.
+export async function tokenScopes(store: TokenStore = {}): Promise<string[]> {
+  return (await loadToken(store)).scope?.split(' ').filter(Boolean) ?? [];
+}
+
+// Serializes refreshes across every process that shares the token (ADR 014).
 export type RefreshLock = <T>(refresh: () => Promise<T>) => Promise<T>;
 
 // Refresh tokens rotate on every use, so the new pair is saved before it is returned.
 // `forceRefresh`: the stored expiry can be wrong (e.g. a console-issued token), so a 401 forces one.
 // `lock`: the service, the feed timers and the CLIs share one rotating token; one refresh at a time, and a process
-// that waited uses the token the other one got instead of spending the old refresh token again (ADR 014).
+// that waited uses the token the other one got instead of spending the old refresh token again (ADR 014). The row
+// is also locked while X is asked, so a process outside the advisory lock cannot spend it either.
 export async function getValidAccessToken(
   creds: OAuthClientCredentials,
   {
     forceRefresh = false,
-    path = OAUTH_TOKEN_PATH,
     lock = (refresh) => refresh(),
-  }: { forceRefresh?: boolean; path?: string; lock?: RefreshLock } = {},
+    ...store
+  }: { forceRefresh?: boolean; lock?: RefreshLock } & TokenStore = {},
 ): Promise<string> {
-  const seen = await loadToken(path);
+  const seen = await loadToken(store);
   if (!forceRefresh && Date.parse(seen.expires_at) - Date.now() > REFRESH_MARGIN_MS)
     return seen.access_token;
 
+  const key = tokenKey(store);
   return lock(async () => {
-    const token = await loadToken(path); // read again: another process may have refreshed while we waited
-    if (token.access_token !== seen.access_token) return token.access_token;
-    const refreshed = await requestToken(creds, {
-      grant_type: 'refresh_token',
-      refresh_token: token.refresh_token,
+    const refreshed = await (store.db ?? getDb()).transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(xToken)
+        .where(eq(xToken.id, 1))
+        .for('update');
+      if (!row) throw new Error('No X login saved. Run `npm run poc:auth`.');
+      const token = openToken(row, key); // read again: another process may have refreshed while we waited
+      if (token.access_token !== seen.access_token) return { token, fresh: false };
+      const next = await requestToken(creds, {
+        grant_type: 'refresh_token',
+        refresh_token: token.refresh_token,
+      });
+      const sealed = {
+        ...sealToken(next, key),
+        expiresAt: new Date(next.expires_at),
+      };
+      await tx
+        .update(xToken)
+        .set({ ...sealed, updatedAt: new Date() })
+        .where(eq(xToken.id, 1));
+      return { token: next, fresh: true };
     });
-    await saveToken(refreshed, path);
-    return refreshed.access_token;
+    if (refreshed.fresh)
+      await writeTokenFile(refreshed.token, store.path ?? OAUTH_TOKEN_PATH);
+    return refreshed.token.access_token;
   });
 }

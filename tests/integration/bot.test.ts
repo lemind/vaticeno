@@ -1218,7 +1218,7 @@ describe('failures and limits', () => {
     assert.deepEqual(await pollMentions(deps, NOW), { mentions: 1, replies: 0 });
     assert.equal(replies.length, 0);
     assert.equal(
-      (await readIngestState(deps.statePath)).mentions_since_id,
+      (await readIngestState(t.db, deps.statePath)).mentions_since_id,
       undefined,
       'the cursor did not move past it',
     );
@@ -1262,7 +1262,7 @@ describe('failures and limits', () => {
     const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
     const attempts = async (minutes: number) => {
       await pollMentions(deps, at(minutes));
-      return (await readIngestState(deps.statePath)).failing?.attempts;
+      return (await readIngestState(t.db, deps.statePath)).failing?.attempts;
     };
 
     assert.equal(await attempts(0), 1);
@@ -1274,7 +1274,7 @@ describe('failures and limits', () => {
 
     // The fifth try is the last: the mention is given up, and the cursor moves past it.
     await pollMentions(deps, at(23));
-    const state = await readIngestState(deps.statePath);
+    const state = await readIngestState(t.db, deps.statePath);
     assert.equal(state.failing, undefined);
     assert.equal(state.mentions_since_id, '97');
     assert.equal(replies.length, 0);
@@ -1297,7 +1297,10 @@ describe('failures and limits', () => {
       replies.map((r) => r.to),
       ['91'],
     );
-    assert.equal((await readIngestState(deps.statePath)).mentions_since_id, '91');
+    assert.equal(
+      (await readIngestState(t.db, deps.statePath)).mentions_since_id,
+      '91',
+    );
   });
 
   test('a mention is saved as answered before the post: a failed post is never retried', async () => {
@@ -2390,7 +2393,10 @@ describe('odds', () => {
     await pollMentions(deps, NOW);
     assert.equal(replies.length, 0);
     assert.equal(searched, false, 'no paid search on an empty read');
-    assert.equal((await readIngestState(deps.statePath)).failing?.tweet_id, '144');
+    assert.equal(
+      (await readIngestState(t.db, deps.statePath)).failing?.tweet_id,
+      '144',
+    );
   });
 
   test('a search outage is never answered: the mention waits for the next poll', async () => {
@@ -2401,7 +2407,7 @@ describe('odds', () => {
     await pollMentions(deps, NOW);
     assert.equal(replies.length, 0);
     assert.equal(
-      (await readIngestState(deps.statePath)).mentions_since_id,
+      (await readIngestState(t.db, deps.statePath)).mentions_since_id,
       undefined,
     );
   });

@@ -931,7 +931,7 @@ export async function pollMentions(
   deps: BotDeps,
   now: Date,
 ): Promise<{ mentions: number; replies: number }> {
-  const state = await readIngestState(deps.statePath);
+  const state = await readIngestState(deps.db, deps.statePath);
   const mentions = await fetchNewMentions(deps, state.mentions_since_id);
   let replies = 0;
   for (const mention of mentions) {
@@ -983,7 +983,7 @@ export async function pollMentions(
             attempts,
             next_at: inMinutes(now, MENTION_RETRY_MINUTES[attempts - 1]!),
           };
-          await writeIngestState(state, deps.statePath);
+          await writeIngestState(deps.db, state, deps.statePath);
           break; // cursor stays before this mention: retried once the pause is over
         }
         alert('mention.given_up', { tweet_id: mention.id, attempts }); // a mention that always fails must not block the rest
@@ -1024,13 +1024,13 @@ export async function pollMentions(
     state.failing = undefined;
     state.mentions_since_id = mention.id;
     state.last_successful_poll_at = now.toISOString();
-    await writeIngestState(state, deps.statePath); // persisted per mention: a crash never replays a handled one
+    await writeIngestState(deps.db, state, deps.statePath); // persisted per mention: a crash never replays a handled one
   }
   // After this poll's mentions, so a STOP fetched just now is already recorded before a waiting quote posts.
   replies += await retryPendingQuotes(deps, state, now);
   if (mentions.length === 0) {
     state.last_successful_poll_at = now.toISOString(); // a quiet poll still proves X answered
-    await writeIngestState(state, deps.statePath);
+    await writeIngestState(deps.db, state, deps.statePath);
   }
   log('info', 'mentions poll', {
     event: 'mentions.polled',
@@ -1108,7 +1108,7 @@ async function retryPendingQuotes(
     });
   }
   state.pending_quotes = waiting;
-  await writeIngestState(state, deps.statePath);
+  await writeIngestState(deps.db, state, deps.statePath);
   return replies;
 }
 
@@ -1140,7 +1140,7 @@ async function sendReply(
         ...state.reply_log,
         { author_id: mention.author_id, at: now.toISOString() },
       ];
-      await writeIngestState(state, deps.statePath);
+      await writeIngestState(deps.db, state, deps.statePath);
       return true;
     },
   });

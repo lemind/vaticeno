@@ -5,6 +5,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -883,5 +884,81 @@ export const stakeWatch = pgTable(
     index('stake_watch_due_idx')
       .on(t.lastReadAt.asc().nullsFirst())
       .where(sql`${t.doneAt} is null`),
+  ],
+);
+
+// The bot's memory (spec 012 FR-1224, data-model.md): the `.state/` files' fields, one for one. RLS on, no policies.
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+export const ingestState = pgTable(
+  'ingest_state',
+  {
+    id: smallint('id').primaryKey().default(1),
+    mentionsSinceId: text('mentions_since_id'),
+    lastSuccessfulPollAt: utc('last_successful_poll_at'),
+    failingTweetId: text('failing_tweet_id'),
+    failingAttempts: smallint('failing_attempts'),
+    failingNextAt: utc('failing_next_at'),
+    updatedAt: utc('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('ingest_state_one_row_check', sql`${t.id} = 1`),
+    check(
+      'ingest_state_failing_check',
+      sql`(${t.failingTweetId} is null) = (${t.failingAttempts} is null) and (${t.failingTweetId} is not null or ${t.failingNextAt} is null) and (${t.failingAttempts} is null or ${t.failingAttempts} >= 1)`,
+    ),
+  ],
+);
+
+export const repliedMentions = pgTable(
+  'replied_mentions',
+  {
+    tweetId: text('tweet_id').primaryKey(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+    repliedAt: utc('replied_at').notNull().defaultNow(),
+  },
+  (t) => [index('replied_mentions_pos_idx').on(t.pos)],
+);
+
+export const replyLog = pgTable('reply_log', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  authorXUserId: text('author_x_user_id').notNull(),
+  at: utc('at').notNull(),
+});
+
+export const mentionStops = pgTable('mention_stops', {
+  authorXUserId: text('author_x_user_id').primaryKey(),
+  conversationId: text('conversation_id').notNull(),
+  stoppedAt: utc('stopped_at').notNull().defaultNow(),
+});
+
+export const pendingQuotes = pgTable(
+  'pending_quotes',
+  {
+    tweetId: text('tweet_id').primaryKey(),
+    authorXUserId: text('author_x_user_id').notNull(),
+    attempts: smallint('attempts').notNull(),
+    nextAt: utc('next_at').notNull(),
+    quoteTopic: text('quote_topic'),
+    conversationId: text('conversation_id'),
+  },
+  (t) => [check('pending_quotes_attempts_check', sql`${t.attempts} >= 0`)],
+);
+
+export const xToken = pgTable(
+  'x_token',
+  {
+    id: smallint('id').primaryKey().default(1),
+    ciphertext: bytea('ciphertext').notNull(),
+    iv: bytea('iv').notNull(),
+    authTag: bytea('auth_tag').notNull(),
+    keyId: smallint('key_id').notNull(),
+    expiresAt: utc('expires_at').notNull(),
+    updatedAt: utc('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('x_token_one_row_check', sql`${t.id} = 1`),
+    check('x_token_iv_check', sql`octet_length(${t.iv}) = 12`),
+    check('x_token_auth_tag_check', sql`octet_length(${t.authTag}) = 16`),
   ],
 );

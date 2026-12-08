@@ -153,11 +153,12 @@ when `DATABASE_POOLER=transaction`, and config refuses that setting with `ENABLE
 ### The bot's memory (`src/ingest/state.ts`, `src/x/oauth.ts`)
 
 The two `.state/` files become the tables of data-model.md (`0034_bot_state.sql`). `readIngestState` and
-`writeIngestState` keep their signatures and read and write the tables in one transaction where they read and
-write the file today. `loadToken`/`saveToken` read and write the `x_token` row, sealed with AES-256-GCM
+`writeIngestState` take the database as their first argument and read and write the tables in one transaction
+where they read and write the file today, then rewrite the file as the rollback mirror. `loadToken`/`saveToken` read and write the `x_token` row, sealed with AES-256-GCM
 (`node:crypto`) under `X_TOKEN_KEY`; the refresh runs under the existing advisory lock with the row locked.
 `src/cli/state-import.ts` imports the files once. On the droplet: deploy, import, restart; the files stay as a
-backup. A root-run command can no longer take the token file away from the bot.
+backup. Until the import, a bot that finds a file but no row answers nothing and says so, rather than start
+empty. The bot no longer reads the token file, so a root-run command can no longer take its login away.
 
 ### Export (`src/web/export.ts`)
 

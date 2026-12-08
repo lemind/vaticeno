@@ -189,10 +189,17 @@ the same order of steps, so behaviour does not change.
 
 | Table | Columns | Replaces |
 |---|---|---|
-| `ingest_state` | `id smallint primary key` (CHECK `id = 1`), `mentions_since_id text`, `last_successful_poll_at timestamptz` | the cursor fields |
-| `processed_mentions` | `tweet_id text primary key`, `author_x_user_id text not null`, `state text not null` (CHECK in `replied`, `failing`, `waiting_quote`), `attempts smallint not null default 0`, `next_at timestamptz`, `conversation_id text`, `quote_topic text` (the quote topic the bot derived, as the file keeps it; never post text), `replied_at timestamptz` | `replied_tweet_ids`, `failing`, `pending_quotes`; `reply_log` becomes `count(*) where state = 'replied' and replied_at > now() - 24 h` per author |
+| `ingest_state` | `id smallint primary key` (CHECK `id = 1`), `mentions_since_id text`, `last_successful_poll_at timestamptz`, `failing_tweet_id text`, `failing_attempts smallint`, `failing_next_at timestamptz` (CHECK: the failing fields are all set or all null, `next_at` may be null as in old files), `updated_at timestamptz` | the cursor fields and `failing` |
+| `replied_mentions` | `tweet_id text primary key`, `pos bigint identity` (insertion order), `replied_at timestamptz default now()` | `replied_tweet_ids`; only ever added to, the last 1,000 read back as the file kept them |
+| `reply_log` | `id bigint identity primary key`, `author_x_user_id text not null`, `at timestamptz not null` | `reply_log` (the sent replies of the last 24 hours, for the caps) |
 | `mention_stops` | `author_x_user_id text primary key`, `conversation_id text not null`, `stopped_at timestamptz not null default now()` | `stopped_in` |
-| `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null`, `auth_tag bytea not null`, `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
+| `pending_quotes` | `tweet_id text primary key`, `author_x_user_id text not null`, `attempts smallint not null` (CHECK ≥ 0), `next_at timestamptz not null`, `quote_topic text` (the topic the bot derived; never post text), `conversation_id text` | `pending_quotes` |
+| `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null` (12 bytes), `auth_tag bytea not null` (16 bytes), `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
+
+The first draft folded the replied ids, the reply log, the failing mention and the waiting quotes into one
+`processed_mentions` table. The file does not hold what that needs (a replied id has no author, a reply-log entry
+no post id, the failing mention no author), so neither the import nor `writeIngestState` with its old signature
+could fill it. Each field therefore keeps a table of its own (decided while building T1211b, 2026-12-08).
 
 - **The token is encrypted** with AES-256-GCM from `node:crypto` (no new dependency). The key is `X_TOKEN_KEY`
   (32 bytes, base64), in the environment only, never in the database or the images; `key_id` names which key
@@ -204,6 +211,9 @@ the same order of steps, so behaviour does not change.
 - **Import once**: `npm run state:import` reads both files into empty tables and refuses when the tables already
   hold data (`--replace` overwrites them, for going forward after a rollback); after it the new code never reads
   the files.
+  Until the import, a bot that finds a file but no row refuses to start its poll ("run `npm run state:import`")
+  rather than starting empty, which would answer every mention again; with no file either, it starts empty (a
+  fresh install, a pod).
 - **Rollback stays safe: the files are kept current.** The tables are the source of truth, but while a rollback to
   a file-reading release is possible, every write of the memory also rewrites the two files, as today (atomic
   rename; the token file decrypted, mode 0600). A rollback therefore needs no step: the older bot finds files as

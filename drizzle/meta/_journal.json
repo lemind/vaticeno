@@ -239,6 +239,13 @@
       "when": 1792908000000,
       "tag": "0033_events",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1792994400000,
+      "tag": "0034_bot_state",
+      "breakpoints": true
     }
   ]
 }
