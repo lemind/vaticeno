@@ -25,7 +25,7 @@ flowchart LR
     cli["npm run … CLIs<br/>(review, recheck, queue)"]
     status["vaticeno-status<br/>Python FastAPI, status_ro"]
     settle["vaticeno-settle@&lt;market&gt;<br/>Python worker, settle_rw<br/>one per market"]
-    files[(".state/ingest.json<br/>.state/x-oauth token<br/>.state/replay")]
+    files[(".state/ backups of the bot memory<br/>.state/replay")]
   end
   pg[("Supabase Postgres<br/>claims · resolutions · evidences<br/>corrections · feed_posts · settlement_outbox …")]
   x[X API v2]
@@ -55,9 +55,9 @@ flowchart LR
 **What it shows.** One Node codebase runs as three kinds of process: the long-running service (pages and
 all claim jobs), a short-lived process per feed timer, and hand-run CLIs. Two Python processes read and
 write the same database under narrow roles. Postgres is the authority for claims, verdicts, the feed and
-settlement. Two pieces of state live outside it, in files on the droplet: the mention cursor, the
-answered-mention ids, the per-author reply log and STOP-by-conversation (`.state/ingest.json`), and the
-rotating X OAuth 2.0 token (`.state/x-oauth*.json`).
+settlement, and since spec 012 also for the bot's memory: the mention cursor, the answered-mention ids, the
+per-author reply log, STOP-by-conversation and the rotating X OAuth 2.0 token (sealed with `X_TOKEN_KEY`). The
+files in `.state/` are their rollback mirror, never read while the tables hold the memory.
 
 **Risks.**
 - The "answered once" record for mentions is a file, not a row. Its own header says it is a "POC stand-in
@@ -128,7 +128,7 @@ sequenceDiagram
   autonumber
   participant X as X API
   participant M as mentions job (1/min)
-  participant F as ingest.json
+  participant F as bot memory (Postgres)
   participant L as lifecycle/claims
   participant DB as Postgres
   participant LK as lock job (1/min)

@@ -3,6 +3,7 @@
 import { and, arrayContains, desc, eq, or, sql } from 'drizzle-orm';
 import { claims, evidences, optOuts, resolutions, xHandles } from '../db/schema.js';
 import {
+  forgetReplied,
   readIngestState,
   writeIngestState,
   type IngestState,
@@ -968,25 +969,7 @@ export async function pollMentions(
           ? { action: 'ignored_stopped', reply: null }
           : await routeMention(cachedReads(deps), mention, now);
       } catch (error) {
-        const attempts =
-          state.failing?.tweet_id === mention.id ? state.failing.attempts + 1 : 1;
-        captureError(error, {
-          event: 'mention.failed',
-          tweet_id: mention.id,
-          attempts,
-        });
-        if (attempts < MENTION_RETRY_MINUTES.length + 1) {
-          // The pause grows between tries: a model answering 503 "try again later" means later, not in
-          // sixty seconds (owner decision 2026-10-07). Five tries over ~23 min, then the mention is dropped.
-          state.failing = {
-            tweet_id: mention.id,
-            attempts,
-            next_at: inMinutes(now, MENTION_RETRY_MINUTES[attempts - 1]!),
-          };
-          await writeIngestState(deps.db, state, deps.statePath);
-          break; // cursor stays before this mention: retried once the pause is over
-        }
-        alert('mention.given_up', { tweet_id: mention.id, attempts }); // a mention that always fails must not block the rest
+        if (await retryLater(deps, state, mention, now, error)) break; // cursor stays before this mention
         routed = { action: 'given_up', reply: null };
       }
       log('info', 'mention handled', {
@@ -1017,9 +1000,15 @@ export async function pollMentions(
             slug: routed.slug ?? undefined,
           })
         : null;
-      if (replyId) replies++;
+      if (replyId && replyId !== NOT_SENT) replies++;
       else if (routed.slug && routed.discloses)
         await withholdLock(deps, routed.slug);
+      // Provably never sent (no usable login): the mention is tried again on the same ladder as a failure.
+      if (
+        replyId === NOT_SENT &&
+        (await retryLater(deps, state, mention, now, new Error('reply not sent')))
+      )
+        break;
     }
     state.failing = undefined;
     state.mentions_since_id = mention.id;
@@ -1040,11 +1029,37 @@ export async function pollMentions(
   return { mentions: mentions.length, replies };
 }
 
+// True when the mention waits for another try (the cursor stays before it); false once it is given up.
+// The pause grows between tries: a model answering 503 "try again later" means later (owner 2026-10-07).
+async function retryLater(
+  deps: BotDeps,
+  state: IngestState,
+  mention: Mention,
+  now: Date,
+  error: unknown,
+): Promise<boolean> {
+  const attempts =
+    state.failing?.tweet_id === mention.id ? state.failing.attempts + 1 : 1;
+  captureError(error, { event: 'mention.failed', tweet_id: mention.id, attempts });
+  if (attempts < MENTION_RETRY_MINUTES.length + 1) {
+    state.failing = {
+      tweet_id: mention.id,
+      attempts,
+      next_at: inMinutes(now, MENTION_RETRY_MINUTES[attempts - 1]!),
+    };
+    await writeIngestState(deps.db, state, deps.statePath);
+    return true;
+  }
+  alert('mention.given_up', { tweet_id: mention.id, attempts }); // one that always fails must not block the rest
+  return false;
+}
+
 async function retryPendingQuotes(
   deps: BotDeps,
   state: IngestState,
   now: Date,
 ): Promise<number> {
+  if (state.pending_quotes.length === 0) return 0; // nothing waits: nothing to save
   let replies = 0;
   const waiting: IngestState['pending_quotes'] = [];
   for (const pending of state.pending_quotes) {
@@ -1079,22 +1094,23 @@ async function retryPendingQuotes(
     // The topic was decided when the request came in: a retry re-reads Wikiquote, never X or the model.
     const quote = await quoteReply(deps, pending.topic);
     if (quote) {
-      if (
-        await sendReply(
-          deps,
-          state,
-          {
-            id: pending.tweet_id,
-            author_id: pending.author_id,
-            text: '',
-            conversation_id: pending.conversation_id,
-          },
-          quote,
-          now,
-        )
-      )
-        replies++;
-      continue;
+      const sent = await sendReply(
+        deps,
+        state,
+        {
+          id: pending.tweet_id,
+          author_id: pending.author_id,
+          text: '',
+          conversation_id: pending.conversation_id,
+        },
+        quote,
+        now,
+      );
+      if (sent !== NOT_SENT) {
+        if (sent) replies++;
+        continue;
+      }
+      // never sent: counted as a failed try below, like a quote that could not be fetched
     }
     const attempts = pending.attempts + 1;
     if (attempts >= QUOTE_RETRY_MINUTES.length) {
@@ -1115,8 +1131,10 @@ async function retryPendingQuotes(
 const inMinutes = (now: Date, minutes: number) =>
   new Date(now.getTime() + minutes * 60_000).toISOString();
 
-// The posted reply's id, or null when nothing was posted. The mention is saved as answered BEFORE the post:
-// a crash mid-post never replays it, and a failed post is never retried (INIT_SPEC §6.7).
+const NOT_SENT = Symbol('not sent');
+
+// The posted reply's id, null when nothing was posted, NOT_SENT when it provably never left (the mark is undone).
+// The mention is saved as answered BEFORE the post: a crash mid-post never replays it (INIT_SPEC §6.7).
 async function sendReply(
   deps: BotDeps,
   state: IngestState,
@@ -1124,7 +1142,7 @@ async function sendReply(
   text: string,
   now: Date,
   opts: { onNotSent?: () => Promise<void>; slug?: string } = {},
-): Promise<string | null> {
+): Promise<string | null | typeof NOT_SENT> {
   const outcome = await postInThread(deps, {
     inReplyTo: mention.id,
     text,
@@ -1154,8 +1172,14 @@ async function sendReply(
     return outcome.posted;
   }
   // The claim's lock is withheld by the caller, so nothing locks unseen; what routing recorded is undone.
-  if ('notSent' in outcome) await opts.onNotSent?.();
-  return null;
+  if (!('notSent' in outcome)) return null;
+  await opts.onNotSent?.();
+  const at = now.toISOString();
+  state.reply_log = state.reply_log.filter(
+    (e) => !(e.author_id === mention.author_id && e.at === at),
+  );
+  await forgetReplied(deps.db, state, mention.id, deps.statePath);
+  return NOT_SENT;
 }
 
 // The 15 minutes cannot start before the author can read the contract (INIT_SPEC §4, §6.6): a draft with

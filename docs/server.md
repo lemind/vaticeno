@@ -65,17 +65,24 @@ login is encrypted with `X_TOKEN_KEY`, which is kept only in `.env`. Without tha
 login, so keep the key out of database backups. The files in `.state/` are still written after every change, so a
 rollback to an older release needs no step.
 
+The backup files never stop the bot: a failed write raises a `state.mirror_failed` or `x_token.mirror_failed`
+alert and the bot carries on from the database.
+
 The first deploy of this release, once:
 
 1. Add `X_TOKEN_KEY` to `/opt/vaticeno/.env`, as 32 random bytes in base64 (`openssl rand -base64 32`).
-2. Deploy. Until step 3 the bot answers nothing and logs "run `npm run state:import`". No mention is lost: the
+2. Apply migration 0034 (`0034_bot_state.sql`) with the usual migration command, before the deploy.
+3. Deploy. Until step 4 the bot answers nothing and logs "run `npm run state:import`". No mention is lost: the
    cursor does not move.
-3. `sudo -u vaticeno npm run state:import` in `/opt/vaticeno`. It copies both files into the tables. A second
-   run refuses.
-4. Restart the bot. The next poll picks up where the files left off.
+4. `sudo -u vaticeno npm run state:import` in `/opt/vaticeno`. It copies each file into empty tables; a second
+   run keeps what the tables hold and says `kept`. The next poll picks up where the files left off.
 
-Going forward again after a rollback: the files are then the newer copy, so run
-`sudo -u vaticeno npm run state:import -- --replace` before restarting.
+Going forward again after a rollback: the older release wrote only the files, so the bot finds them newer than
+the database and answers nothing, logging "run `npm run state:import -- --replace`". Run exactly that, as
+`sudo -u vaticeno`; a missing file leaves its part of the database as it is.
+
+Signing in again (`npm run poc:auth`) writes the database row, so it needs `X_TOKEN_KEY` and the database; a
+token written by hand into `.state/x-oauth.json` reaches the bot only through `state:import -- --replace`.
 
 ## Moving to a new server
 

@@ -44,7 +44,8 @@ model-decided) proven on seeded claims, public pages. Where INIT_SPEC (v1.1.1) i
 - **Checkable by construction** (constitution II): any topic, but every contract names criterion, deadline, source and how "no" is shown. Evidence from several sources must pass code gates; one resolution per claim (agree / LLM arbiter / human review flag). No evidence = VOID, never MISS.
 - **Outage ≠ verdict**: source down → retry next run, no void, no `undecided_count` bump (§6.7).
 - **One reply per inbound interaction**; never a standalone `@mention` post (§6.1, §6.5).
-- **A mention is answered once** (§6.1): the cursor and answered ids live in `.state/ingest.json` (atomic rename),
+- **A mention is answered once** (§6.1): the cursor and answered ids live in Postgres (`ingest_state`,
+  `replied_mentions`; spec 012), `.state/ingest.json` kept as their rollback mirror,
   a claim is unique per source post in Postgres, one job run at a time under an advisory lock. INIT_SPEC's
   `worker_token` lease table was never built; keep this list true to the code.
 - **Never retry a post after a failed existence check** — that is how duplicates happen (§6.7).

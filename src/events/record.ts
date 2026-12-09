@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Db } from '../db/client.js';
+import type { Db, Tx } from '../db/client.js';
 import {
   BROKERS,
   claims,
@@ -11,8 +11,6 @@ import {
   RESOLUTION_METHODS,
   VOID_REASONS,
 } from '../db/schema.js';
-
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 // Facts per type (specs/012-capacity-and-scaling/contracts/events.md, schema version 1): ids and enums only, never
 // post text. Strict, so a field nobody declared cannot slip in.

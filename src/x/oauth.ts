@@ -9,8 +9,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { loadCoreConfig, xApiBase } from '../config.js';
-import { type Db, getDb } from '../db/client.js';
+import { type Db, getDb, getLockSql, type Tx } from '../db/client.js';
 import { xToken } from '../db/schema.js';
+import { withBlockingLock } from '../jobs/lock.js';
+import { alert } from '../observe.js';
 
 // OAuth 2.0 Authorization Code + PKCE, confidential client (INIT_SPEC §2: user context for writes).
 const AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
@@ -86,6 +88,7 @@ async function requestToken(
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams(form),
+    signal: AbortSignal.timeout(30_000), // a hung X never holds the refresh lock for long
   });
   const body = await res.text();
   if (!res.ok)
@@ -115,14 +118,14 @@ export function exchangeCodeForToken(
   });
 }
 
-// The login lives in the `x_token` row, sealed with X_TOKEN_KEY (spec 012 FR-1225); the file is the rollback
-// mirror, written after every save as before (data-model.md, "The bot's memory").
+// The login lives in the `x_token` row, sealed with X_TOKEN_KEY (spec 012 FR-1225); the file is its rollback
+// mirror (data-model.md, "The bot's memory").
 export type TokenStore = { db?: Db; key?: Buffer; path?: string };
 
 const KEY_ID = 1; // the only key so far; a rotation adds a second id beside it
 const AAD = Buffer.from('vaticeno x_token 1');
 
-export type SealedToken = {
+type SealedToken = {
   ciphertext: Buffer;
   iv: Buffer;
   authTag: Buffer;
@@ -158,41 +161,52 @@ export function openToken(sealed: SealedToken, key: Buffer): StoredToken {
   }
 }
 
-function tokenKey(store: TokenStore): Buffer {
+export function tokenKey(store: TokenStore = {}): Buffer {
   if (store.key) return store.key;
   const key = loadCoreConfig().X_TOKEN_KEY;
   if (!key) throw new Error('X_TOKEN_KEY is not set: the X login cannot be read');
   return Buffer.from(key, 'base64');
 }
 
+// The one way the row is written: by a sign-in, a refresh and the import.
+export async function writeTokenRow(
+  db: Db | Tx,
+  token: StoredToken,
+  key: Buffer,
+): Promise<void> {
+  const row = {
+    ...sealToken(token, key),
+    expiresAt: new Date(token.expires_at),
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(xToken)
+    .values({ id: 1, ...row })
+    .onConflictDoUpdate({ target: xToken.id, set: row });
+}
+
 export async function saveToken(
   token: StoredToken,
   store: TokenStore = {},
 ): Promise<void> {
-  const sealed = sealToken(token, tokenKey(store));
-  const row = {
-    ...sealed,
-    expiresAt: new Date(token.expires_at),
-    updatedAt: new Date(),
-  };
-  await (store.db ?? getDb())
-    .insert(xToken)
-    .values({ id: 1, ...row })
-    .onConflictDoUpdate({ target: xToken.id, set: row });
-  await writeTokenFile(token, store.path ?? OAUTH_TOKEN_PATH);
+  await writeTokenRow(store.db ?? getDb(), token, tokenKey(store));
+  await mirrorToken(token, store);
 }
 
-export async function writeTokenFile(
-  token: StoredToken,
-  path: string,
-): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmpPath = `${path}.tmp`;
-  await writeFile(tmpPath, JSON.stringify(token, null, 2) + '\n', { mode: 0o600 });
-  await rename(tmpPath, path);
+// A backup: a failed write alerts and never blocks the login the database holds.
+async function mirrorToken(token: StoredToken, store: TokenStore): Promise<void> {
+  const path = store.path ?? OAUTH_TOKEN_PATH;
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    const tmpPath = `${path}.tmp`;
+    await writeFile(tmpPath, JSON.stringify(token, null, 2) + '\n', { mode: 0o600 });
+    await rename(tmpPath, path);
+  } catch (error) {
+    alert('x_token.mirror_failed', { path, error: String(error) });
+  }
 }
 
-// The file as the release before spec 012 reads it; null when there is none.
+// The file in the format the release before spec 012 reads; null when there is none.
 export async function readTokenFile(path: string): Promise<StoredToken | null> {
   try {
     return StoredTokenSchema.parse(JSON.parse(await readFile(path, 'utf8')));
@@ -202,19 +216,39 @@ export async function readTokenFile(path: string): Promise<StoredToken | null> {
   }
 }
 
+// Once the row holds the login, an unreadable mirror alerts and is skipped: the backup never stops posting.
+async function readTokenMirror(path: string, hasRow: boolean) {
+  try {
+    return await readTokenFile(path);
+  } catch (error) {
+    if (!hasRow) throw error;
+    alert('x_token.mirror_unreadable', { path, error: String(error) });
+    return null;
+  }
+}
+
+const NO_LOGIN = 'No X login saved. Run `npm run poc:auth` signed in as the bot.';
+
+// A file the row has not seen stops posting rather than spend a dead token: never imported (no row), or
+// refreshed by an older release after a rollback (a later expiry). docs/server.md says which import to run.
 async function loadToken(store: TokenStore): Promise<StoredToken> {
   const key = tokenKey(store);
   const [row] = await (store.db ?? getDb())
     .select()
     .from(xToken)
     .where(eq(xToken.id, 1));
-  if (row) return openToken(row, key);
   const path = store.path ?? OAUTH_TOKEN_PATH;
-  if (await readTokenFile(path))
+  const file = await readTokenMirror(path, !!row);
+  if (!row && file)
     throw new Error(
       `the X login is still only in ${path}: run \`npm run state:import\` (docs/server.md)`,
     );
-  throw new Error('No X login saved. Run `npm run poc:auth` signed in as the bot.');
+  if (!row) throw new Error(NO_LOGIN);
+  if (file && Date.parse(file.expires_at) > row.expiresAt.getTime())
+    throw new Error(
+      `${path} is newer than the database (a rollback ran): run \`npm run state:import -- --replace\``,
+    );
+  return openToken(row, key);
 }
 
 // What the saved login allows. An old token without a recorded scope allows nothing extra.
@@ -225,16 +259,20 @@ export async function tokenScopes(store: TokenStore = {}): Promise<string[]> {
 // Serializes refreshes across every process that shares the token (ADR 014).
 export type RefreshLock = <T>(refresh: () => Promise<T>) => Promise<T>;
 
+const advisoryLock: RefreshLock = (refresh) =>
+  withBlockingLock(getLockSql(), 'x-oauth-refresh', refresh);
+
+const SAVE_TRIES = 3;
+
 // Refresh tokens rotate on every use, so the new pair is saved before it is returned.
 // `forceRefresh`: the stored expiry can be wrong (e.g. a console-issued token), so a 401 forces one.
-// `lock`: the service, the feed timers and the CLIs share one rotating token; one refresh at a time, and a process
-// that waited uses the token the other one got instead of spending the old refresh token again (ADR 014). The row
-// is also locked while X is asked, so a process outside the advisory lock cannot spend it either.
+// `lock`: one refresh at a time across every process, and one that waited uses the token the other one got
+// instead of spending the old refresh token again (ADR 014). No transaction is open while X is asked.
 export async function getValidAccessToken(
   creds: OAuthClientCredentials,
   {
     forceRefresh = false,
-    lock = (refresh) => refresh(),
+    lock = advisoryLock,
     ...store
   }: { forceRefresh?: boolean; lock?: RefreshLock } & TokenStore = {},
 ): Promise<string> {
@@ -242,33 +280,37 @@ export async function getValidAccessToken(
   if (!forceRefresh && Date.parse(seen.expires_at) - Date.now() > REFRESH_MARGIN_MS)
     return seen.access_token;
 
-  const key = tokenKey(store);
   return lock(async () => {
-    const refreshed = await (store.db ?? getDb()).transaction(async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(xToken)
-        .where(eq(xToken.id, 1))
-        .for('update');
-      if (!row) throw new Error('No X login saved. Run `npm run poc:auth`.');
-      const token = openToken(row, key); // read again: another process may have refreshed while we waited
-      if (token.access_token !== seen.access_token) return { token, fresh: false };
-      const next = await requestToken(creds, {
-        grant_type: 'refresh_token',
-        refresh_token: token.refresh_token,
-      });
-      const sealed = {
-        ...sealToken(next, key),
-        expiresAt: new Date(next.expires_at),
-      };
-      await tx
-        .update(xToken)
-        .set({ ...sealed, updatedAt: new Date() })
-        .where(eq(xToken.id, 1));
-      return { token: next, fresh: true };
+    const token = await loadToken(store); // read again: another process may have refreshed while we waited
+    if (token.access_token !== seen.access_token) return token.access_token;
+    const next = await requestToken(creds, {
+      grant_type: 'refresh_token',
+      refresh_token: token.refresh_token,
     });
-    if (refreshed.fresh)
-      await writeTokenFile(refreshed.token, store.path ?? OAUTH_TOKEN_PATH);
-    return refreshed.token.access_token;
+    await saveRefreshed(next, store);
+    return next.access_token;
   });
+}
+
+// X has spent the old refresh token: the new pair must land somewhere. The row is tried three times; if it
+// still fails, the file keeps the pair and the next load refuses until `state:import -- --replace`.
+async function saveRefreshed(next: StoredToken, store: TokenStore): Promise<void> {
+  const key = tokenKey(store);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await writeTokenRow(store.db ?? getDb(), next, key);
+      break;
+    } catch (error) {
+      if (attempt < SAVE_TRIES) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        continue;
+      }
+      await mirrorToken(next, store);
+      alert('x_token.save_failed', { error: String(error) });
+      throw new Error('the refreshed X login is only in the mirror file', {
+        cause: error,
+      });
+    }
+  }
+  await mirrorToken(next, store);
 }

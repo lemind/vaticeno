@@ -193,7 +193,7 @@ the same order of steps, so behaviour does not change.
 | `replied_mentions` | `tweet_id text primary key`, `pos bigint identity` (insertion order), `replied_at timestamptz default now()` | `replied_tweet_ids`; only ever added to, the last 1,000 read back as the file kept them |
 | `reply_log` | `id bigint identity primary key`, `author_x_user_id text not null`, `at timestamptz not null` | `reply_log` (the sent replies of the last 24 hours, for the caps) |
 | `mention_stops` | `author_x_user_id text primary key`, `conversation_id text not null`, `stopped_at timestamptz not null default now()` | `stopped_in` |
-| `pending_quotes` | `tweet_id text primary key`, `author_x_user_id text not null`, `attempts smallint not null` (CHECK ≥ 0), `next_at timestamptz not null`, `quote_topic text` (the topic the bot derived; never post text), `conversation_id text` | `pending_quotes` |
+| `pending_quotes` | `tweet_id text primary key`, `pos bigint identity` (insertion order, read back in it), `author_x_user_id text not null`, `attempts smallint not null` (CHECK ≥ 0), `next_at timestamptz not null`, `quote_topic text` (the topic the bot derived; never post text), `conversation_id text` | `pending_quotes` |
 | `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null` (12 bytes), `auth_tag bytea not null` (16 bytes), `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
 
 The first draft folded the replied ids, the reply log, the failing mention and the waiting quotes into one
@@ -206,21 +206,28 @@ could fill it. Each field therefore keeps a table of its own (decided while buil
   sealed the row, so a key can be rotated. The database alone never yields a usable token. `expires_at` stays in
   clear, so knowing when to refresh needs no decryption.
 - **One refresh at a time, for every process on every machine**: under the existing advisory refresh lock (ADR
-  014), in one transaction, `select … for update`, decrypt, ask X, encrypt the new pair, update. A process that
-  waited reads the row again and uses the token the other one got, as it re-reads the file today.
-- **Import once**: `npm run state:import` reads both files into empty tables and refuses when the tables already
-  hold data (`--replace` overwrites them, for going forward after a rollback); after it the new code never reads
-  the files.
+  014), taken by default for every caller: read the row again, decrypt, ask X (30-second timeout), encrypt the new
+  pair, write the row. No transaction is open while X is asked. A process that waited uses the token the other one
+  got. X has spent the old refresh token by then, so the row write is tried three times; if it still fails, the
+  mirror file keeps the new pair, an `x_token.save_failed` alert goes out and posting stops until
+  `state:import -- --replace` (2026-12-09 review).
+- **Import once**: `npm run state:import` reads each file into its own tables when they are empty and keeps a
+  memory already there (`--replace` overwrites it, for going forward after a rollback); a missing file changes
+  nothing, even with `--replace`. After it the new code reads the files only to compare them with the tables.
   Until the import, a bot that finds a file but no row refuses to start its poll ("run `npm run state:import`")
   rather than starting empty, which would answer every mention again; with no file either, it starts empty (a
-  fresh install, a pod).
+  fresh install, a pod). A file newer than the tables (a later `last_successful_poll_at`, a later token expiry)
+  means an older release ran after a rollback: the bot refuses the same way, naming `--replace`. Once the tables
+  hold the memory, an unreadable file only alerts.
+- **The mirror is a backup, never a gate**: it is written after the commit, and a failed write raises
+  `state.mirror_failed` / `x_token.mirror_failed` and carries on, so a full disk never loses a reply.
 - **Rollback stays safe: the files are kept current.** The tables are the source of truth, but while a rollback to
   a file-reading release is possible, every write of the memory also rewrites the two files, as today (atomic
   rename; the token file decrypted, mode 0600). A rollback therefore needs no step: the older bot finds files as
   current as the tables, answers nothing twice and keeps every STOP. A guard in the new release could not help,
   because a rollback runs the older release's code. The mirror is removed by a later release, once the owner
   closes the rollback window. Going forward again after a rollback: `npm run state:import -- --replace` (the
-  files are then the newer copy). In the cluster the mirror writes to the pod's own disk and is never read.
+  files are then the newer copy). In the cluster the mirror writes to the pod's own disk and is only compared with the tables.
 - **Grants**: none beyond the Node processes' owner connection; RLS on with no policies, so `status_ro`,
   `settle_rw` and `stats_rw` read nothing here.
 - Ids, states and times only: no post text (constitution V).

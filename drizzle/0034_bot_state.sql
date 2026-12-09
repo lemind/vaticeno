@@ -36,6 +36,7 @@ CREATE TABLE "mention_stops" (
 --> statement-breakpoint
 CREATE TABLE "pending_quotes" (
   "tweet_id" text PRIMARY KEY NOT NULL,
+  "pos" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
   "author_x_user_id" text NOT NULL,
   "attempts" smallint NOT NULL,
   "next_at" timestamptz NOT NULL,

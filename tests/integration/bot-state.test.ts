@@ -18,7 +18,7 @@ import {
 import { withBlockingLock } from '../../src/jobs/lock.js';
 import { createMemorySourceReader } from '../../src/lifecycle/source-reader.js';
 import { type LlmClient, LlmUnavailable } from '../../src/llm/client.js';
-import type { Mention, XClient } from '../../src/x/client.js';
+import { type Mention, PostNotSent, type XClient } from '../../src/x/client.js';
 import {
   getValidAccessToken,
   readTokenFile,
@@ -254,6 +254,15 @@ describe('moving the memory from the files', () => {
     return { ingestPath, tokenPath };
   }
 
+  test('an unreadable file with no table row stops the bot: it might hold a memory', async () => {
+    const blocked = join(await emptyDir(), 'not-a-dir');
+    await writeFile(blocked, 'a file where the folder should be');
+    await assert.rejects(
+      readIngestState(t.db, join(blocked, 'ingest.json')),
+      /ENOTDIR/,
+    );
+  });
+
   test('a file with no table row stops the bot until it is imported', async () => {
     const { ingestPath, tokenPath } = await stateFiles();
     await assert.rejects(readIngestState(t.db, ingestPath), /state:import/);
@@ -263,12 +272,11 @@ describe('moving the memory from the files', () => {
     );
   });
 
-  test('the import copies both files once, refuses a second time, and --replace overwrites', async () => {
+  test('the import copies both files once, keeps a memory already there, and --replace overwrites', async () => {
     const { ingestPath, tokenPath } = await stateFiles();
     assert.deepEqual(await importBotState(t.db, { key, ingestPath, tokenPath }), {
-      ingest: true,
-      token: true,
-      replaced: false,
+      ingest: 'imported',
+      token: 'imported',
     });
     const read = await readIngestState(t.db, ingestPath);
     assert.deepEqual(read, { ...fileState, failing: undefined });
@@ -277,23 +285,107 @@ describe('moving the memory from the files', () => {
       'media.write',
     ]);
 
-    await assert.rejects(
-      importBotState(t.db, { key, ingestPath, tokenPath }),
-      /already hold data/,
-    );
-
     await writeFile(
       ingestPath,
       JSON.stringify({ ...fileState, mentions_since_id: '75' }),
     );
-    const replaced = await importBotState(t.db, {
-      key,
-      ingestPath,
-      tokenPath,
-      replace: true,
+    assert.deepEqual(await importBotState(t.db, { key, ingestPath, tokenPath }), {
+      ingest: 'kept',
+      token: 'kept',
     });
-    assert.equal(replaced.replaced, true);
+    assert.deepEqual(
+      await importBotState(t.db, { key, ingestPath, tokenPath, replace: true }),
+      { ingest: 'replaced', token: 'replaced' },
+    );
     assert.equal((await readIngestState(t.db, ingestPath)).mentions_since_id, '75');
+  });
+
+  test('--replace with a missing file leaves that part of the memory alone', async () => {
+    const { ingestPath, tokenPath } = await stateFiles();
+    await importBotState(t.db, { key, ingestPath, tokenPath });
+    const none = join(await emptyDir(), 'missing.json');
+    assert.deepEqual(
+      await importBotState(t.db, {
+        key,
+        ingestPath: none,
+        tokenPath: none,
+        replace: true,
+      }),
+      { ingest: 'no file', token: 'no file' },
+    );
+    assert.equal((await readIngestState(t.db, none)).mentions_since_id, '70');
+    assert.deepEqual(await tokenScopes({ db: t.db, key, path: none }), [
+      'tweet.read',
+      'media.write',
+    ]);
+  });
+
+  test('files newer than the tables (a rollback ran) stop the bot until --replace', async () => {
+    const { ingestPath, tokenPath } = await stateFiles();
+    await importBotState(t.db, { key, ingestPath, tokenPath });
+    // The older release polled and refreshed the login in the files only.
+    await writeFile(
+      ingestPath,
+      JSON.stringify({ ...fileState, last_successful_poll_at: at(5).toISOString() }),
+    );
+    await writeFile(
+      tokenPath,
+      JSON.stringify({ ...fileToken, expires_at: at(240).toISOString() }),
+    );
+    await assert.rejects(readIngestState(t.db, ingestPath), /--replace/);
+    await assert.rejects(
+      tokenScopes({ db: t.db, key, path: tokenPath }),
+      /--replace/,
+    );
+    await importBotState(t.db, { key, ingestPath, tokenPath, replace: true });
+    assert.equal(
+      (await readIngestState(t.db, ingestPath)).last_successful_poll_at,
+      at(5).toISOString(),
+    );
+  });
+});
+
+const IngestEmpty: IngestState = {
+  replied_tweet_ids: [],
+  reply_log: [],
+  stopped_in: {},
+  pending_quotes: [],
+};
+
+describe('a backup or a post that fails', () => {
+  test('a mirror that cannot be written alerts and never stops a reply', async () => {
+    const replies: string[] = [];
+    const deps = await botProcess([mention('80', '@vaticeno ping')], replies);
+    await writeIngestState(t.db, IngestEmpty, deps.statePath); // the memory is in the tables already
+    const blocked = join(await emptyDir(), 'not-a-dir');
+    await writeFile(blocked, 'a file where the folder should be');
+    deps.statePath = join(blocked, 'ingest.json');
+    await pollMentions(deps, NOW);
+    assert.deepEqual(replies, ['80']);
+    assert.equal(
+      (await readIngestState(t.db, deps.statePath)).mentions_since_id,
+      '80',
+    );
+  });
+
+  test('a reply that provably never left is tried again, not lost', async () => {
+    const replies: string[] = [];
+    const ping = mention('81', '@vaticeno ping');
+    const deps = await botProcess([ping], replies);
+    let down = true;
+    deps.postReply = async (to) => {
+      if (down) throw new PostNotSent(new Error('no usable login'));
+      replies.push(to);
+      return { id: `r-${to}` };
+    };
+    await pollMentions(deps, NOW);
+    const state = await readIngestState(t.db, deps.statePath);
+    assert.equal(state.replied_tweet_ids.includes('81'), false);
+    assert.equal(state.mentions_since_id, undefined, 'the cursor waits before it');
+    assert.equal(state.failing?.tweet_id, '81');
+    down = false;
+    await pollMentions(deps, at(1));
+    assert.deepEqual(replies, ['81']);
   });
 });
 
@@ -371,5 +463,32 @@ describe('the X login in Postgres', () => {
       /wrong key/,
     );
     assert.equal(JSON.parse(await readFile(path, 'utf8')).refresh_token, 'r0');
+  });
+
+  test('a refreshed login the database cannot take is kept in the file, and posting stops loudly', async () => {
+    const path = await savedLogin('2000-01-01T00:00:00Z');
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'new',
+          refresh_token: 'r1',
+          expires_in: 7200,
+        }),
+      )) as unknown as typeof fetch;
+    await t.sql`alter table x_token add constraint x_token_refuse check (key_id = 0) not valid`;
+    try {
+      await assert.rejects(
+        getValidAccessToken(creds, { db: t.db, key, path, lock: (f) => f() }),
+        /only in the mirror file/,
+      );
+    } finally {
+      await t.sql`alter table x_token drop constraint x_token_refuse`;
+    }
+    assert.equal(
+      (await readTokenFile(path))?.refresh_token,
+      'r1',
+      'the new pair survives',
+    );
+    await assert.rejects(tokenScopes({ db: t.db, key, path }), /--replace/);
   });
 });

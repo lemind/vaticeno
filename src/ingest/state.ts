@@ -2,7 +2,7 @@ import { asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
-import type { Db } from '../db/client.js';
+import type { Db, Tx } from '../db/client.js';
 import {
   ingestState,
   mentionStops,
@@ -10,10 +10,10 @@ import {
   repliedMentions,
   replyLog,
 } from '../db/schema.js';
+import { alert } from '../observe.js';
 
-// The bot's memory (INIT_SPEC §3, spec 012 FR-1224): tables in Postgres, the file `.state/ingest.json` kept
-// current as the rollback mirror (data-model.md, "Rollback stays safe"). This schema is the file's format.
-export const IngestStateSchema = z.object({
+// The bot's memory (INIT_SPEC §3, spec 012 FR-1224) in Postgres; `.state/ingest.json` is its rollback mirror.
+const IngestStateSchema = z.object({
   mentions_since_id: z.string().optional(),
   last_successful_poll_at: z.string().optional(),
   // §6.1: never reply twice. The last REPLIED_IDS_READ are read back; the table keeps every one.
@@ -53,22 +53,38 @@ export type IngestState = z.infer<typeof IngestStateSchema>;
 export const DEFAULT_STATE_PATH = '.state/ingest.json';
 const REPLIED_IDS_READ = 1000; // as many as the file kept (src/bot/mentions.ts REPLIED_IDS_KEPT)
 
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-
-// No row yet: a fresh memory, unless the file holds one, which must be imported first (`npm run state:import`).
-// Starting empty beside a real file would answer every mention again.
+// A file the tables have not seen stops the poll rather than answer mentions again: never imported (no row), or
+// polled by an older release after a rollback (a later poll time). docs/server.md says which import to run.
 export async function readIngestState(
   db: Db,
   path = DEFAULT_STATE_PATH,
 ): Promise<IngestState> {
   const state = await db.transaction(readTables);
-  if (state) return state;
-  if (await readIngestFile(path))
+  const file = await readMirror(path, state !== null);
+  if (!state && file)
     throw new Error(
       `the bot's memory is still only in ${path}: run \`npm run state:import\` (docs/server.md)`,
     );
-  return IngestStateSchema.parse({});
+  if (state && file && pollTime(file) > pollTime(state))
+    throw new Error(
+      `${path} is newer than the database (a rollback ran): run \`npm run state:import -- --replace\``,
+    );
+  return state ?? IngestStateSchema.parse({});
 }
+
+// Once the tables hold the memory, an unreadable mirror alerts and is skipped: the backup never stops the bot.
+async function readMirror(path: string, hasTables: boolean) {
+  try {
+    return await readIngestFile(path);
+  } catch (error) {
+    if (!hasTables) throw error;
+    alert('state.mirror_unreadable', { path, error: String(error) });
+    return null;
+  }
+}
+
+const pollTime = (state: IngestState) =>
+  state.last_successful_poll_at ? Date.parse(state.last_successful_poll_at) : 0;
 
 async function readTables(tx: Tx): Promise<IngestState | null> {
   const [row] = await tx.select().from(ingestState).where(eq(ingestState.id, 1));
@@ -83,7 +99,7 @@ async function readTables(tx: Tx): Promise<IngestState | null> {
   const quotes = await tx
     .select()
     .from(pendingQuotes)
-    .orderBy(asc(pendingQuotes.nextAt), asc(pendingQuotes.tweetId));
+    .orderBy(asc(pendingQuotes.pos));
   return IngestStateSchema.parse({
     mentions_since_id: row.mentionsSinceId ?? undefined,
     last_successful_poll_at: row.lastSuccessfulPollAt?.toISOString(),
@@ -114,15 +130,31 @@ async function readTables(tx: Tx): Promise<IngestState | null> {
   });
 }
 
-// The whole memory in one transaction, then the mirror file. Replied ids are only ever added: the state carries
-// the last REPLIED_IDS_READ, and a trimmed one must stay answered.
+// The whole memory in one transaction, then the mirror. Replied ids are only added: a trimmed one stays answered.
+// The mirror is a backup: a failed write alerts and never undoes or blocks what the database holds.
 export async function writeIngestState(
   db: Db,
   state: IngestState,
   path = DEFAULT_STATE_PATH,
 ): Promise<void> {
   await db.transaction((tx) => writeTables(tx, state));
-  await writeIngestFile(state, path);
+  try {
+    await writeIngestFile(state, path);
+  } catch (error) {
+    alert('state.mirror_failed', { path, error: String(error) });
+  }
+}
+
+// A reply that provably never left (PostNotSent) is no longer answered: the mention is tried again.
+export async function forgetReplied(
+  db: Db,
+  state: IngestState,
+  tweetId: string,
+  path = DEFAULT_STATE_PATH,
+): Promise<void> {
+  state.replied_tweet_ids = state.replied_tweet_ids.filter((id) => id !== tweetId);
+  await db.delete(repliedMentions).where(eq(repliedMentions.tweetId, tweetId));
+  await writeIngestState(db, state, path);
 }
 
 export async function writeTables(tx: Tx, state: IngestState): Promise<void> {
@@ -190,10 +222,14 @@ export async function writeTables(tx: Tx, state: IngestState): Promise<void> {
       });
   }
 
+  // One row per mention: a mention routed again after a reply that never left may have queued its quote twice.
+  const quotes = [
+    ...new Map(state.pending_quotes.map((q) => [q.tweet_id, q])).values(),
+  ];
   await tx.delete(pendingQuotes);
-  if (state.pending_quotes.length > 0)
+  if (quotes.length > 0)
     await tx.insert(pendingQuotes).values(
-      state.pending_quotes.map((q) => ({
+      quotes.map((q) => ({
         tweetId: q.tweet_id,
         authorXUserId: q.author_id,
         attempts: q.attempts,
@@ -206,7 +242,7 @@ export async function writeTables(tx: Tx, state: IngestState): Promise<void> {
 
 const date = (iso: string | undefined) => (iso ? new Date(iso) : null);
 
-// The file as the release before spec 012 reads it; null when there is none.
+// The file in the format the release before spec 012 reads; null when there is none.
 export async function readIngestFile(path: string): Promise<IngestState | null> {
   try {
     return IngestStateSchema.parse(JSON.parse(await readFile(path, 'utf8')));

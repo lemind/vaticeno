@@ -936,6 +936,7 @@ export const pendingQuotes = pgTable(
   'pending_quotes',
   {
     tweetId: text('tweet_id').primaryKey(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
     authorXUserId: text('author_x_user_id').notNull(),
     attempts: smallint('attempts').notNull(),
     nextAt: utc('next_at').notNull(),
