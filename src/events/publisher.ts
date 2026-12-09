@@ -1,5 +1,6 @@
 // The publisher (spec 012 FR-1202, research R2): each broker's pending events, oldest `pos` first, sent and then
 // marked in one transaction. One loop per broker, each under its own session advisory lock, each with its own backoff.
+import { setTimeout as sleep } from 'node:timers/promises';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Sql } from 'postgres';
 import type { Db } from '../db/client.js';
@@ -50,29 +51,37 @@ export async function publishBatch(
     .limit(limit);
   if (rows.length === 0) return 0;
   const done = await sink.send(rows.map(toEnvelope));
-  if (done.size === 0) return 0;
   const ids = [...done.keys()];
+  if (ids.length > 0) await markSent(db, sink.broker, done, ids);
+  // Something the broker would not take (a returned task): an error, so the loop backs off rather than spins.
+  if (ids.length < rows.length)
+    throw new Error(`${rows.length - ids.length} events refused by ${sink.broker}`);
+  return ids.length;
+}
+
+async function markSent(
+  db: Db,
+  broker: Broker,
+  done: Map<string, Delivery>,
+  ids: string[],
+): Promise<void> {
   await db.transaction(async (tx) => {
     await tx
       .delete(eventPending)
       .where(
-        and(
-          eq(eventPending.broker, sink.broker),
-          inArray(eventPending.eventId, ids),
-        ),
+        and(eq(eventPending.broker, broker), inArray(eventPending.eventId, ids)),
       );
     await tx
       .insert(eventDeliveries)
       .values(
         ids.map((eventId) => ({
           eventId,
-          broker: sink.broker,
+          broker,
           status: done.get(eventId)!,
         })),
       )
       .onConflictDoNothing();
   });
-  return done.size;
 }
 
 export type PublisherOptions = {
@@ -139,17 +148,9 @@ export async function runPublisher(
   }
 }
 
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+// A wait that ends early on abort. timers/promises drops its abort listener when the timer fires.
+async function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  await sleep(ms, undefined, { signal }).catch((error: unknown) => {
+    if (!signal?.aborted) throw error;
   });
 }

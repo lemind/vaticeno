@@ -14,13 +14,19 @@ await runCli('content-consume', async (config) => {
   if (!config.RABBITMQ_URL) throw new Error('RABBITMQ_URL is not set');
   const deps = buildDeps(config);
   const rabbit = await connectRabbit(config.RABBITMQ_URL);
-  await startRepostConsumer(
+  const consumer = await startRepostConsumer(
     { db: deps.db, content: buildContentDeps(deps, config) },
     rabbit.channel,
   );
-  await new Promise<void>((resolve) => {
-    for (const signal of ['SIGTERM', 'SIGINT'] as const)
-      process.once(signal, () => resolve());
-  });
+  // A lost connection exits with an error, so the service manager restarts the consumer with a fresh one.
+  const lost = await Promise.race([
+    rabbit.closed.then(() => true),
+    new Promise<false>((resolve) => {
+      for (const signal of ['SIGTERM', 'SIGINT'] as const)
+        process.once(signal, () => resolve(false));
+    }),
+  ]);
+  await consumer.stop(); // the task in hand finishes before the database closes
+  if (lost) throw new Error('rabbitmq connection lost');
   await rabbit.close();
 });

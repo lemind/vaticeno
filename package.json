@@ -52,10 +52,10 @@
   },
   "homepage": "https://github.com/lemind/vaticeno#readme",
   "dependencies": {
-    "@confluentinc/kafka-javascript": "^1.6.0",
+    "@confluentinc/kafka-javascript": "1.6.0",
     "@google/genai": "2.24.0",
     "@sentry/node": "11.1.0",
-    "amqplib": "^0.10.9",
+    "amqplib": "0.10.9",
     "drizzle-orm": "0.45.3",
     "fastify": "5.12.5",
     "node-cron": "4.6.0",
@@ -74,6 +74,6 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.9"
+    "node": "22.x"
   }
 }

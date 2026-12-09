@@ -146,7 +146,7 @@ Exact transactions need the contract's logs, not built (decision 011).
 | `task_id` | `uuid primary key` | the task's stable id: the event id that created it |
 | `queue` | `text not null` | CHECK in `feed.post` |
 | `attempts` | `smallint not null default 0` | raised by one, in its own transaction, each time a consumer receives the task unfinished (its ledger row absent) and before any work, so a crash counts too; a finished task's redelivery is acked without counting |
-| `last_error` | `text` | an error tag, never post text; for a task that ended skipped, `skipped: <reason>` (withheld by STOP, uncertain reply, reply not posted) |
+| `last_error` | `text` | an error tag, never post text; for a task that ended skipped, `skipped: <reason>` (withheld by STOP, reply uncertain, reply not posted, repost failed) |
 | `dead_at` | `timestamptz` | set (only if null) when the task is dead-lettered; a dead letter is a row with `dead_at` set |
 
 The attempt count lives here, not in the broker: RabbitMQ 4 no longer updates `x-death` on a message a client

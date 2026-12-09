@@ -14,7 +14,6 @@ import { toEnvelope } from '../../src/events/envelope.js';
 import { connectRabbit } from '../../src/events/rabbit.js';
 import { recordEvent } from '../../src/events/record.js';
 import { events } from '../../src/db/schema.js';
-import { PostNotSent } from '../../src/x/client.js';
 import { eq } from 'drizzle-orm';
 import { insertClaim, setupTestDb, type TestDb } from './helpers.js';
 
@@ -126,7 +125,9 @@ async function verdictTask(claim: Record<string, unknown> = {}) {
   return { taskId: id, claimId: row.id };
 }
 
-type Feed = { reposts: string[]; fail: boolean };
+// `refused`: X refuses the repost (the feed records it, never retried). `broken`: the feed step itself throws,
+// as a database outage would, and the task goes through the delays.
+type Feed = { reposts: string[]; fail?: 'refused' | 'broken' };
 
 async function consumer(feed: Feed, crash?: CrashHook) {
   const connection = await connectRabbit(RABBIT);
@@ -135,10 +136,13 @@ async function consumer(feed: Feed, crash?: CrashHook) {
     db: t.db,
     dryRun: false,
     dailyUsdCap: 100,
-    showAuthorIds: [LISTED],
+    get showAuthorIds() {
+      if (feed.fail === 'broken') throw new Error('database down');
+      return [LISTED];
+    },
     repost: async (postId: string) => {
-      if (feed.fail) throw new PostNotSent(new Error('no usable login'));
       feed.reposts.push(postId);
+      if (feed.fail === 'refused') throw new Error('X said 403');
       return true;
     },
   } as unknown as ContentDeps;
@@ -174,7 +178,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, DELAY_MS * 4))
 describe('the repost consumer', () => {
   test('posts a listed verdict once and records the task as done', async () => {
     const { taskId } = await verdictTask();
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     await consumer(feed);
     await until(() => ledgered(taskId), 'the ledger row');
     assert.equal(feed.reposts.length, 1);
@@ -183,7 +187,7 @@ describe('the repost consumer', () => {
 
   test('five failed deliveries: exactly one task_attempts row, with dead_at, and the task in the dead queue', async () => {
     const { taskId } = await verdictTask();
-    await consumer({ reposts: [], fail: true });
+    await consumer({ reposts: [], fail: 'broken' });
     await until(async () => (await deadCount()) === 1, 'the dead letter');
     const row = await attempt(taskId);
     assert.equal(row?.attempts, 5);
@@ -196,7 +200,7 @@ describe('the repost consumer', () => {
 
   test('a recorded task whose consumer crashes before every ack is acked on the next delivery, never dead', async () => {
     const { taskId } = await verdictTask();
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     await consumer(feed, (step) => {
       if (step === 'finished') throw new Error('killed before the ack');
     });
@@ -215,7 +219,7 @@ describe('the repost consumer', () => {
   test('killed between dead-lettering and acking: one record, a second physical copy allowed', async () => {
     const { taskId } = await verdictTask();
     let kills = 0;
-    await consumer({ reposts: [], fail: true }, (step) => {
+    await consumer({ reposts: [], fail: 'broken' }, (step) => {
       if (step === 'dead_lettered' && kills++ === 0)
         throw new Error('killed before the ack');
     });
@@ -236,7 +240,7 @@ describe('the repost consumer', () => {
 
   test('a consumer that crashes on every delivery still reaches the dead queue', async () => {
     const { taskId } = await verdictTask();
-    await consumer({ reposts: [], fail: false }, (step) => {
+    await consumer({ reposts: [] }, (step) => {
       if (step === 'started') throw new Error('crash');
     });
     await until(async () => (await deadCount()) === 1, 'the dead letter', 30_000);
@@ -247,7 +251,7 @@ describe('the repost consumer', () => {
 
   test('a message read from the dead queue and requeued is kept', async () => {
     await verdictTask();
-    await consumer({ reposts: [], fail: true });
+    await consumer({ reposts: [], fail: 'broken' });
     await until(async () => (await deadCount()) === 1, 'the dead letter');
     for (let i = 0; i < 25; i++) {
       const message = await rabbit.channel.get(`${prefix}.dead`);
@@ -258,27 +262,42 @@ describe('the repost consumer', () => {
     assert.equal(await deadCount(), 1);
   });
 
-  test('a reply withheld by STOP, or an uncertain one, is skipped at once', async () => {
+  test('a reply withheld by STOP is skipped at once', async () => {
     const stopped = await verdictTask({ verdict_withheld: 'stopped' });
-    const uncertain = await verdictTask({ verdict_reply_tweet_id: null });
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     await consumer(feed);
-    await until(
-      async () =>
-        (await ledgered(stopped.taskId)) && (await ledgered(uncertain.taskId)),
-      'both done',
-    );
+    await until(() => ledgered(stopped.taskId), 'the ledger row');
     assert.match(
       (await attempt(stopped.taskId))!.last_error!,
       /skipped: reply withheld/,
     );
-    assert.match(
-      (await attempt(uncertain.taskId))!.last_error!,
-      /skipped: reply uncertain/,
-    );
     assert.equal((await attempt(stopped.taskId))?.attempts, 1, 'never retried');
     assert.equal(await deadCount(), 0);
     assert.equal(feed.reposts.length, 0);
+  });
+
+  test('a reply marked with no post id (being sent, or uncertain) is waited on, then skipped as uncertain', async () => {
+    const { taskId } = await verdictTask({ verdict_reply_tweet_id: null });
+    const feed = { reposts: [] };
+    await consumer(feed);
+    await until(() => ledgered(taskId), 'the ledger row');
+    const row = await attempt(taskId);
+    assert.equal(row?.attempts, 5, 'waited through every delay');
+    assert.match(row!.last_error!, /skipped: reply uncertain/);
+    assert.equal(await deadCount(), 0);
+    assert.equal(feed.reposts.length, 0);
+  });
+
+  test('X refusing the repost is one try: the task ends skipped, never retried, never dead', async () => {
+    const first = await verdictTask();
+    const feed: Feed = { reposts: [], fail: 'refused' };
+    await consumer(feed);
+    await until(() => ledgered(first.taskId), 'the ledger row');
+    const row = await attempt(first.taskId);
+    assert.equal(row?.attempts, 1, 'never retried');
+    assert.match(row!.last_error!, /skipped: repost failed/);
+    assert.equal(feed.reposts.length, 1);
+    assert.equal(await deadCount(), 0);
   });
 
   test('a verdict reply not posted yet: the task waits, then posts once the reply is out', async () => {
@@ -286,7 +305,7 @@ describe('the repost consumer', () => {
       verdict_reply_at: null,
       verdict_reply_tweet_id: null,
     });
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     await consumer(feed);
     await until(
       async () => ((await attempt(taskId))?.attempts ?? 0) >= 2,
@@ -303,7 +322,7 @@ describe('the repost consumer', () => {
       verdict_reply_at: null,
       verdict_reply_tweet_id: null,
     });
-    await consumer({ reposts: [], fail: false });
+    await consumer({ reposts: [] });
     await until(() => ledgered(taskId), 'the ledger row');
     const row = await attempt(taskId);
     assert.equal(row?.attempts, 5);
@@ -315,7 +334,7 @@ describe('the repost consumer', () => {
   test('three consumers and ten tasks never pass the daily cap', async () => {
     const tasks: Array<{ taskId: string; claimId: string }> = [];
     for (let i = 0; i < 10; i++) tasks.push(await verdictTask());
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     for (let i = 0; i < 3; i++) await consumer(feed);
     await until(async () => {
       const done = await Promise.all(tasks.map((task) => ledgered(task.taskId)));
@@ -326,7 +345,7 @@ describe('the repost consumer', () => {
 
   test('a crash after posting and before the ack does not post twice', async () => {
     const { taskId } = await verdictTask();
-    const feed = { reposts: [], fail: false };
+    const feed = { reposts: [] };
     let kills = 0;
     await consumer(feed, (step) => {
       if (step === 'posted' && kills++ === 0)

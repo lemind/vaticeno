@@ -2,9 +2,11 @@
 // through the existing daily verdict repost. Attempts are counted in Postgres, never in the broker (research R12).
 import { and, eq, sql } from 'drizzle-orm';
 import type { ConfirmChannel, ConsumeMessage, Message } from 'amqplib';
+import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { claims, processedEvents, taskAttempts } from '../db/schema.js';
 import { type Envelope, EnvelopeSchema } from '../events/envelope.js';
+import { FEED_POST, TASKS_EXCHANGE } from '../events/rabbit.js';
 import { log } from '../log.js';
 import { alert, captureError, errorText } from '../observe.js';
 import type { ContentDeps } from './pool-run.js';
@@ -23,10 +25,10 @@ export type Topology = {
 };
 
 export const FEED_POST_TOPOLOGY: Topology = {
-  tasksExchange: 'vaticeno.tasks',
+  tasksExchange: TASKS_EXCHANGE,
   retryExchange: 'vaticeno.retry',
-  queue: 'feed.post',
-  deadKey: 'feed.post.dead',
+  queue: FEED_POST,
+  deadKey: `${FEED_POST}.dead`,
   delayKey: (attempt) => `delay.${attempt}`,
 };
 
@@ -46,22 +48,44 @@ export type RepostConsumerDeps = {
 type Outcome =
   | { kind: 'finished'; result: string }
   | { kind: 'skipped'; reason: string }
-  | { kind: 'waiting' };
+  | { kind: 'waiting'; reason: string };
 
+// `stop` takes no new task and waits for the one in hand, so a shutdown never closes the database under a post.
 export async function startRepostConsumer(
   deps: RepostConsumerDeps,
   channel: ConfirmChannel,
-): Promise<{ consumerTag: string }> {
+): Promise<{ stop: () => Promise<void> }> {
   const topology = deps.topology ?? FEED_POST_TOPOLOGY;
   await channel.prefetch(1);
-  return channel.consume(topology.queue, (message) => {
+  let inHand = Promise.resolve();
+  const { consumerTag } = await channel.consume(topology.queue, (message) => {
     if (!message) return; // the broker cancelled the consumer
-    handleRepostTask(deps, channel, message).catch((error) => {
+    inHand = handleRepostTask(deps, channel, message).catch((error) => {
       // A crash mid-task: the broker redelivers it; its delivery limit sends it through the delays.
       captureError(error, { event: 'repost.task_crashed' });
-      channel.nack(message, false, true);
+      try {
+        channel.nack(message, false, true);
+      } catch (nackError) {
+        // The channel is gone: the broker requeues every unacked task by itself.
+        log('warn', 'repost task not nacked', {
+          event: 'repost.nack_failed',
+          error: String(nackError),
+        });
+      }
     });
   });
+  return {
+    stop: async () => {
+      // A channel already lost has no consumer to cancel.
+      await channel.cancel(consumerTag).catch((error: unknown) =>
+        log('warn', 'repost consumer not cancelled', {
+          event: 'repost.cancel_failed',
+          error: String(error),
+        }),
+      );
+      await inHand;
+    },
+  };
 }
 
 export async function handleRepostTask(
@@ -110,7 +134,7 @@ export async function handleRepostTask(
   if (outcome.kind === 'waiting') {
     if (attempts < MAX_ATTEMPTS) return retry(channel, message, topology, attempts);
     // Never a dead letter: the daily verdict run picks the claim up once its reply is out.
-    outcome = { kind: 'skipped', reason: 'reply not posted' };
+    outcome = { kind: 'skipped', reason: outcome.reason };
   }
   await finish(deps, task, outcome);
   deps.crash?.('finished');
@@ -142,7 +166,7 @@ async function finished(db: Db, taskId: string): Promise<boolean> {
 async function raiseAttempts(db: Db, taskId: string): Promise<number> {
   const [row] = await db
     .insert(taskAttempts)
-    .values({ taskId, queue: 'feed.post', attempts: 1 })
+    .values({ taskId, queue: FEED_POST, attempts: 1 })
     .onConflictDoUpdate({
       target: taskAttempts.taskId,
       set: { attempts: sql`${taskAttempts.attempts} + 1` },
@@ -163,13 +187,17 @@ async function runTask(deps: RepostConsumerDeps, task: Envelope): Promise<Outcom
     .where(eq(claims.id, task.claimId));
   if (!claim) return { kind: 'skipped', reason: 'no claim' };
   if (claim.withheld) return { kind: 'skipped', reason: 'reply withheld by STOP' };
-  // Marked sent with no post id: an uncertain send, never retried (INIT_SPEC §6.7).
-  if (claim.replyAt && !claim.replyId)
-    return { kind: 'skipped', reason: 'reply uncertain' };
-  if (!claim.replyAt) return { kind: 'waiting' };
+  if (!claim.replyAt) return { kind: 'waiting', reason: 'reply not posted' };
+  // Marked with no post id: the reply is being sent now, or its send was uncertain (INIT_SPEC §6.7). Waited on;
+  // still so after the last delay, it was uncertain.
+  if (!claim.replyId) return { kind: 'waiting', reason: 'reply uncertain' };
   const result = await runVerdictRepost(deps.content, deps.now?.() ?? new Date());
+  // One try, as the daily run: X may have seen the post, and a retry would take the next verdict (INIT_SPEC §6.7).
   if (result.done === 'failed')
-    throw new Error(`verdict repost failed: ${result.error}`);
+    return {
+      kind: 'skipped',
+      reason: `repost failed: ${result.error}`.slice(0, 190),
+    };
   return { kind: 'finished', result: result.done };
 }
 
@@ -199,7 +227,7 @@ async function finish(deps: RepostConsumerDeps, task: Envelope, outcome: Outcome
         ? `skipped: ${outcome.reason}`
         : outcome.kind === 'finished'
           ? outcome.result
-          : 'waiting',
+          : `waiting: ${outcome.reason}`,
   });
 }
 
@@ -228,10 +256,10 @@ async function deadLetter(
   topology: Topology,
   taskId: string,
 ): Promise<void> {
-  if (/^[0-9a-f-]{36}$/i.test(taskId))
+  if (z.uuid().safeParse(taskId).success)
     await deps.db
       .insert(taskAttempts)
-      .values({ taskId, queue: 'feed.post', attempts: 0, deadAt: new Date() })
+      .values({ taskId, queue: FEED_POST, attempts: 0, deadAt: new Date() })
       .onConflictDoUpdate({
         target: taskAttempts.taskId,
         set: { deadAt: sql`coalesce(${taskAttempts.deadAt}, excluded.dead_at)` },

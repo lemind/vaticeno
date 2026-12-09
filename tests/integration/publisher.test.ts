@@ -167,6 +167,28 @@ describe('the publisher', () => {
     assert.equal(await rabbit.channel.get(FEED_POST, { noAck: true }), false);
   });
 
+  test('a backfilled verdict of a listed author is history, never a task', async () => {
+    const claim = await insertClaim(t.sql, 'resolved', { author_x_user_id: LISTED });
+    const verdict = await t.db.transaction((tx) =>
+      recordEvent(
+        tx,
+        claim.id,
+        'claim.judged',
+        {
+          slug: claim.slug,
+          authorXUserId: LISTED,
+          outcome: 'hit',
+          decidedBy: 'evidence',
+          backfilled: true,
+        },
+        new Date(),
+      ),
+    );
+    await publishBatch(t.db, rabbitSink(rabbit.channel, new Set([LISTED])));
+    assert.equal((await deliveries('rabbitmq'))[verdict.id], 'not_applicable');
+    assert.equal(await rabbit.channel.get(FEED_POST, { noAck: true }), false);
+  });
+
   test('Kafka down: RabbitMQ is still delivered, and Kafka catches up in order', async () => {
     const { claimId } = await judged(LISTED);
     const real = await kafkaSink(kafka, topic);
@@ -195,12 +217,15 @@ describe('the publisher', () => {
     );
   });
 
-  test('an unroutable task is not marked delivered', async () => {
+  test('an unroutable task is not marked delivered, and the pass fails so the loop backs off', async () => {
     const { verdictId } = await judged(LISTED);
     const channel: ConfirmChannel = rabbit.channel;
     await channel.unbindQueue(FEED_POST, TASKS_EXCHANGE, FEED_POST);
     try {
-      await publishBatch(t.db, rabbitSink(channel, new Set([LISTED])));
+      await assert.rejects(
+        publishBatch(t.db, rabbitSink(channel, new Set([LISTED]))),
+        /1 events refused by rabbitmq/,
+      );
     } finally {
       await channel.bindQueue(FEED_POST, TASKS_EXCHANGE, FEED_POST);
     }

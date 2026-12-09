@@ -128,12 +128,15 @@ per change), nobody publishes them until production moves, and the publisher the
 ### Queue consumer (`src/content/repost-consumer.ts`)
 
 Prefetch 1. Per message: ledger check first (finished → ack, nothing counted); raise `task_attempts.attempts`
-(its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
-reply not posted yet → wait through the delays, then final `skipped`; run `runVerdictRepost`; record the ledger
-row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
+(its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP → final `skipped`; a reply not posted yet, or marked with no post id
+(in flight or uncertain) → wait through the delays, then final `skipped`; run `runVerdictRepost`, once (a failed
+repost → final `skipped`); record the ledger row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
 (contracts/events.md). A skipped task's reason is kept in `task_attempts.last_error` as `skipped: <reason>`. The queue
 names are a `Topology` argument: production uses deploy/rabbitmq/definitions.json, and the tests declare their own
-copy under a fresh prefix with 300 ms delays (the "test-only setting" of T1220).
+copy under a fresh prefix with 300 ms delays (the "test-only setting" of T1220). On SIGTERM it cancels the consumer
+and waits for the task in hand before the database closes; a lost connection exits non-zero for a restart. The
+publisher's sinks connect on first use and again after a failure, so a broker down at start or restarting is a
+backed-off pass, never a crash of the other broker's loop.
 
 ### Cache and limits (`src/cache/`)
 

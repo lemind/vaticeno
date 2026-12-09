@@ -114,6 +114,22 @@ describe('a reader', () => {
       'the rejected event is not guessed at, and 3 is not held back',
     );
   });
+
+  test('an unreadable event first read fills the gap below it before it is ledgered as rejected', async () => {
+    const [, second, third] = await threeEvents();
+    const { applied, apply } = recorder();
+    assert.equal(
+      await readEvent(
+        t.db,
+        READER,
+        { eventId: second!.eventId, value: 'not json' },
+        apply,
+      ),
+      'rejected',
+    );
+    assert.equal(await readEvent(t.db, READER, third!, apply), 'applied');
+    assert.deepEqual(applied, [1, 3], 'event 1 is never skipped');
+  });
 });
 
 // The same claim's events, read back from Postgres.

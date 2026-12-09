@@ -1,49 +1,52 @@
 // npm run events:publish [-- --broker kafka|rabbitmq] — the publisher (spec 012 T1215): runs until SIGTERM, one
-// loop per broker. A broker with no address configured refuses to start: nothing else needs the brokers.
+// loop per broker. A broker with no address configured refuses to start; one that is down only backs off.
 import { getDb, getLockSql } from '../db/client.js';
 import { createKafka, kafkaSink } from '../events/kafka.js';
 import { type Broker, type BrokerSink, runPublisher } from '../events/publisher.js';
-import { connectRabbit, rabbitSink } from '../events/rabbit.js';
+import { reconnectingRabbitSink } from '../events/rabbit.js';
 import { cliArgs, runCli } from './run.js';
 
 await runCli('events-publish', async (config) => {
   const { values } = cliArgs({ broker: { type: 'string' } });
-  const brokers: Broker[] =
-    values.broker === undefined
-      ? ['kafka', 'rabbitmq']
-      : values.broker === 'kafka' || values.broker === 'rabbitmq'
-        ? [values.broker]
-        : (() => {
-            throw new Error('--broker is kafka or rabbitmq');
-          })();
+  let brokers: Broker[] = ['kafka', 'rabbitmq'];
+  if (values.broker === 'kafka' || values.broker === 'rabbitmq')
+    brokers = [values.broker];
+  else if (values.broker !== undefined)
+    throw new Error('--broker is kafka or rabbitmq');
+  if (brokers.includes('kafka') && config.KAFKA_BROKERS.length === 0)
+    throw new Error('KAFKA_BROKERS is not set');
+  const rabbitUrl = config.RABBITMQ_URL;
+  if (brokers.includes('rabbitmq') && !rabbitUrl)
+    throw new Error('RABBITMQ_URL is not set');
+
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT'] as const)
     process.once(signal, () => stop.abort());
 
-  const closers: Array<() => Promise<void>> = [];
-  const sinks: BrokerSink[] = [];
-  if (brokers.includes('kafka')) {
-    if (config.KAFKA_BROKERS.length === 0)
-      throw new Error('KAFKA_BROKERS is not set');
-    const sink = await kafkaSink(
-      createKafka(config.KAFKA_BROKERS, 'vaticeno-publisher'),
-    );
-    closers.push(sink.close);
-    sinks.push(sink);
-  }
-  if (brokers.includes('rabbitmq')) {
-    if (!config.RABBITMQ_URL) throw new Error('RABBITMQ_URL is not set');
-    const rabbit = await connectRabbit(config.RABBITMQ_URL);
-    closers.push(rabbit.close);
-    sinks.push(rabbitSink(rabbit.channel, new Set(config.FEED_SHOW_AUTHOR_IDS)));
-  }
+  const sinks: Array<BrokerSink & { close: () => Promise<void> }> = [];
   try {
-    await Promise.all(
+    if (brokers.includes('kafka'))
+      sinks.push(
+        await kafkaSink(createKafka(config.KAFKA_BROKERS, 'vaticeno-publisher')),
+      );
+    if (rabbitUrl && brokers.includes('rabbitmq'))
+      sinks.push(
+        reconnectingRabbitSink(rabbitUrl, new Set(config.FEED_SHOW_AUTHOR_IDS)),
+      );
+    // A loop that dies (its lock connection lost) stops the other, and both finish before the sinks close.
+    const runs = await Promise.allSettled(
       sinks.map((sink) =>
-        runPublisher(getDb(), getLockSql(), sink, { signal: stop.signal }),
+        runPublisher(getDb(), getLockSql(), sink, { signal: stop.signal }).catch(
+          (error: unknown) => {
+            stop.abort();
+            throw error;
+          },
+        ),
       ),
     );
+    const failed = runs.find((run) => run.status === 'rejected');
+    if (failed) throw failed.reason;
   } finally {
-    for (const close of closers) await close();
+    for (const sink of sinks) await sink.close();
   }
 });

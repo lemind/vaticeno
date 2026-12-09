@@ -60,7 +60,7 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
 | `feed.post.delay.1`…`.4` | quorum queues, `vaticeno.retry` keys `delay.1`…`delay.4` | `x-message-ttl` 30 s, 2 min, 10 min, 30 min; `x-dead-letter-exchange: vaticeno.tasks`, `x-dead-letter-routing-key: feed.post`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
 | `feed.post.dead` | quorum queue, `vaticeno.tasks` key `feed.post.dead` | `x-delivery-limit: -1` (unlimited, replacing RabbitMQ 4's default of 20: it is read by hand, and a message read and requeued is never dropped) |
 
-- Published by the publisher only for a `claim.judged` event whose author is on the owner's list
+- Published by the publisher only for a live (not `backfilled`) `claim.judged` event whose author is on the owner's list
   (`FEED_SHOW_AUTHOR_IDS`, decision 011), with `message-id` = the event id (the task's stable id). Every other
   event, an unlisted author's verdict included, gets `event_deliveries (id, 'rabbitmq', 'not_applicable')`: the
   queue carries tasks, not the history. The task is a trigger: the consumer runs the existing verdict-repost step
@@ -68,15 +68,17 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
   first, one a day, spec 005 FR-014b), its reservation and its caps.
 - **What each result does**:
   - posted, cap reached, nothing new, not listed, corrected: final, recorded and acked.
-  - a reply withheld by STOP (`verdict_withheld`), or one marked sent with no post id (an uncertain send, never
-    retried, INIT_SPEC §6.7): final `skipped`.
-  - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld): **waiting**, retried through the
-    delays; still waiting after the last one → final `skipped: reply not posted`, never a dead letter (the daily
+  - a reply withheld by STOP (`verdict_withheld`): final `skipped`.
+  - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld), or marked with no post id (being
+    sent right now, or an uncertain send, INIT_SPEC §6.7): **waiting**, retried through the delays; still so after
+    the last one → final `skipped: reply not posted` or `skipped: reply uncertain`, never a dead letter (the daily
     verdict run picks the claim up later).
-  - an error (X refuses or fails, the database fails, a crash): retried through the delays; after the fifth
-    attempt, a dead letter.
+  - the repost failed at X: one try, as the daily run: final `skipped: repost failed`. X may have seen the post,
+    and a retry would take the next verdict.
+  - an error (the database fails, a crash): retried through the delays; after the fifth attempt, a dead letter.
 - Published persistent, `mandatory`, on a confirm channel. Delivered = confirmed → `event_deliveries (id,
-  'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, retried next pass, logged.
+  'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, the pass fails and the publisher backs off,
+  logged; the rest of the batch is marked.
 - **One delay queue per attempt** (research R12): a quorum queue expires messages from its head, so mixed delays in
   one queue would hold a 30-second retry behind a 30-minute one.
 - **Order on receipt**: first the ledger: a task already finished (its `repost:v1` row exists) is acked at once,
