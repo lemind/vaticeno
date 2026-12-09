@@ -20,7 +20,9 @@ the droplet, unchanged in behaviour: with no broker configured, every path works
 
 ## Technical Context
 
-**Language/Version**: TypeScript on Node 22 (`tsx`), Python 3.12.
+**Language/Version**: TypeScript on Node 22 (`tsx`), Python 3.12. Node 22 is a requirement, not a floor: the Kafka client
+(`@confluentinc/kafka-javascript` 1.6) ships prebuilt binaries only for released Node ABIs, and its source build
+fails on Node 26 (measured 2026-12-09). CI, the droplet (`deploy/setup.sh`) and the images run Node 22.
 **Primary Dependencies** (new, each to be approved, research R3): Node `@confluentinc/kafka-javascript`,
 `amqplib`, `redis`, `prom-client`, `eslint`, `typescript-eslint`; Python `confluent-kafka`, `prometheus-client`.
 Tools, not packages: k3d, Helm, k6. Chart dependencies: `kube-prometheus-stack`, `keda`.
