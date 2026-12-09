@@ -29,6 +29,7 @@
     "events:replay": "tsx --env-file-if-exists=.env src/cli/events-replay.ts",
     "content:tick": "tsx --env-file-if-exists=.env src/cli/content-tick.ts",
     "content:job": "tsx --env-file-if-exists=.env src/cli/content-job.ts",
+    "content:consume": "tsx --env-file-if-exists=.env src/cli/content-consume.ts",
     "content:queue": "tsx --env-file-if-exists=.env src/cli/content-queue.ts",
     "content:topic": "tsx src/cli/content-topic.ts",
     "growth:week": "tsx --env-file-if-exists=.env src/cli/growth-week.ts",

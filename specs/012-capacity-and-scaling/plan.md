@@ -22,7 +22,7 @@ the droplet, unchanged in behaviour: with no broker configured, every path works
 
 **Language/Version**: TypeScript on Node 22 (`tsx`), Python 3.12. Node 22 is a requirement, not a floor: the Kafka client
 (`@confluentinc/kafka-javascript` 1.6) ships prebuilt binaries only for released Node ABIs, and its source build
-fails on Node 26 (measured 2026-12-09). CI, the droplet (`deploy/setup.sh`) and the images run Node 22.
+fails on Node 26 (measured 2026-12-09). CI, the droplet (`deploy/setup.sh`) and the images run Node 22. `.nvmrc` pins it for local work.
 **Primary Dependencies** (new, each to be approved, research R3): Node `@confluentinc/kafka-javascript`,
 `amqplib`, `redis`, `prom-client`, `eslint`, `typescript-eslint`; Python `confluent-kafka`, `prometheus-client`.
 Tools, not packages: k3d, Helm, k6. Chart dependencies: `kube-prometheus-stack`, `keda`.
@@ -131,7 +131,9 @@ Prefetch 1. Per message: ledger check first (finished → ack, nothing counted);
 (its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
 reply not posted yet → wait through the delays, then final `skipped`; run `runVerdictRepost`; record the ledger
 row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
-(contracts/events.md).
+(contracts/events.md). A skipped task's reason is kept in `task_attempts.last_error` as `skipped: <reason>`. The queue
+names are a `Topology` argument: production uses deploy/rabbitmq/definitions.json, and the tests declare their own
+copy under a fresh prefix with 300 ms delays (the "test-only setting" of T1220).
 
 ### Cache and limits (`src/cache/`)
 
