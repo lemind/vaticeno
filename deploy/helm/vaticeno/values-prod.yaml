@@ -1,0 +1,21 @@
+# The shape of a production cluster: never applied (production stays on the droplet, deploy/deploy.sh).
+images:
+  node: ghcr.io/lemind/vaticeno/vaticeno-node:COMMIT
+  python: ghcr.io/lemind/vaticeno/vaticeno-python:COMMIT
+  pullPolicy: IfNotPresent
+env:
+  LLM_MODE: live
+  ENABLE_X: "true"
+  ENABLE_FEED: "true"
+  FEED_DRY_RUN: "false"
+  X_API_BASE: ""
+  GEMINI_BASE_URL: ""
+web:
+  replicas: 2
+  host: vaticeno.n30sk.cc
+  env:
+    RATE_LIMIT_PER_MINUTE: "120"
+    TRUSTED_PROXIES: "" # the ingress controller's addresses
+status:
+  host: status.vaticeno.n30sk.cc
+markets: [] # one entry per live market, as the droplet's vaticeno-settle@ units

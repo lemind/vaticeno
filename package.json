@@ -27,6 +27,7 @@
     "state:import": "tsx --env-file-if-exists=.env src/cli/state-import.ts",
     "events:publish": "tsx --env-file-if-exists=.env src/cli/events-publish.ts",
     "events:replay": "tsx --env-file-if-exists=.env src/cli/events-replay.ts",
+    "seed:claims": "tsx --env-file-if-exists=.env src/cli/seed-claims.ts",
     "events:invalidate": "tsx --env-file-if-exists=.env src/cli/events-invalidate.ts",
     "content:tick": "tsx --env-file-if-exists=.env src/cli/content-tick.ts",
     "content:job": "tsx --env-file-if-exists=.env src/cli/content-job.ts",

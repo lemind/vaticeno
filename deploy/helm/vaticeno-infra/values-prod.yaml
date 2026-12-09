@@ -1,0 +1,13 @@
+# The shape of a production cluster: never applied (production stays on the droplet, deploy/deploy.sh).
+kafka:
+  replicas: 3
+  replicationFactor: 3
+  minInsyncReplicas: 2
+  storage: 20Gi
+  memory: 2Gi
+postgres:
+  enabled: false # the managed database
+pgbouncer:
+  enabled: false # the provider's pooler
+anvil:
+  enabled: false

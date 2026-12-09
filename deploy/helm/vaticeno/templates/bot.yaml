@@ -1,0 +1,24 @@
+# The mentions, the lock, the resolver and every in-process job: one replica, never two at once (research R9).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bot
+  template:
+    metadata:
+      labels:
+        app: bot
+    spec:
+      containers:
+        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "bot" "script" "src/web/server.ts" "env" (dict "ENABLE_JOBS" "true")) | nindent 8 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 10

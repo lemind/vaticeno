@@ -212,8 +212,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     rateLimitPerMinute: config.RATE_LIMIT_PER_MINUTE,
     trustedProxies: config.TRUSTED_PROXIES,
   });
-  // Caddy in front terminates HTTPS; the app is never reachable directly from outside.
-  await app.listen({ port: config.PORT, host: '127.0.0.1' });
+  // Caddy (or a cluster's ingress) in front terminates HTTPS; the app is never reachable directly from outside.
+  await app.listen({ port: config.PORT, host: config.LISTEN_HOST });
   const deps = buildDeps(config);
   const bot = config.ENABLE_X ? buildBotDeps(deps) : null;
   // On X the lock job re-reads the real post; without X, the Stage 0 simulation file.

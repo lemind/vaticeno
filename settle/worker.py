@@ -33,6 +33,7 @@ from settle.alerts import Alerts
 from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, Stake, claim_hash, correction_ref, evidence_ref
 from settle.events import observe_stakes
 from settle.health import record_health
+from settle.lock import ensure_held, hold_lock
 from settle.tron import TRON_CHAIN_IDS, TRX_USD, TronEscrow
 
 POLL_SECONDS = 60
@@ -470,8 +471,11 @@ def main() -> None:
     alerts = Alerts(os.environ.get("SENTRY_DSN"))
     sign = os.environ.get("SIGN_AUTHORIZATIONS", "1") == "1"
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
+    # Held for life: a second worker on this market waits here and never sends (spec 012 research R9).
+    lock = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network, escrow.address)
     registered = False
     while True:
+        ensure_held(lock, escrow.network)
         started = datetime.now(UTC)
         try:
             with psycopg.connect(os.environ["DATABASE_URL_SETTLE"], connect_timeout=CONNECT_TIMEOUT_SECONDS,

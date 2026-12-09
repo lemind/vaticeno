@@ -1,0 +1,29 @@
+# The event pipeline's processes (contracts/events.md). The publisher is one replica, never two at once; the readers
+# and the consumer may scale (KEDA, T1240). The consumer runs the feed in dry run unless values say otherwise.
+{{- $workers := list
+  (dict "name" "publisher" "script" "src/cli/events-publish.ts" "recreate" true)
+  (dict "name" "invalidator" "script" "src/cli/events-invalidate.ts")
+  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "env" (dict "ENABLE_FEED" "true")) }}
+{{- range $workers }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+spec:
+  replicas: 1
+  {{- if .recreate }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .name }}
+    spec:
+      containers:
+        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env) | nindent 8 }}
+{{- end }}

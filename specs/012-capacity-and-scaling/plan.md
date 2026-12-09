@@ -212,7 +212,10 @@ than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily cou
   Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, HPA, KEDA
   ScaledObjects, ServiceMonitors, Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`,
   `values-local.yaml`, `values-prod.yaml`.
-- `deploy/k3d/up.sh`, `down.sh`.
+- `deploy/k3d/up.sh`, `down.sh`. `up.sh` writes `deploy/k3d/local.env` (ignored by git) on its first run, builds
+  the escrow's bytecode with forge into a ConfigMap, and seeds claims with `npm run seed:claims`. Pods listen on
+  `LISTEN_HOST=0.0.0.0` (the droplet keeps the 127.0.0.1 default); the web pods trust the pod network (traefik).
+  The escrow on anvil sits at the addresses anvil's account 0 gives its first two deployments, so values name them.
 
 ### Load (`load/`)
 

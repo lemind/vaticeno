@@ -1,0 +1,49 @@
+# The owner's status page (003 Stage 1): read-only role, its own sign-in.
+apiVersion: v1
+kind: Service
+metadata:
+  name: status
+spec:
+  selector:
+    app: status
+  ports:
+    - port: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: status
+  template:
+    metadata:
+      labels:
+        app: status
+    spec:
+      containers:
+        - name: status
+          image: {{ .Values.images.python }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            {{- range $key := list "DATABASE_URL_RO" "STATUS_PASSWORD_HASH" "STATUS_SECRET" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: {{ $key }}
+            {{- end }}
+            {{- with first .Values.markets }}
+            - name: ESCROW_ADDRESS
+              value: {{ .escrow | quote }}
+            - name: ESCROW_CHAIN_ID
+              value: {{ .chainId | quote }}
+            {{- end }}
+          ports:
+            - containerPort: 3001
+          readinessProbe:
+            tcpSocket:
+              port: 3001
+            periodSeconds: 5

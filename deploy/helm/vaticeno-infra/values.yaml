@@ -1,0 +1,40 @@
+# Defaults are the local cluster's; values-prod.yaml is the shape of a production cluster (never applied).
+kafka:
+  image: apache/kafka:4.1.0
+  replicas: 1
+  replicationFactor: 1
+  minInsyncReplicas: 1
+  # One id for every broker of this cluster (KRaft); any 22-character base64 uuid.
+  clusterId: dmF0aWNlbm8tbG9jYWwtMQ
+  topic: claim-events
+  partitions: 6
+  retentionMs: 2592000000 # 30 days (contracts/events.md)
+  storage: 2Gi
+  memory: 1Gi
+
+rabbitmq:
+  image: rabbitmq:4.4.1-management # 4.x (research R4)
+  memory: 512Mi
+
+redis:
+  image: redis:7.4-alpine
+  memory: 256Mi
+
+# Local only: production keeps its managed database and pooler.
+postgres:
+  enabled: true
+  image: postgres:17
+  maxConnections: 60 # production's, read 2026-12-06
+  storage: 2Gi
+
+pgbouncer:
+  enabled: true
+  image: edoburu/pgbouncer:v1.24.1-p1
+  # UNRECONCILED: production's pool sizes are not read yet (T1243).
+  defaultPoolSize: 10
+  maxClientConn: 400
+
+anvil:
+  enabled: true
+  image: ghcr.io/foundry-rs/foundry:v1.8.5
+  chainId: 84532 # Base Sepolia's id, so the app's known networks list it

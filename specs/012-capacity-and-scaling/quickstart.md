@@ -17,7 +17,8 @@ kubectl -n vaticeno get pods  # all Running/Completed: web, bot, status, settle-
                               # pgbouncer, anvil, stub; and the monitoring and keda namespaces
 ```
 
-`up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Pages are at
+`up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Until T1241 and Phase 9, the
+`stub` and `statistics` pods are not there yet, and X stays off (`ENABLE_X=false`). Pages are at
 `http://localhost:8080`, the status page at `http://status.localhost:8080`, Grafana at
 `http://grafana.localhost:8080`.
 

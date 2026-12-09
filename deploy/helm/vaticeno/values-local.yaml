@@ -1,0 +1,6 @@
+# The k3d cluster (deploy/k3d/up.sh). Load runs ask far faster than a reader, each locust user from its own
+# forwarded address, which only the ingress (k3d's traefik, in the pod network) may set.
+web:
+  env:
+    RATE_LIMIT_PER_MINUTE: "1000000"
+    TRUSTED_PROXIES: 10.42.0.0/16

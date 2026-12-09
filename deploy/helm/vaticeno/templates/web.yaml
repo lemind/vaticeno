@@ -1,0 +1,41 @@
+# The public pages, scaled out (research R5): no jobs, the transaction pooler.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        {{- $env := merge (dict "ENABLE_JOBS" "false") .Values.web.env }}
+        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "web" "script" "src/web/server.ts" "pooler" "transaction" "env" $env) | nindent 8 }}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 20
+            failureThreshold: 6

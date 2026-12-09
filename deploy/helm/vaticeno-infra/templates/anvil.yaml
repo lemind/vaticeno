@@ -1,0 +1,100 @@
+{{- if .Values.anvil.enabled }}
+# Local only: a chain for the settlement worker, its state kept across restarts, and escrow v2 deployed on it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: anvil
+spec:
+  selector:
+    app: anvil
+  ports:
+    - port: 8545
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: anvil-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: anvil
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: anvil
+  template:
+    metadata:
+      labels:
+        app: anvil
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: anvil
+          image: {{ .Values.anvil.image }}
+          command: [anvil]
+          args:
+            - --host=0.0.0.0
+            - --chain-id={{ .Values.anvil.chainId }}
+            - --state=/data/state.json
+            - --state-interval=30
+          ports:
+            - containerPort: 8545
+          readinessProbe:
+            tcpSocket:
+              port: 8545
+            periodSeconds: 3
+          volumeMounts:
+            - name: state
+              mountPath: /data
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: anvil-state
+---
+# The bytecode comes from the ConfigMap deploy/k3d/up.sh makes with forge build, never from this chart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deploy-escrow
+data:
+  deploy-escrow.sh: {{ .Files.Get "files/deploy-escrow.sh" | quote }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: deploy-escrow
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: deploy
+          image: {{ .Values.anvil.image }}
+          command: [sh, /script/deploy-escrow.sh]
+          volumeMounts:
+            - name: script
+              mountPath: /script
+            - name: bytecode
+              mountPath: /bytecode
+      volumes:
+        - name: script
+          configMap:
+            name: deploy-escrow
+        - name: bytecode
+          configMap:
+            name: escrow-bytecode
+{{- end }}

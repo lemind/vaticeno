@@ -1,0 +1,49 @@
+# Defaults are the local cluster's; values-prod.yaml is the shape of a production cluster (never applied).
+images:
+  node: vaticeno-node:dev
+  python: vaticeno-python:dev
+  pullPolicy: IfNotPresent
+
+# Every Node process reads these (ConfigMap vaticeno-env); secrets come from the Secret vaticeno-secrets that
+# deploy/k3d/up.sh creates from the uncommitted deploy/k3d/local.env. DATABASE_POOLER is set per workload.
+env:
+  NODE_ENV: production
+  LISTEN_HOST: 0.0.0.0
+  LLM_MODE: replay
+  ENABLE_X: "false" # true once the X stub runs in the cluster (T1241)
+  ENABLE_FEED: "false"
+  FEED_DRY_RUN: "true"
+  X_BOT_HANDLE: vaticeno
+  X_API_BASE: http://stub:8080 # never the real X: the stub (T1241)
+  GEMINI_BASE_URL: http://stub:8080 # never a paid model: the stub (T1241)
+  KAFKA_BROKERS: kafka:9092
+  REDIS_URL: redis://redis:6379
+  # The local chain's escrow v2 and test USDC (vaticeno-infra files/deploy-escrow.sh): chain:version:escrow:token.
+  WAGER_NETWORKS: 84532:2:0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512:0x5FbDB2315678afecb367f032d93F642f64180aa3
+
+web:
+  replicas: 1
+  host: localhost
+  env:
+    RATE_LIMIT_PER_MINUTE: "120"
+    TRUSTED_PROXIES: "" # the ingress's addresses; empty trusts loopback only
+
+status:
+  host: status.localhost
+
+# One settlement worker per market, each with its own oracle key in Secret vaticeno-oracle-<key>.
+markets:
+  - key: base-local
+    chainId: 84532
+    version: 2
+    escrow: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
+    rpcUrl: http://anvil:8545
+
+# The feed's systemd timers (deploy/vaticeno-content-*.timer), UTC.
+contentJobs:
+  pool: "23 9 * * *"
+  original: "41 13 * * *"
+  record: "47 9 * * 5"
+  race: "13 14 * * 5,6"
+  event: "11 15 * * *"
+  verdict: "29 16 * * *"

@@ -1,0 +1,20 @@
+# The feed's jobs on the systemd timers' times (deploy/vaticeno-content-*.timer): a stopped bot never stops the feed.
+{{- range $job, $schedule := .Values.contentJobs }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: content-{{ $job }}
+spec:
+  schedule: {{ $schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a post is never retried after a failed run (INIT_SPEC §6.7)
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            {{- include "vaticeno.nodeContainer" (dict "root" $ "name" "content" "script" "src/cli/content-job.ts" "args" (list $job)) | nindent 12 }}
+{{- end }}

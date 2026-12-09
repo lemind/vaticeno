@@ -141,6 +141,8 @@ const CoreEnvSchema = z
       .transform((v) => v || undefined)
       .optional(),
     PORT: port.default(3000),
+    // The droplet listens on loopback behind Caddy; a cluster pod on every address, for its ingress (spec 012).
+    LISTEN_HOST: z.preprocess(blankIsUnset, z.ipv4().default('127.0.0.1')),
     // Run the jobs (lock, expiry, resolver) inside the web server. Exactly one instance may set it.
     ENABLE_JOBS: z
       .enum(['true', 'false'])
