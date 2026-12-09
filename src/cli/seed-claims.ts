@@ -1,14 +1,16 @@
 // npm run seed:claims -- --count 200 — claims for the local cluster's pages and load runs (spec 012 T1236): drafts
 // in their edit window and locked claims waiting on their deadline, from 20 authors. Local databases only; run
 // events:backfill after, so the log has their events.
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { newSlug } from '../contract/slug.js';
 import { getDb } from '../db/client.js';
-import { claims, positions } from '../db/schema.js';
+import { claims, positions, settlementOutbox } from '../db/schema.js';
 import { log } from '../log.js';
+import { wagerNetworks } from '../wager/networks.js';
 import { cliArgs, runCli } from './run.js';
 
-// The hosts a load run may write to (load/guard.py): this machine and the cluster's own services.
+// This machine and the local cluster's own database services.
 const LOCAL_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
@@ -29,6 +31,9 @@ await runCli('seed-claims', async (config) => {
     throw new Error(`${host} is not a local database; seeds go to local ones only`);
 
   const db = getDb();
+  // A locked seed is locked as src/lifecycle/lock.ts locks: one settlement row per network.
+  const keys = wagerNetworks(config).map((n) => n.key);
+  const networks = keys.length ? keys : ['84532'];
   const now = Date.now();
   for (let i = 0; i < count; i++) {
     const locked = i % 2 === 0;
@@ -65,7 +70,11 @@ await runCli('seed-claims', async (config) => {
       const [claim] = await tx
         .insert(claims)
         .values({
-          slug: randomBytes(4).toString('hex').slice(0, 6),
+          slug: await newSlug(async (slug) =>
+            Boolean(
+              (await tx.select().from(claims).where(eq(claims.slug, slug))).length,
+            ),
+          ),
           sourceTweetId: String(randomInt(1e12, 9e12)),
           summonTweetId: String(randomInt(1e12, 9e12)),
           sourceVersion: 'v1',
@@ -84,11 +93,21 @@ await runCli('seed-claims', async (config) => {
         stance: 'agree',
         isAuthor: true,
       });
-      if (locked)
-        await tx
-          .update(claims)
-          .set({ status: 'locked' })
-          .where(eq(claims.id, claim!.id));
+      if (!locked) return;
+      await tx
+        .update(claims)
+        .set({
+          status: 'locked',
+          lockedSourceVersion: 'v1',
+          lockedSourceHash: createHash('sha256')
+            .update(`seed ${claim!.id}`)
+            .digest('hex'),
+          nextCheckAt: deadline,
+        })
+        .where(eq(claims.id, claim!.id));
+      await tx
+        .insert(settlementOutbox)
+        .values(networks.map((network) => ({ claimId: claim!.id, network })));
     });
   }
   log('info', 'claims seeded', { event: 'seed.claims', count });

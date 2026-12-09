@@ -311,7 +311,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **FR-1219**: Pages and the bot are separate workloads from one image, split by the existing jobs flag; pages scale
   1–4 on CPU; queue consumers 1–3 on queue depth; log consumers up to one per partition on lag.
 - **FR-1220**: The bot, the publisher and each market's settlement worker run as exactly one copy, never
-  overlapping in a rollout. Each settlement worker holds a session lock per network and contract for its whole life
+  overlapping in a rollout. Each settlement worker holds a session lock per network for its whole life
   and sends nothing without it; the publisher holds one per broker and publishes nothing without it.
 - **FR-1221**: Migrations run before a release starts and stay backward compatible, so a rollback never needs a
   down migration. The bot's memory moves into the database but keeps the old files current on every write until

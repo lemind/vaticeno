@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import stat
-import time
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,7 +42,6 @@ POLL_SECONDS = 60
 CHAIN_ERRORS = (ChainMismatch, Web3Exception, RuntimeError, OSError, ValueError, httpx2.HTTPError,
                 tron_errors.ApiError, tron_errors.TransactionError, tron_errors.TvmError,
                 tron_errors.ValidationError, tron_errors.UnknownError, tron_errors.BugInJavaTron)
-CONNECT_TIMEOUT_SECONDS = 5
 
 log = logging.getLogger("vaticeno.settle")
 
@@ -471,35 +471,37 @@ def main() -> None:
     alerts = Alerts(os.environ.get("SENTRY_DSN"))
     sign = os.environ.get("SIGN_AUTHORIZATIONS", "1") == "1"
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
-    # Held for life: a second worker on this market waits here and never sends (spec 012 research R9).
-    lock = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network, escrow.address)
+    # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).
+    conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network)
+    # Kubernetes runs this as PID 1, which ignores SIGTERM without a handler: stop after the pass in hand.
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     registered = False
-    while True:
-        ensure_held(lock, escrow.network)
+    while not stopping.is_set():
+        ensure_held(conn, escrow.network)
         started = datetime.now(UTC)
         try:
-            with psycopg.connect(os.environ["DATABASE_URL_SETTLE"], connect_timeout=CONNECT_TIMEOUT_SECONDS,
-                                 autocommit=True) as conn:
-                if not registered:
-                    register(conn, escrow)
-                    registered = True
-                try:
-                    run_once(conn, escrow, started, sign, alerts)
-                    heartbeat(conn, escrow, started, None)
-                except Exception as error:
-                    heartbeat(conn, escrow, started, error)
-                    log.exception("settle.run_failed")
-                if isinstance(escrow, TronEscrow):
-                    spent = escrow.drain_costs()
-                    try:  # bookkeeping: a refused row never marks the pass that settled as failed
-                        record_tron_costs(conn, spent)
-                    except psycopg.Error:
-                        log.exception("settle.costs_unrecorded sun=%s", spent)
-                # After settling, never before: a slow read here never delays a verdict reaching the chain.
-                record_health(conn, escrow, datetime.now(UTC), alerts)
+            if not registered:
+                register(conn, escrow)
+                registered = True
+            try:
+                run_once(conn, escrow, started, sign, alerts)
+                heartbeat(conn, escrow, started, None)
+            except Exception as error:
+                heartbeat(conn, escrow, started, error)
+                log.exception("settle.run_failed")
+            if isinstance(escrow, TronEscrow):
+                spent = escrow.drain_costs()
+                try:  # bookkeeping: a refused row never marks the pass that settled as failed
+                    record_tron_costs(conn, spent)
+                except psycopg.Error:
+                    log.exception("settle.costs_unrecorded sun=%s", spent)
+            # After settling, never before: a slow read here never delays a verdict reaching the chain.
+            record_health(conn, escrow, datetime.now(UTC), alerts)
         except psycopg.Error:
-            log.exception("settle.database_unreachable")  # no heartbeat possible: the page shows it late
-        time.sleep(POLL_SECONDS)
+            log.exception("settle.database_unreachable")  # the next pass's ensure_held exits if the lock is gone
+        stopping.wait(POLL_SECONDS)
+    log.info("settle.stopped network=%s", escrow.network)
 
 
 def _rows(conn: psycopg.Connection, sql: str, params: tuple = ()) -> list[dict]:

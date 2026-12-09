@@ -1,7 +1,6 @@
 #!/bin/sh
-# Escrow v2 on the local chain (spec 012 T1234), from bytecode deploy/k3d/up.sh built with forge. Anvil's public test
-# accounts: 0 deploys and receives fees, 1 is the oracle, 2 the guardian. The addresses follow from account 0's nonces
-# (0: the token, 1: the escrow), so values-local.yaml can name them. A rerun on a deployed chain changes nothing.
+# Escrow v2 on the local chain (spec 012 T1234) from up.sh's forge build. Anvil accounts 0/1/2: deployer, oracle,
+# guardian; deployer nonces 0 and 1 fix the token and escrow addresses the values name. A rerun changes nothing.
 set -eu
 RPC="${RPC_URL:-http://anvil:8545}"
 BYTECODE="${BYTECODE_DIR:-/bytecode}"
@@ -18,11 +17,12 @@ if [ "$(cast code "$ESCROW" --rpc-url "$RPC")" != "0x" ]; then
   echo "escrow already at $ESCROW"
   exit 0
 fi
-if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" != "0" ]; then
-  echo "the deployer has sent before: the addresses would not be $TOKEN and $ESCROW" >&2
-  exit 1
-fi
-cast send --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --create "$(cat "$BYTECODE/TestUsdc.bin")" >/dev/null
+# A run that stopped after the token resumes at the escrow; any other history moves the addresses.
+case "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" in
+  0) cast send --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --create "$(cat "$BYTECODE/TestUsdc.bin")" >/dev/null ;;
+  1) [ "$(cast code "$TOKEN" --rpc-url "$RPC")" != "0x" ] || { echo "nonce 1 but no token at $TOKEN" >&2; exit 1; } ;;
+  *) echo "the deployer has sent before: the escrow would not be at $ESCROW" >&2; exit 1 ;;
+esac
 # docs/decisions/007-escrow-v2.md's numbers, as contracts/script/DeployV2.s.sol deploys them.
 cast send --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --create "$(cat "$BYTECODE/EscrowV2.bin")" \
   "constructor((address,address,address,address,uint16,uint64,uint64,uint64,uint64,uint128,uint128,uint128,uint128))" \

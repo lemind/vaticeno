@@ -119,9 +119,12 @@ every row on 2026-12-08 (T1202).
 
 - **Bot and settlement workers**: Deployment, one replica, `strategy: Recreate`.
 - **Settlement worker lock**: at start, a dedicated psycopg connection takes
-  `pg_try_advisory_lock(hashtext('settle:' || network || ':' || contract))` and holds it for life. No lock: the
-  worker logs, waits and retries without sending. A dropped lock connection: the worker exits non-zero, and
-  Kubernetes restarts it. The workers reach Postgres through the session pooler.
+  `pg_try_advisory_lock(hashtext('settle:' || network))` and holds it for life. Per network, as the outbox rows are
+  split, so a stale second contract on the same network is refused too. Every pass runs on that connection: once it
+  is lost the next statement fails, so at most the send in flight completes. No lock: the worker logs, waits and
+  retries without sending. A dropped lock connection: the worker exits non-zero, and Kubernetes restarts it. TCP
+  keepalives notice a dead peer in about a minute (UNRECONCILED). SIGTERM stops it after the pass in hand. The
+  workers reach Postgres through the session pooler.
 
 ## R10. Releases and migrations
 

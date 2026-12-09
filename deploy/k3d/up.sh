@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# The local cluster (spec 012 quickstart step 1): k3d cluster "vaticeno", both images built and imported, the
-# Secrets from the uncommitted local.env (written with fresh local values on the first run), keda and
-# kube-prometheus-stack, then vaticeno-infra, then vaticeno (its migration hook finds the database), then 200 claims.
-# Nothing here touches production, its database or X. Rerunning upgrades in place.
+# The local cluster (spec 012 quickstart step 1): images, Secrets, keda and monitoring, infra, the app, 200 claims.
+# Nothing here touches production or X; a rerun upgrades in place.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 CLUSTER=vaticeno
 NS=vaticeno
-# UNRECONCILED: pinned, not yet installed on a clean machine (T1236).
+# Installed on a fresh k3d cluster on 2026-12-09 (T1236a).
 KEDA_CHART_VERSION=2.17.2
 PROMETHEUS_CHART_VERSION=75.15.1
 
@@ -16,9 +14,11 @@ for tool in docker k3d kubectl helm forge jq; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed (quickstart, Prerequisites)" >&2; exit 1; }
 done
 
-# 1. The cluster; its load balancer serves the ingress on localhost:8080.
+# 1. The cluster; its load balancer serves the ingress on localhost:$PORT (K3D_PORT when 8080 is taken).
+PORT="${K3D_PORT:-8080}"
 if ! k3d cluster list "$CLUSTER" >/dev/null 2>&1; then
-  k3d cluster create "$CLUSTER" --port "8080:80@loadbalancer" --wait
+  # The API on loopback: reachable from this machine alone, and past any HTTP proxy that honours NO_PROXY.
+  k3d cluster create "$CLUSTER" --api-port 127.0.0.1:6550 --port "$PORT:80@loadbalancer" --wait
 fi
 kubectl config use-context "k3d-$CLUSTER" >/dev/null
 
@@ -33,18 +33,17 @@ for name in node python; do
 done
 k3d image import -c "$CLUSTER" "vaticeno-node:$TAG" "vaticeno-python:$TAG"
 
-# 3. Local secrets: written once with fresh values, never committed (.gitignore). The oracle key is anvil's public
-# test account 1, the oracle files/deploy-escrow.sh names.
+# 3. Local secrets, written once, never committed (.gitignore). The hash is quoted: it holds $. The oracle key is
+# anvil's public test account 1, as files/deploy-escrow.sh names it.
 ENV_FILE=deploy/k3d/local.env
 if [ ! -f "$ENV_FILE" ]; then
   status_password="$(openssl rand -hex 12)"
-  umask 077
-  cat > "$ENV_FILE" <<LOCAL
+  (umask 077 && cat > "$ENV_FILE") <<LOCAL
 DB_PASSWORD=$(openssl rand -hex 16)
 X_TOKEN_KEY=$(openssl rand -base64 32)
 STATUS_PASSWORD=$status_password
-STATUS_PASSWORD_HASH=$(docker run --rm "vaticeno-python:$TAG" python -c \
-  "from status.auth import hash_password; print(hash_password('$status_password'))")
+STATUS_PASSWORD_HASH='$(docker run --rm "vaticeno-python:$TAG" python -c \
+  "from status.auth import hash_password; print(hash_password('$status_password'))")'
 STATUS_SECRET=$(openssl rand -hex 32)
 ORACLE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
 LOCAL
@@ -67,6 +66,7 @@ apply_secret vaticeno-secrets \
   --from-literal=X_TOKEN_KEY="$X_TOKEN_KEY" \
   --from-literal=X_BEARER_TOKEN=stub --from-literal=X_API_KEY=stub --from-literal=X_API_KEY_SECRET=stub \
   --from-literal=X_ACCESS_TOKEN=stub --from-literal=X_ACCESS_TOKEN_SECRET=stub \
+  --from-literal=X_BOT_USER_ID=1 --from-literal=X_OAUTH2_CLIENT_ID=stub --from-literal=X_OAUTH2_CLIENT_SECRET=stub \
   --from-literal=GEMINI_API_KEY=stub \
   --from-literal=STATUS_PASSWORD_HASH="$STATUS_PASSWORD_HASH" \
   --from-literal=STATUS_SECRET="$STATUS_SECRET"
@@ -107,6 +107,6 @@ if [ "$count" -lt 200 ]; then
 fi
 
 echo
-echo "pages:   http://localhost:8080"
-echo "status:  http://status.localhost:8080 (password: STATUS_PASSWORD in $ENV_FILE)"
-echo "grafana: http://grafana.localhost:8080"
+echo "pages:   http://localhost:$PORT"
+echo "status:  http://status.localhost:$PORT (password: STATUS_PASSWORD in $ENV_FILE)"
+echo "grafana: http://grafana.localhost:$PORT"

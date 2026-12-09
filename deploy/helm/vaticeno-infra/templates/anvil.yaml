@@ -47,6 +47,8 @@ spec:
             - --chain-id={{ .Values.anvil.chainId }}
             - --state=/data/state.json
             - --state-interval=30
+            # Blocks without transactions, as on Base: the settle worker reads at "finalized", 64 blocks back.
+            - --block-time=2
           ports:
             - containerPort: 8545
           readinessProbe:

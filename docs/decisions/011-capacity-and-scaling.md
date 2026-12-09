@@ -145,7 +145,7 @@ behind the Service; `bot` sets it `true`, runs one replica, and takes no page tr
 
 **Singletons.** The bot and each settlement worker are Deployments with one replica and the `Recreate` strategy,
 so an old and a new pod never overlap during a rollout. That is the weaker guard. The stronger one: each
-settlement worker takes a Postgres session-level advisory lock per network and contract at start, on a dedicated
+settlement worker takes a Postgres session-level advisory lock per network at start, on a dedicated
 connection held for its whole life, and sends nothing without it; two copies could otherwise reorder one
 account's nonces. If that connection drops, the worker stops sending and exits, and Kubernetes restarts it. A
 test runs two workers on one market and shows only one sends.

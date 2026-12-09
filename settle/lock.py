@@ -1,9 +1,7 @@
 """One sending worker per market, whatever runs (spec 012 research R9).
 
-A dedicated session connection takes a Postgres advisory lock for the network and contract and keeps it for the
-worker's life. Without the lock a worker waits and never sends; with the lock's connection gone it exits non-zero,
-and its supervisor (systemd, Kubernetes) starts it again. Through the session pooler only: a transaction pooler
-would hand the locked server connection to other clients.
+One session holds an advisory lock on the network for the worker's life, and every pass runs on it; lost, the
+worker exits for its supervisor to restart. Session pooler only (research R9).
 """
 
 from __future__ import annotations
@@ -17,34 +15,38 @@ log = logging.getLogger("settle.lock")
 
 WAIT_SECONDS = 30
 CONNECT_TIMEOUT_SECONDS = 10
+# A dead peer is noticed in about a minute rather than the OS's two hours; the numbers are not measured (UNRECONCILED).
+KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3,
+             "tcp_user_timeout": 60_000}
 
 
-def lock_name(network: str, contract: str) -> str:
-    return f"settle:{network}:{contract.lower()}"
+def lock_name(network: str) -> str:
+    """The network, as the outbox rows are split: a second contract on the same network is the same lock."""
+    return f"settle:{network}"
 
 
-def try_lock(url: str, network: str, contract: str) -> psycopg.Connection | None:
+def try_lock(url: str, network: str) -> psycopg.Connection | None:
     """The connection holding the lock, or None when another worker holds it."""
-    conn = psycopg.connect(url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_SECONDS)
-    row = conn.execute("select pg_try_advisory_lock(hashtext(%s))", (lock_name(network, contract),)).fetchone()
+    conn = psycopg.connect(url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_SECONDS, **KEEPALIVE)
+    row = conn.execute("select pg_try_advisory_lock(hashtext(%s))", (lock_name(network),)).fetchone()
     if row and row[0]:
         return conn
     conn.close()
     return None
 
 
-def hold_lock(url: str, network: str, contract: str) -> psycopg.Connection:
-    """Waits until this worker holds the market's lock; the connection must stay open for the worker's life."""
+def hold_lock(url: str, network: str) -> psycopg.Connection:
+    """Waits until this worker holds the network's lock; the connection must stay open for the worker's life."""
     while True:
         try:
-            conn = try_lock(url, network, contract)
+            conn = try_lock(url, network)
         except psycopg.Error:
             log.exception("settle.lock_unreachable network=%s", network)
             conn = None
         if conn:
-            log.info("settle.lock_held network=%s contract=%s", network, contract)
+            log.info("settle.lock_held network=%s", network)
             return conn
-        log.info("settle.lock_waiting network=%s: another worker sends for this market", network)
+        log.info("settle.lock_waiting network=%s: another worker sends for this network", network)
         time.sleep(WAIT_SECONDS)
 
 

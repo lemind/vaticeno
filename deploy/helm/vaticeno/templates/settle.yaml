@@ -1,5 +1,5 @@
-# One settlement worker per market, each holding that market's oracle key and nothing else (003 FR-028a), one
-# replica, never two at once: Recreate, and the worker's own advisory lock (research R9, settle/lock.py).
+# One settlement worker per market, holding that market's oracle key alone (003 FR-028a); never two at once:
+# Recreate, and the worker's own advisory lock (research R9, settle/lock.py).
 {{- range .Values.markets }}
 ---
 apiVersion: apps/v1
@@ -18,6 +18,8 @@ spec:
       labels:
         app: settle-{{ .key }}
     spec:
+      # A SIGTERM stops the worker after the pass in hand; a pass with chain sends can take a minute or two.
+      terminationGracePeriodSeconds: 180
       # The worker refuses a key file others can read: a copy of mode 600, owned by the worker's user.
       initContainers:
         - name: key

@@ -7,9 +7,9 @@ images:
 # Every Node process reads these (ConfigMap vaticeno-env); secrets come from the Secret vaticeno-secrets that
 # deploy/k3d/up.sh creates from the uncommitted deploy/k3d/local.env. DATABASE_POOLER is set per workload.
 env:
-  NODE_ENV: production
+  NODE_ENV: development # src/config.ts refuses the stub addresses below under production
   LISTEN_HOST: 0.0.0.0
-  LLM_MODE: replay
+  LLM_MODE: live # against the stub; replay would read recordings the image never carries
   ENABLE_X: "false" # true once the X stub runs in the cluster (T1241)
   ENABLE_FEED: "false"
   FEED_DRY_RUN: "true"

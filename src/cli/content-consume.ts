@@ -13,9 +13,11 @@ await runCli('content-consume', async (config) => {
   }
   if (!config.RABBITMQ_URL) throw new Error('RABBITMQ_URL is not set');
   const deps = buildDeps(config);
+  // Before the broker: a config error then exits, where an open connection would keep the process up.
+  const content = buildContentDeps(deps, config);
   const rabbit = await connectRabbit(config.RABBITMQ_URL);
   const consumer = await startRepostConsumer(
-    { db: deps.db, content: buildContentDeps(deps, config) },
+    { db: deps.db, content },
     rabbit.channel,
   );
   // A lost channel or connection exits with an error, so the service manager restarts the consumer afresh.

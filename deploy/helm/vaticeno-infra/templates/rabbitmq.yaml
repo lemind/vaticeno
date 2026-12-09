@@ -65,22 +65,19 @@ spec:
             - name: config
               mountPath: /etc/rabbitmq/enabled_plugins
               subPath: enabled_plugins
-            - name: definitions
-              mountPath: /etc/rabbitmq/definitions
+            # File by file: a whole ConfigMap mount adds ..data directories, which the definitions import refuses.
+            - name: config
+              mountPath: /etc/rabbitmq/definitions/definitions.json
+              subPath: definitions.json
+            - name: config
+              mountPath: /etc/rabbitmq/definitions/users.json
+              subPath: users.json
             - name: data
               mountPath: /var/lib/rabbitmq
       volumes:
         - name: config
           configMap:
             name: rabbitmq
-        - name: definitions
-          configMap:
-            name: rabbitmq
-            items:
-              - key: definitions.json
-                path: definitions.json
-              - key: users.json
-                path: users.json
   volumeClaimTemplates:
     - metadata:
         name: data
