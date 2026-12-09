@@ -80,7 +80,7 @@ test('spec 012 settings: defaults leave every new part off', () => {
   assert.equal(config.REDIS_URL, undefined);
   assert.equal(config.DATABASE_POOLER, 'session');
   assert.equal(config.RATE_LIMIT_PER_MINUTE, 120);
-  assert.deepEqual(config.TRUSTED_PROXIES, []);
+  assert.deepEqual(config.TRUSTED_PROXIES, ['127.0.0.1', '::1']);
   assert.equal(config.METRICS_PORT, undefined);
   assert.equal(config.EXPORT_MAX_CONCURRENT, 1);
   assert.equal(config.X_TOKEN_KEY, undefined);

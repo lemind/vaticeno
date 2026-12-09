@@ -7,6 +7,9 @@ import Fastify, { type FastifyReply } from 'fastify';
 import { type CoreConfig, loadCoreConfig } from '../config.js';
 import { buildBotDeps } from '../bot/wire.js';
 import { buildDeps } from '../deps.js';
+import { authorPageKey, cachedPage, claimPageKey } from '../cache/page-cache.js';
+import { addRateLimit } from '../cache/rate-limit.js';
+import { type Cache, createCache, noCache } from '../cache/redis.js';
 import { closeDb, type Db, getDb, getLockSql } from '../db/client.js';
 import { startScheduler } from '../jobs/scheduler.js';
 import { createFileSourceReader } from '../lifecycle/source-reader.js';
@@ -46,9 +49,18 @@ export function buildServer(deps: {
   botHandle?: string;
   wager?: WagerNetwork[];
   analyticsToken?: string;
+  cache?: Cache; // pages cached 30 s; none → every page from the database
+  rateLimitPerMinute?: number; // none → no limit (tests)
+  trustedProxies?: string[]; // sockets whose forwarded address is believed; never blanket trust
 }) {
   const now = deps.now ?? (() => new Date());
-  const app = Fastify({ logger: false });
+  const cache = deps.cache ?? noCache;
+  const proxies = deps.trustedProxies ?? [];
+  const app = Fastify({
+    logger: false,
+    trustProxy: proxies.length > 0 ? proxies : false,
+  });
+  if (deps.rateLimitPerMinute) addRateLimit(app, cache, deps.rateLimitPerMinute);
 
   // Aggregate, cookie-free traffic counts on every public page, and a line saying so (spec 005 FR-001, FR-002a).
   // The status page is another service and never carries it.
@@ -73,10 +85,15 @@ export function buildServer(deps: {
       .send(await homePage(deps.db, now(), deps.botHandle)),
   );
 
+  // Cached under the claim row's version: any write to the claim is fresh on the next request (spec 012 FR-1212).
   app.get<{ Params: { slug: string } }>('/claim/:slug', async (request, reply) => {
-    const page = await claimPage(deps.db, request.params.slug, now());
+    const { slug } = request.params;
+    const key = cache.enabled ? await claimPageKey(deps.db, slug) : null;
+    const { page, cache: from } = key
+      ? await cachedPage(cache, key, () => claimPage(deps.db, slug, now()))
+      : { page: await claimPage(deps.db, slug, now()), cache: 'miss' as const };
     return page
-      ? reply.type('text/html; charset=utf-8').send(page)
+      ? reply.header('x-cache', from).type('text/html; charset=utf-8').send(page)
       : notFound(reply);
   });
 
@@ -121,11 +138,13 @@ export function buildServer(deps: {
   }
 
   app.get<{ Params: { id: string } }>('/u/:id', async (request, reply) => {
-    const page = /^\d{1,20}$/.test(request.params.id)
-      ? await authorPage(deps.db, request.params.id)
-      : null;
+    const { id } = request.params;
+    if (!/^\d{1,20}$/.test(id)) return notFound(reply);
+    const { page, cache: from } = await cachedPage(cache, authorPageKey(id), () =>
+      authorPage(deps.db, id),
+    );
     return page
-      ? reply.type('text/html; charset=utf-8').send(page)
+      ? reply.header('x-cache', from).type('text/html; charset=utf-8').send(page)
       : notFound(reply);
   });
 
@@ -180,11 +199,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     (error) => void die(error, 'process.uncaught_exception'),
   );
 
+  const cache = createCache(config.REDIS_URL);
   const app = buildServer({
     db: getDb(),
     botHandle: config.X_BOT_HANDLE,
     wager: wagerNetworks(config),
     analyticsToken: config.CF_ANALYTICS_TOKEN,
+    cache,
+    rateLimitPerMinute: config.RATE_LIMIT_PER_MINUTE,
+    trustedProxies: config.TRUSTED_PROXIES,
   });
   // Caddy in front terminates HTTPS; the app is never reachable directly from outside.
   await app.listen({ port: config.PORT, host: '127.0.0.1' });
@@ -212,6 +235,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await scheduler?.stop();
       await app.close();
+      await cache.close();
       await flush();
       await closeDb();
     } finally {

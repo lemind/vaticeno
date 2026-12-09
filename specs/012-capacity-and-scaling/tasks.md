@@ -62,12 +62,12 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 5: User Story 6 — pages fast and correct under load (P2)
 
-- [ ] T1223 [P] [US6] `src/cache/redis.ts`: one client; absent or failing → helpers are no-ops that log
-- [ ] T1224 [US6] `src/cache/page-cache.ts` around the claim renderer (key with the claim's `row_version`) and the author renderer in `src/web/server.ts` (30 s, `x-cache` header; wager pages untouched)
-- [ ] T1225 [US6] `src/events/invalidator.ts` + `src/cli/events-invalidate.ts`: group `page-cache:v1`, drops the author's key on `claim.judged`/`claim.corrected`, delete before ledger; `tests/integration/page-cache.test.ts`: with the invalidator stopped, an amendment, a lock, an expiry, a verdict, a verdict reply and a correction are each served on the first request after commit (SC-1205); two writes in one millisecond give two keys; the author page within 30 s; the cache down serves from the database
-- [ ] T1226 [P] [US6] `src/cache/rate-limit.ts`: Fastify `onRequest`, fixed window per address, 429 with `retry-after`; counted in Redis, or in process memory when no cache is configured or it is down (the limit always applies); `trustProxy` = `TRUSTED_PROXIES` in `src/web/server.ts`; a test that a forwarded header from an untrusted socket is ignored
-- [ ] T1227 [P] [US6] Evidence page cache in `src/resolve/fetch.ts`: 10 minutes by URL hash, never X hosts; a test in `src/resolve/fetch.test.ts` that an X URL is never cached
-- [ ] T1228 [US6] `tests/integration/pooler.test.ts` against PgBouncer: concurrent queries, a transaction and a cursor on one client with the transaction setting; then `src/db/client.ts` `DATABASE_POOLER` options (R5, the UNRECONCILED pipelining point closed by this test)
+- [x] T1223 [P] [US6] `src/cache/redis.ts`: one client; absent or failing → helpers are no-ops that log
+- [x] T1224 [US6] `src/cache/page-cache.ts` around the claim renderer (key with the claim's `row_version`) and the author renderer in `src/web/server.ts` (30 s, `x-cache` header; wager pages untouched)
+- [x] T1225 [US6] `src/events/invalidator.ts` + `src/cli/events-invalidate.ts`: group `page-cache:v1`, drops the author's key on `claim.judged`/`claim.corrected`, delete before ledger; `tests/integration/page-cache.test.ts`: with the invalidator stopped, an amendment, a lock, an expiry, a verdict, a verdict reply and a correction are each served on the first request after commit (SC-1205); two writes in one millisecond give two keys; the author page within 30 s; the cache down serves from the database
+- [x] T1226 [P] [US6] `src/cache/rate-limit.ts`: Fastify `onRequest`, fixed window per address, 429 with `retry-after`; counted in Redis, or in process memory when no cache is configured or it is down (the limit always applies); `trustProxy` = `TRUSTED_PROXIES` in `src/web/server.ts`; a test that a forwarded header from an untrusted socket is ignored
+- [x] T1227 [P] [US6] Evidence page cache in `src/resolve/fetch.ts`: 10 minutes by URL hash, never X hosts; a test in `src/resolve/fetch.test.ts` that an X URL is never cached
+- [x] T1228 [US6] `tests/integration/pooler.test.ts` against PgBouncer: concurrent queries, a transaction and a cursor on one client with the transaction setting; then `src/db/client.ts` `DATABASE_POOLER` options (R5, the UNRECONCILED pipelining point closed by this test: no limit needed, the client options unchanged)
 
 ## Phase 6: User Story 2 — the system runs from built images in a local cluster (P1)
 

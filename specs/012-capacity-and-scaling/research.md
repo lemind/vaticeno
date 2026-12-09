@@ -63,9 +63,12 @@ every row on 2026-12-08 (T1202).
 - **Decision**: locally, PgBouncer in transaction mode stands in for Supabase's transaction pooler. A new setting,
   `DATABASE_POOLER=transaction`, changes the Node client's options and refuses `ENABLE_JOBS=true` at start: jobs
   hold session advisory locks (`src/jobs/lock.ts`).
-- **Pipelining**: Supabase documents `prepare: false` for Postgres.js (already set). Whether Postgres.js must also
-  limit pipelining behind a transaction pooler is **UNRECONCILED**: an integration test against PgBouncer runs
-  concurrent queries, transactions and a cursor on one client before web replicas use it.
+- **Pipelining** (measured 2026-12-09, PgBouncer 1.24.1 in transaction mode): no limit is needed. With the
+  client's own options (`prepare: false`, five connections), 400 concurrent queries each got their own answer, 20
+  concurrent transactions each kept one server and their local settings beside 100 queries outside them, a failed
+  transaction rolled back and the client went on, and a cursor read 2,500 rows in five batches
+  (`tests/integration/pooler.test.ts`). `DATABASE_POOLER=transaction` therefore changes no client option; it only
+  refuses session locks and jobs.
 - **The export** runs its cursor inside one `begin` block, which the transaction pooler pins to one connection.
 
 ## R6. Caches and their lifetimes

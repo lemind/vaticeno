@@ -1,6 +1,7 @@
 // Fetch one source page or PDF and extract its text, in memory only (FR-029). Replay files keep the fingerprint
 // (final URL, sha256, simhash, time, status, extractor, PDF links) — never the text.
 import { createHash } from 'node:crypto';
+import { type Cache, noCache } from '../cache/redis.js';
 import { VERSION } from '../version.js';
 import type { ReplayStore } from '../llm/replay.js';
 import { PdfUnreadable, pdfText } from './pdf-text.js';
@@ -50,14 +51,43 @@ export type FetchedPage = {
   documents: string[]; // PDF links of an HTML page on its own site, absolute (009 FR-902); [] for a PDF
 };
 
+// Evidence pages are kept 10 minutes (spec 012 research R6): repeat fetches inside one run, never past the
+// resolver's hourly re-read. In memory only (Redis without persistence, constitution V 2.13.0), never X.
+export const EVIDENCE_TTL_SECONDS = 600;
+const X_DOMAINS = new Set(['x.com', 'twitter.com', 't.co', 'twimg.com']);
+
+export const isXUrl = (url: string): boolean => {
+  const host = hostOf(url);
+  return host !== null && X_DOMAINS.has(registrableDomain(host));
+};
+
+const evidenceKey = (url: string) =>
+  `evidence:${createHash('sha256').update(url).digest('hex')}`;
+
 export function createPageFetcher(options: {
   mode: 'live' | 'record' | 'replay';
   store: ReplayStore;
   get?: Get; // tests pass a stub; live fetches connect only to public addresses (public-host.ts)
+  cache?: Cache; // live mode only: a recording must fetch, and a replay reads its files
 }) {
   const { mode, store, get = getPublic } = options;
+  const cache = mode === 'live' ? (options.cache ?? noCache) : noCache;
 
   return async function fetchPage(url: string): Promise<FetchedPage> {
+    if (!cache.enabled || isXUrl(url)) return fetchFresh(url);
+    const key = evidenceKey(url);
+    const stored = await cache.get(key);
+    if (stored !== null) {
+      const page = JSON.parse(stored) as FetchedPage;
+      return { ...page, retrievedAt: new Date(page.retrievedAt) };
+    }
+    const page = await fetchFresh(url); // a failure throws, so it is never cached
+    if (!isXUrl(page.url))
+      await cache.set(key, JSON.stringify(page), EVIDENCE_TTL_SECONDS);
+    return page;
+  };
+
+  async function fetchFresh(url: string): Promise<FetchedPage> {
     if (mode === 'replay') {
       const entry = await store.get('fetch', { url });
       if (entry.kind !== 'fetch')
@@ -158,7 +188,7 @@ export function createPageFetcher(options: {
       extractor,
       documents,
     };
-  };
+  }
 }
 
 // Redirects followed by hand, so every hop is checked to be on the public internet (009 T901a).

@@ -67,12 +67,12 @@ const DEFAULT_ANSWER_MODEL = 'gemini-3.8-flash';
 // An empty `KEY=` line in .env means "use the default" — never 0, and never a validation error.
 const blankIsUnset = (v: unknown) =>
   typeof v === 'string' && v.trim() === '' ? undefined : v;
-const commaList = (item: z.ZodString) =>
+const commaList = (item: z.ZodString, fallback = '') =>
   z.preprocess(
     blankIsUnset,
     z
       .string()
-      .default('')
+      .default(fallback)
       .transform((raw) =>
         raw
           .split(',')
@@ -268,7 +268,8 @@ const CoreEnvSchema = z
       z.coerce.number().int().min(1).default(120),
     ),
     // Only a socket from one of these may set the client address by a forwarded header; never blanket trust.
-    TRUSTED_PROXIES: commaList(ipOrCidr),
+    // Loopback by default: on the droplet the app listens on 127.0.0.1 only, so every socket is Caddy's.
+    TRUSTED_PROXIES: commaList(ipOrCidr, '127.0.0.1,::1'),
     X_API_BASE: baseUrl,
     GEMINI_BASE_URL: baseUrl,
     // A listener of its own for Prometheus, never the public port. Unset (production) → no listener.

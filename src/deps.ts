@@ -1,4 +1,5 @@
 // Dependency wiring shared by the entrypoints (CLIs, web server with jobs): built once from config.
+import { createCache } from './cache/redis.js';
 import type { CoreConfig } from './config.js';
 import { getDb } from './db/client.js';
 import { createCoinbase } from './feeds/coinbase.js';
@@ -24,7 +25,11 @@ export function buildDeps(config: CoreConfig) {
     answerModel: config.ANSWER_MODEL,
     settlementNetworks: networks.length ? networks.map((n) => n.key) : undefined,
     wagerNetworks: networks,
-    fetchPage: createPageFetcher({ mode: config.LLM_MODE, store }),
+    fetchPage: createPageFetcher({
+      mode: config.LLM_MODE,
+      store,
+      cache: createCache(config.REDIS_URL), // evidence pages, 10 minutes, never X (spec 012)
+    }),
     judgeModelA: config.JUDGE_MODEL_A,
     judgeModelB: config.JUDGE_MODEL_B,
     arbiterModel: config.ARBITER_MODEL,

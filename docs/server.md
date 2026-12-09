@@ -13,6 +13,10 @@ Everything the server runs is in this repo, except the secrets. Moving to a new 
 | The feed: reposts, queued post, digest, record, event, race and verdict posts | `vaticeno-content-<job>.timer` → `vaticeno-content@<job>` | see the table below |
 | HTTPS in front: `vaticeno.n30sk.cc`, `/status` | `caddy`, `deploy/Caddyfile` | always |
 
+Public pages are limited per visitor to `RATE_LIMIT_PER_MINUTE` (120) requests a minute, counted in the bot's own
+memory: there is no Redis here. The visitor is the address Caddy forwards, believed because Caddy connects from
+127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database.
+
 ## Every scheduled job
 
 All times UTC. The bot's jobs run inside `vaticeno` (node-cron); the feed jobs run from systemd timers, so a stopped

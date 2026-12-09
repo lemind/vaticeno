@@ -140,19 +140,22 @@ backed-off pass, never a crash of the other broker's loop.
 
 ### Cache and limits (`src/cache/`)
 
-- `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op.
+- `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op. Down or slower than 250 ms → a miss,
+  logged once a minute; offline commands fail at once rather than queue. It reconnects every 5 s on an unref'd
+  timer, so a command-line run still ends with the cache down.
 - `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<row_version>`, the
   column a trigger raises on every write to the claim row) and the author renderer (`page:author:<id>`) in
   `src/web/server.ts`.
 - `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120), in
   Redis when it is up, otherwise in the process's memory (production has no Redis); `trustProxy` set to
-  `TRUSTED_PROXIES` only.
+  `TRUSTED_PROXIES` only, loopback by default (on the droplet the app listens on 127.0.0.1, so every socket is
+  Caddy's; without it every visitor would share one address and one limit).
 - Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts.
 
 ### Database client (`src/db/client.ts`)
 
-`DATABASE_POOLER=session|transaction` (default session). Transaction: the options proved by the PgBouncer test
-(R5). A session advisory lock on a transaction-pooled connection would be held by a server connection other
+`DATABASE_POOLER=session|transaction` (default session). Transaction: the same client options, proved by the
+PgBouncer test (R5): pipelining needs no limit. A session advisory lock on a transaction-pooled connection would be held by a server connection other
 clients reuse, so every session lock (`src/jobs/lock.ts`, the publisher's, the X token refresh's) refuses to run
 when `DATABASE_POOLER=transaction`, and config refuses that setting with `ENABLE_JOBS=true`. The chart sets
 `DATABASE_POOLER` on every workload explicitly: `transaction` for `web` only.

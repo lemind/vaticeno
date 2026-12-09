@@ -27,6 +27,7 @@
     "state:import": "tsx --env-file-if-exists=.env src/cli/state-import.ts",
     "events:publish": "tsx --env-file-if-exists=.env src/cli/events-publish.ts",
     "events:replay": "tsx --env-file-if-exists=.env src/cli/events-replay.ts",
+    "events:invalidate": "tsx --env-file-if-exists=.env src/cli/events-invalidate.ts",
     "content:tick": "tsx --env-file-if-exists=.env src/cli/content-tick.ts",
     "content:job": "tsx --env-file-if-exists=.env src/cli/content-job.ts",
     "content:consume": "tsx --env-file-if-exists=.env src/cli/content-consume.ts",
@@ -60,6 +61,7 @@
     "fastify": "5.12.5",
     "node-cron": "4.6.0",
     "postgres": "3.4.9",
+    "redis": "6.4.0",
     "unpdf": "2.2.1",
     "zod": "^4.6.5"
   },

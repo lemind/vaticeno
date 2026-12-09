@@ -3,9 +3,17 @@ import postgres from 'postgres';
 import { loadCoreConfig } from '../config.js';
 import * as schema from './schema.js';
 
-// prepare:false — the Supabase pooler does not support prepared statements (research R1).
+// prepare:false — the Supabase pooler does not support prepared statements (research R1). The same options hold
+// behind a transaction pooler (DATABASE_POOLER=transaction, page replicas only): concurrent and pipelined queries,
+// transactions and a cursor are proved against PgBouncer by tests/integration/pooler.test.ts (research R5).
+export const CLIENT_OPTIONS = {
+  max: 5,
+  prepare: false,
+  onnotice: () => {},
+} as const;
+
 export function createDb(url: string) {
-  const sql = postgres(url, { max: 5, prepare: false, onnotice: () => {} });
+  const sql = postgres(url, CLIENT_OPTIONS);
   return { db: drizzle(sql, { schema }), sql, locks: createLockPool(url) };
 }
 
