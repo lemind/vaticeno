@@ -5,16 +5,43 @@ import { z } from 'zod';
 import type { Db, Tx } from '../db/client.js';
 import { events, processedEvents } from '../db/schema.js';
 import { log } from '../log.js';
+import {
+  eventAge,
+  eventsRejected,
+  messagesProcessed,
+  timeMessage,
+} from '../web/metrics.js';
 import { type Envelope, EnvelopeSchema, toEnvelope } from './envelope.js';
 
 export type ReaderEffect = (tx: Tx, event: Envelope) => Promise<void>;
 export type ReadOutcome = 'applied' | 'duplicate' | 'rejected';
 
-// Counted for the reader's `events_rejected_total` metric (T1237).
-export const readerCounts = { rejected: 0 };
-
 // `eventId` is the message's `event-id` header: it names the event even when the body cannot be read.
 export async function readEvent(
+  db: Db,
+  reader: string,
+  message: { eventId?: string; value: string },
+  apply: ReaderEffect,
+): Promise<ReadOutcome> {
+  let outcome: ReadOutcome;
+  try {
+    outcome = await timeMessage(reader, () => readOnce(db, reader, message, apply));
+  } catch (error) {
+    messagesProcessed.inc({ consumer: reader, outcome: 'failed' });
+    throw error;
+  }
+  messagesProcessed.inc({ consumer: reader, outcome });
+  // Applied only: a duplicate re-sent by a replay is old by design, not lag.
+  const event = outcome === 'applied' ? parseEnvelope(message.value) : null;
+  if (event)
+    eventAge.observe(
+      { consumer: reader },
+      (Date.now() - new Date(event.observedAt).getTime()) / 1000,
+    );
+  return outcome;
+}
+
+async function readOnce(
   db: Db,
   reader: string,
   message: { eventId?: string; value: string },
@@ -94,7 +121,7 @@ async function eventRow(db: Db, eventId: string | undefined) {
 }
 
 function rejected(reader: string, eventId: string | undefined) {
-  readerCounts.rejected++;
+  eventsRejected.inc({ reader });
   log('error', 'event envelope rejected', {
     event: 'events.envelope_rejected',
     reader,

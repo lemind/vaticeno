@@ -183,7 +183,10 @@ wait for it.
 ### Metrics
 
 Every process that serves metrics does so on its own listener, `METRICS_PORT`, never on the public port and never
-under `/status`. Unset → no listener: the droplet sets none, so production exposes nothing new (SC-1209).
+under `/status`. Unset → no listener: the droplet sets none, so production exposes nothing new (SC-1209). Node
+CLIs open it only when they are long-running workers (the publisher, the invalidator, the repost consumer), so a
+one-off CLI run inside a pod never collides with the worker's port. Names carry the `vaticeno_` prefix; routes are
+labelled by their pattern, never the raw URL. The chart's `metricsPort` is null in `values-prod.yaml`.
 
 ### Status page live push (`status/live.py`)
 
@@ -207,11 +210,14 @@ than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily cou
 - Install order on an empty cluster (R4, R10): `up.sh` creates the Secrets from a local, uncommitted values file;
   installs `keda` and `kube-prometheus-stack` as upstream releases (their CRDs must exist first); then
   `deploy/helm/vaticeno-infra/` (`kafka` + `kafka-topic` Job, `rabbitmq` + definitions ConfigMap, `redis`; local
-  only: `postgres`, `pgbouncer`, `anvil` + escrow deploy Job, `stub`), waiting until ready; then
+  only: `postgres`, `pgbouncer`, `anvil` + escrow deploy Job), waiting until ready; then
   `deploy/helm/vaticeno/`: migration hook Job, `web`, `bot` (Recreate), `status`, `settle` (one per market,
-  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, HPA, KEDA
-  ScaledObjects, ServiceMonitors, Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`,
-  `values-local.yaml`, `values-prod.yaml`.
+  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, the `stub` (local
+  only, in the Python image), HPA, KEDA ScaledObjects, PodMonitors (pods, not Services: most workers have no
+  Service), Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`, `values-local.yaml`,
+  `values-prod.yaml`; `monitoring.enabled` and `scaling.enabled` switch the operator-dependent objects, off in prod.
+- Pool size: `DATABASE_POOL_MAX` (default 5), measured in `capacity.md`: pages are bound by CPU per Node process,
+  not by the pool. Web pods sleep 10 s in `preStop` so a scale-in leaves the ingress before the server closes.
 - `deploy/k3d/up.sh`, `down.sh`. `up.sh` writes `deploy/k3d/local.env` (ignored by git) on its first run, builds
   the escrow's bytecode with forge into a ConfigMap, and seeds claims with `npm run seed:claims`. Pods listen on
   `LISTEN_HOST=0.0.0.0` (the droplet keeps the 127.0.0.1 default); the web pods trust the pod network (traefik).
@@ -250,10 +256,11 @@ src/web/           export.ts, metrics.ts; server.ts (cache, limit, routes)
 src/db/            client.ts (pooler mode), schema.ts (events tables)
 src/lifecycle/, src/resolve/   recordEvent calls
 src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, events-backfill.ts, state-import.ts,
-                   load-events.ts, seeds.ts
+                   load-events.ts, local-seed.ts, seeds.ts (`judge`)
 src/ingest/, src/x/  state.ts, oauth.ts (the bot's memory in Postgres)
 src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
-                   X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY
+                   X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY,
+                   DATABASE_POOL_MAX
 drizzle/           0033_events.sql, 0034_bot_state.sql
 settle/            events.py, lock.py, worker.py
 status/            live.py, app.py, templates

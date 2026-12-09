@@ -14,7 +14,20 @@ envFrom:
   imagePullPolicy: {{ .root.Values.images.pullPolicy }}
   command: [node, --import, tsx, {{ .script }}{{ range .args }}, {{ . }}{{ end }}]
   {{- include "vaticeno.nodeEnvFrom" . | nindent 2 }}
+  ports:
+    {{- with .root.Values.metricsPort }}
+    - name: metrics
+      containerPort: {{ . }}
+    {{- end }}
+    {{- with .httpPort }}
+    - name: http
+      containerPort: {{ . }}
+    {{- end }}
   env:
+    {{- with .root.Values.metricsPort }}
+    - name: METRICS_PORT
+      value: {{ . | quote }}
+    {{- end }}
     - name: DATABASE_POOLER
       value: {{ .pooler | default "session" }}
     {{- if eq (.pooler | default "session") "transaction" }}

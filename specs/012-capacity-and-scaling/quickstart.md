@@ -45,7 +45,7 @@ each locust user's forwarded address counts as a visitor and none is answered 42
 
 ```sh
 .venv/bin/locust -f load/locustfile.py --headless -H http://localhost:8080 -u 400 -r 20 -t 5m --only-summary
-k6 run -e TARGET=http://stub.localhost:8080 load/k6/burst.js      # mention bursts through the bot
+k6 run -e TARGET=http://stub.localhost:8080 load/k6/burst.js      # mention bursts through the bot (BURSTS, SIZE, RATE)
 kubectl -n vaticeno exec deploy/bot -- npm run load:events -- --count 10000   # an event burst through both brokers
 ```
 

@@ -276,6 +276,11 @@ const CoreEnvSchema = z
     GEMINI_BASE_URL: baseUrl,
     // A listener of its own for Prometheus, never the public port. Unset (production) → no listener.
     METRICS_PORT: z.preprocess(blankIsUnset, port.optional()),
+    // Connections per process in the query pool; 5 is what the Supabase pooler affords (001 research R1).
+    DATABASE_POOL_MAX: z.preprocess(
+      blankIsUnset,
+      z.coerce.number().int().min(1).max(50).default(5),
+    ),
     EXPORT_MAX_CONCURRENT: z.preprocess(
       blankIsUnset,
       z.coerce.number().int().min(1).default(1),

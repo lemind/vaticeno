@@ -27,6 +27,7 @@
 | model generate call | canned valid JSON for the contract normalizer and the resolver |
 | `POST /inject` | body `{count, rate}`; queues `count` synthetic mentions that the next polls return |
 | `GET /stats` | posts made, mentions served |
+| any post id it never made | an unedited post, so a seeded claim locks as on X |
 
 ## Commands
 
@@ -40,8 +41,8 @@
 | `npm run content:consume` | the repost consumer for `feed.post` |
 | `python -m stats.consumer --version N` | the statistics reader for version N |
 | `python -m stats.rebuild --version N` | builds version N from Postgres history, then follows the log until caught up; prints "caught up" |
-| `npm run seeds:judge -- --count N` | local cluster only: judges N seeded claims through the normal resolver path with stubbed evidence |
-| `npm run load:events -- --count N` | local cluster only: writes N synthetic `claim.*` changes on seeded claims, each with its event, in one burst |
+| `npm run seeds:judge -- --count N` | local cluster only: judges the N locked seeded claims due first through the normal resolver path, as of an hour past each deadline, with made-up candles (half hit, half miss) |
+| `npm run load:events -- --count N` | local cluster only: writes N new seeded claims, half locked, each with its `claim.recorded`/`claim.locked` events, 20 at a time, in one burst |
 | `npm run lint` | ESLint over `src/`, `tests/` |
 | `deploy/k3d/up.sh` / `down.sh` | creates or deletes the local cluster and installs the chart with `values-local.yaml` |
 | `k6 run load/k6/burst.js` | injects mention bursts through the stub; refuses a non-local target |

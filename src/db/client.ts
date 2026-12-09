@@ -12,8 +12,8 @@ export const CLIENT_OPTIONS = {
   onnotice: () => {},
 } as const;
 
-export function createDb(url: string) {
-  const sql = postgres(url, CLIENT_OPTIONS);
+export function createDb(url: string, max: number = CLIENT_OPTIONS.max) {
+  const sql = postgres(url, { ...CLIENT_OPTIONS, max });
   return { db: drizzle(sql, { schema }), sql, locks: createLockPool(url) };
 }
 
@@ -32,7 +32,10 @@ let connection: ReturnType<typeof createDb> | undefined;
 
 // Lazily connects on first use so importing this module never opens a connection.
 export function getDb(): Db {
-  connection ??= createDb(loadCoreConfig().DATABASE_URL);
+  if (!connection) {
+    const config = loadCoreConfig();
+    connection = createDb(config.DATABASE_URL, config.DATABASE_POOL_MAX);
+  }
   return connection.db;
 }
 

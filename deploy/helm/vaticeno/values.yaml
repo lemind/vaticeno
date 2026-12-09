@@ -10,10 +10,14 @@ env:
   NODE_ENV: development # src/config.ts refuses the stub addresses below under production
   LISTEN_HOST: 0.0.0.0
   LLM_MODE: live # against the stub; replay would read recordings the image never carries
-  ENABLE_X: "false" # true once the X stub runs in the cluster (T1241)
+  ENABLE_X: "true" # against the stub, never the real X
   ENABLE_FEED: "false"
   FEED_DRY_RUN: "true"
   X_BOT_HANDLE: vaticeno
+  # The stub's synthetic authors (load/stub/app.py), and caps no burst reaches; production keeps its own.
+  REPLY_ALLOWLIST_USER_IDS: "2000,2001,2002,2003,2004,2005,2006,2007,2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019"
+  REPLY_MAX_PER_AUTHOR_PER_HOUR: "100000"
+  REPLY_MAX_PER_DAY: "1000000"
   X_API_BASE: http://stub:8080 # never the real X: the stub (T1241)
   GEMINI_BASE_URL: http://stub:8080 # never a paid model: the stub (T1241)
   KAFKA_BROKERS: kafka:9092
@@ -21,8 +25,14 @@ env:
   # The local chain's escrow v2 and test USDC (vaticeno-infra files/deploy-escrow.sh): chain:version:escrow:token.
   WAGER_NETWORKS: 84532:2:0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512:0x5FbDB2315678afecb367f032d93F642f64180aa3
 
+# Every long-running process serves Prometheus metrics here, never on its public port (T1237, T1238).
+metricsPort: 9100
+
 web:
-  replicas: 1
+  replicas: 1 # when autoscale is off
+  autoscale: true # HPA on CPU, 1 to maxReplicas (T1240)
+  maxReplicas: 4
+  cpu: 250m
   host: localhost
   env:
     RATE_LIMIT_PER_MINUTE: "120"
@@ -30,6 +40,21 @@ web:
 
 status:
   host: status.localhost
+
+# The X and model stand-in for load runs (load/stub/, T1241): local only.
+stub:
+  enabled: true
+  host: stub.localhost
+
+# PodMonitors and the dashboard need the Prometheus operator's CRDs (kube-prometheus-stack, up.sh).
+monitoring:
+  enabled: true
+
+# KEDA's limits for the scaled workers (T1240), which need KEDA's CRDs; statistics joins with Phase 9.
+scaling:
+  enabled: true
+  repostConsumer: { max: 3, queueLength: "20" }
+  invalidator: { max: 6, lagThreshold: "100" }
 
 # One settlement worker per market, each with its own oracle key in Secret vaticeno-oracle-<key>.
 markets:

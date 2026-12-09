@@ -38,7 +38,16 @@ spec:
           image: {{ $.Values.images.python }}
           imagePullPolicy: {{ $.Values.images.pullPolicy }}
           command: [python, -m, settle.worker]
+          {{- with $.Values.metricsPort }}
+          ports:
+            - name: metrics
+              containerPort: {{ . }}
+          {{- end }}
           env:
+            {{- with $.Values.metricsPort }}
+            - name: METRICS_PORT
+              value: {{ . | quote }}
+            {{- end }}
             - name: ESCROW_CHAIN_ID
               value: {{ .chainId | quote }}
             - name: ESCROW_VERSION

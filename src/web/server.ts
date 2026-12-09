@@ -22,6 +22,7 @@ import { claimPage } from './claim-page.js';
 import { html, layout } from './html.js';
 import { type WagerNetwork, wagerNetworks } from '../wager/networks.js';
 import { wagerPage } from './wager-page.js';
+import { httpDuration, startMetricsServer } from './metrics.js';
 
 // The wager page's one script and the encoder it imports, read once at start (003 FR-045).
 const SCRIPTS = {
@@ -61,6 +62,17 @@ export function buildServer(deps: {
     trustProxy: proxies.length > 0 ? proxies : false,
   });
   if (deps.rateLimitPerMinute) addRateLimit(app, cache, deps.rateLimitPerMinute);
+  // By route pattern, never the raw URL: one series per route, whatever slugs are asked for.
+  app.addHook('onResponse', async (request, reply) => {
+    httpDuration.observe(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        method: request.method,
+        status: String(reply.statusCode),
+      },
+      reply.elapsedTime / 1000,
+    );
+  });
 
   // Aggregate, cookie-free traffic counts on every public page, and a line saying so (spec 005 FR-001, FR-002a).
   // The status page is another service and never carries it.
@@ -214,6 +226,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
   // Caddy (or a cluster's ingress) in front terminates HTTPS; the app is never reachable directly from outside.
   await app.listen({ port: config.PORT, host: config.LISTEN_HOST });
+  const metrics = startMetricsServer(config.METRICS_PORT);
   const deps = buildDeps(config);
   const bot = config.ENABLE_X ? buildBotDeps(deps) : null;
   // On X the lock job re-reads the real post; without X, the Stage 0 simulation file.
@@ -238,6 +251,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await scheduler?.stop();
       await app.close();
+      metrics?.close();
       await cache.close();
       await flush();
       await closeDb();

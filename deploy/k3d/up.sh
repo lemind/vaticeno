@@ -62,7 +62,7 @@ apply_secret vaticeno-secrets \
   --from-literal=DATABASE_URL_TRANSACTION="$DB@pgbouncer:5432/vaticeno" \
   --from-literal=DATABASE_URL_RO="$DB@postgres:5432/vaticeno" \
   --from-literal=DATABASE_URL_SETTLE="$DB@postgres:5432/vaticeno" \
-  --from-literal=RABBITMQ_URL="amqp://vaticeno:dev@rabbitmq:5672" \
+  --from-literal=RABBITMQ_URL="amqp://vaticeno:dev@rabbitmq.$NS.svc:5672" \
   --from-literal=X_TOKEN_KEY="$X_TOKEN_KEY" \
   --from-literal=X_BEARER_TOKEN=stub --from-literal=X_API_KEY=stub --from-literal=X_API_KEY_SECRET=stub \
   --from-literal=X_ACCESS_TOKEN=stub --from-literal=X_ACCESS_TOKEN_SECRET=stub \
@@ -89,7 +89,9 @@ helm repo update kedacore prometheus-community >/dev/null
 helm upgrade --install keda kedacore/keda -n keda --create-namespace --version "$KEDA_CHART_VERSION" --wait
 helm upgrade --install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace \
   --version "$PROMETHEUS_CHART_VERSION" --wait --timeout 10m \
-  --set grafana.ingress.enabled=true --set "grafana.ingress.hosts={grafana.localhost}"
+  --set grafana.ingress.enabled=true --set "grafana.ingress.hosts={grafana.localhost}" \
+  --set grafana.sidecar.dashboards.searchNamespace=ALL \
+  --set prometheus.prometheusSpec.podMonitorSelectorNilUsesHelmValues=false
 
 # 5. The infrastructure, ready before the application's migration hook looks for the database.
 helm upgrade --install infra deploy/helm/vaticeno-infra -n "$NS" \
@@ -98,6 +100,9 @@ helm upgrade --install vaticeno deploy/helm/vaticeno -n "$NS" \
   -f deploy/helm/vaticeno/values-local.yaml \
   --set images.node="vaticeno-node:$TAG" --set images.python="vaticeno-python:$TAG" \
   --wait --timeout 10m
+
+# The bot posts to the stub with a stub token, imported as production imports its real one (T1211f); kept if present.
+kubectl -n "$NS" exec deploy/bot -- sh -c 'printf "%s" "{\"access_token\":\"stub\",\"refresh_token\":\"stub\",\"expires_at\":\"2099-01-01T00:00:00.000Z\"}" > .state/x-oauth.json && node --import tsx src/cli/state-import.ts'
 
 # 6. 200 claims for the pages, once; their events backfilled so the log has them.
 count="$(kubectl -n "$NS" exec statefulset/postgres -- psql -U postgres -d vaticeno -tAc 'select count(*) from claims')"

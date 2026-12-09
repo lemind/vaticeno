@@ -4,10 +4,12 @@
 import { SEEDS_JUDGE_VERSION } from '../llm/judges.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ContractSchema } from '../contract/schema.js';
 import { newSlug } from '../contract/slug.js';
+import type { CoreConfig } from '../config.js';
+import { getDb } from '../db/client.js';
 import { createScratchDb } from '../db/scratch.js';
 import {
   claims,
@@ -22,6 +24,7 @@ import { createReplayStore } from '../llm/replay.js';
 import { CLAIM_BUDGET_USD } from '../llm/prices.js';
 import { createPageFetcher } from '../resolve/fetch.js';
 import { type ResolverDeps, resolveClaim } from '../resolve/resolver.js';
+import { assertLocalDatabase, SEED_AUTHOR_IDS } from './local-seed.js';
 import { cliArgs, printJson, runCli } from './run.js';
 
 const SEEDS_DIR = fileURLToPath(new URL('../../fixtures/seeds', import.meta.url));
@@ -76,7 +79,9 @@ await runCli('seeds', async (config) => {
     category: { type: 'string' },
     id: { type: 'string' },
     verbose: { type: 'boolean' },
+    count: { type: 'string', default: '10' },
   });
+  if (positionals[0] === 'judge') return judgeSeeded(config, Number(values.count));
   const set = z.enum(['crypto', 'open']).parse(positionals[0]);
   const seeds = (await loadSeeds(set)).filter(
     (s) =>
@@ -284,6 +289,64 @@ function summarize(set: 'crypto' | 'open', results: Result[]) {
     categories_below_minimum: short,
     by_category: byCategory,
     ok,
+  };
+}
+
+// N of the local cluster's locked seeds judged by the resolver as of an hour past their deadline: made-up candles,
+// half above the threshold and half below, so nothing is fetched or paid for and the verdicts flow as real ones do.
+async function judgeSeeded(config: CoreConfig, count: number): Promise<void> {
+  if (!Number.isInteger(count) || count < 1)
+    throw new Error('--count is a whole number');
+  assertLocalDatabase(config.DATABASE_URL);
+  const db = getDb();
+  const store = createReplayStore();
+  const rows = await db
+    .select()
+    .from(claims)
+    .where(
+      and(
+        eq(claims.status, 'locked'),
+        eq(claims.resolutionMethod, 'price_feed'),
+        inArray(claims.authorXUserId, SEED_AUTHOR_IDS), // seeds only, never a claim someone made
+      ),
+    )
+    .orderBy(asc(claims.deadlineAt))
+    .limit(count);
+  const outcomes: Record<string, number> = {};
+  for (const [i, claim] of rows.entries()) {
+    const threshold = ContractSchema.parse(claim.contract).price!.threshold;
+    const deps: ResolverDeps = {
+      db,
+      llm: createLlmClient({ mode: 'replay', store }),
+      fetchPage: createPageFetcher({ mode: 'replay', store }),
+      coinbase: madeUpCoinbase(i % 2 === 0 ? threshold + 1_000 : threshold - 1_000),
+      judgeModelA: config.JUDGE_MODEL_A,
+      judgeModelB: config.JUDGE_MODEL_B,
+      arbiterModel: config.ARBITER_MODEL,
+    };
+    const outcome = await resolveClaim(
+      deps,
+      claim,
+      new Date(claim.deadlineAt!.getTime() + HOUR_MS),
+    );
+    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  }
+  printJson({ judged: rows.length, outcomes });
+}
+
+function madeUpCoinbase(close: number): Coinbase {
+  return {
+    productStatus: async () => 'online',
+    productExists: async () => true,
+    dailyCandles: async (_id: string, fromDay: string, toDay: string) => {
+      const candles: Candle[] = [];
+      const day = new Date(`${fromDay}T00:00:00Z`);
+      while (day.toISOString().slice(0, 10) <= toDay) {
+        candles.push({ day: day.toISOString().slice(0, 10), close });
+        day.setUTCDate(day.getUTCDate() + 1);
+      }
+      return candles;
+    },
   };
 }
 

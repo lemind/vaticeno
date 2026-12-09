@@ -1,0 +1,47 @@
+{{- if .Values.stub.enabled }}
+# X and the model for load runs (load/stub/, research R7): the bot's X_API_BASE and GEMINI_BASE_URL point here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stub
+spec:
+  selector:
+    app: stub
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stub
+spec:
+  replicas: 1 # its queue of injected mentions is in memory
+  selector:
+    matchLabels:
+      app: stub
+  template:
+    metadata:
+      labels:
+        app: stub
+    spec:
+      containers:
+        - name: stub
+          image: {{ .Values.images.python }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: [python, -m, load.stub]
+          env:
+            - name: X_BOT_USER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: X_BOT_USER_ID
+            - name: X_BOT_HANDLE
+              value: {{ .Values.env.X_BOT_HANDLE | quote }}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+{{- end }}

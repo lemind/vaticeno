@@ -16,13 +16,14 @@ import os
 import signal
 import stat
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
 import psycopg
 from eth_account import Account
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
 from psycopg.rows import dict_row
 from tronpy import Tron
 from tronpy import exceptions as tron_errors
@@ -44,6 +45,13 @@ CHAIN_ERRORS = (ChainMismatch, Web3Exception, RuntimeError, OSError, ValueError,
                 tron_errors.ValidationError, tron_errors.UnknownError, tron_errors.BugInJavaTron)
 
 log = logging.getLogger("vaticeno.settle")
+
+# Served only when METRICS_PORT is set (the cluster); the droplet has none (contracts/http-and-cli.md).
+PASSES = Counter("vaticeno_settle_passes_total", "Settlement passes by result", ["network", "result"])
+PASS_SECONDS = Histogram("vaticeno_settle_pass_seconds", "Time of one settlement pass", ["network"],
+                         buckets=(0.1, 0.5, 1, 5, 15, 60, 300))
+ACTIONS = Counter("vaticeno_settle_actions_total", "What the passes did", ["network", "action"])
+LAST_PASS = Gauge("vaticeno_settle_last_pass_timestamp_seconds", "When the last pass ended", ["network"])
 
 
 @dataclass
@@ -471,6 +479,8 @@ def main() -> None:
     alerts = Alerts(os.environ.get("SENTRY_DSN"))
     sign = os.environ.get("SIGN_AUTHORIZATIONS", "1") == "1"
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
+    if os.environ.get("METRICS_PORT"):
+        start_http_server(int(os.environ["METRICS_PORT"]))
     # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).
     conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network)
     # Kubernetes runs this as PID 1, which ignores SIGTERM without a handler: stop after the pass in hand.
@@ -485,11 +495,16 @@ def main() -> None:
                 register(conn, escrow)
                 registered = True
             try:
-                run_once(conn, escrow, started, sign, alerts)
+                with PASS_SECONDS.labels(escrow.network).time():
+                    run = run_once(conn, escrow, started, sign, alerts)
+                count_actions(escrow.network, run)
                 heartbeat(conn, escrow, started, None)
+                PASSES.labels(escrow.network, "ok").inc()
             except Exception as error:
+                PASSES.labels(escrow.network, "failed").inc()
                 heartbeat(conn, escrow, started, error)
                 log.exception("settle.run_failed")
+            LAST_PASS.labels(escrow.network).set_to_current_time()
             if isinstance(escrow, TronEscrow):
                 spent = escrow.drain_costs()
                 try:  # bookkeeping: a refused row never marks the pass that settled as failed
@@ -502,6 +517,12 @@ def main() -> None:
             log.exception("settle.database_unreachable")  # the next pass's ensure_held exits if the lock is gone
         stopping.wait(POLL_SECONDS)
     log.info("settle.stopped network=%s", escrow.network)
+
+
+def count_actions(network: str, run: Run) -> None:
+    for action, n in asdict(run).items():
+        if isinstance(n, int) and n:
+            ACTIONS.labels(network, action).inc(n)
 
 
 def _rows(conn: psycopg.Connection, sql: str, params: tuple = ()) -> list[dict]:

@@ -28,6 +28,10 @@ spec:
           image: {{ .Values.images.python }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           env:
+            {{- with .Values.metricsPort }}
+            - name: METRICS_PORT
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $key := list "DATABASE_URL_RO" "STATUS_PASSWORD_HASH" "STATUS_SECRET" }}
             - name: {{ $key }}
               valueFrom:
@@ -43,6 +47,10 @@ spec:
             {{- end }}
           ports:
             - containerPort: 3001
+            {{- with .Values.metricsPort }}
+            - name: metrics
+              containerPort: {{ . }}
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: 3001

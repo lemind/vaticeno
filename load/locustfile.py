@@ -10,21 +10,22 @@ Start the server with `RATE_LIMIT_PER_MINUTE=1000000`: each user asks far faster
 address, which the server trusts from loopback, so the limit's count is still paid per visitor.
 
 The three routes the public server serves are a claim page, an author page and health (001
-`contracts/http.md`). `LOAD_SLUG` and `LOAD_AUTHOR` name the rows to request; both default to a missing
-row, which still exercises routing and the database round trip, and is honest about what was measured.
+`contracts/http.md`). `LOAD_SLUG` and `LOAD_AUTHOR` name the rows to request, comma-separated for many (each
+request picks one); both default to a missing row, which still exercises routing and the database round trip.
 """
 
 from __future__ import annotations
 
 import itertools
 import os
+import random
 
 from locust import HttpUser, between, events, task
 
 from load.guard import check_target
 
-SLUG = os.environ.get("LOAD_SLUG", "none00")
-AUTHOR = os.environ.get("LOAD_AUTHOR", "0")
+SLUGS = os.environ.get("LOAD_SLUG", "none00").split(",")
+AUTHORS = os.environ.get("LOAD_AUTHOR", "0").split(",")
 _VISITORS = itertools.count(1)
 
 
@@ -46,11 +47,11 @@ class PublicPages(HttpUser):
     @task(5)
     def claim_page(self) -> None:
         # 404 is a valid answer and still costs a query, so it is not failed here.
-        self.client.get(f"/claim/{SLUG}", name="/claim/:slug", catch_response=False)
+        self.client.get(f"/claim/{random.choice(SLUGS)}", name="/claim/:slug", catch_response=False)
 
     @task(2)
     def author_page(self) -> None:
-        self.client.get(f"/u/{AUTHOR}", name="/u/:id", catch_response=False)
+        self.client.get(f"/u/{random.choice(AUTHORS)}", name="/u/:id", catch_response=False)
 
     @task(1)
     def health(self) -> None:

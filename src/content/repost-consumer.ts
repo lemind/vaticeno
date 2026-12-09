@@ -8,6 +8,7 @@ import { claims, processedEvents, taskAttempts } from '../db/schema.js';
 import { type Envelope, EnvelopeSchema } from '../events/envelope.js';
 import { FEED_POST, TASKS_EXCHANGE } from '../events/rabbit.js';
 import { log } from '../log.js';
+import { messagesProcessed, timeMessage } from '../web/metrics.js';
 import { alert, captureError, errorText } from '../observe.js';
 import type { ContentDeps } from './pool-run.js';
 import { runVerdictRepost } from './verdict-run.js';
@@ -72,19 +73,26 @@ export async function startRepostConsumer(
       );
       return;
     }
-    inHand = handleRepostTask(deps, channel, message).catch((error) => {
-      // A crash mid-task: the broker redelivers it; its delivery limit sends it through the delays.
-      captureError(error, { event: 'repost.task_crashed' });
-      try {
-        channel.nack(message, false, true);
-      } catch (nackError) {
-        // The channel is gone: the broker requeues every unacked task by itself.
-        log('warn', 'repost task not nacked', {
-          event: 'repost.nack_failed',
-          error: String(nackError),
-        });
-      }
-    });
+    inHand = timeMessage(topology.queue, () =>
+      handleRepostTask(deps, channel, message),
+    ).then(
+      () =>
+        void messagesProcessed.inc({ consumer: topology.queue, outcome: 'handled' }),
+      (error: unknown) => {
+        messagesProcessed.inc({ consumer: topology.queue, outcome: 'crashed' });
+        // A crash mid-task: the broker redelivers it; its delivery limit sends it through the delays.
+        captureError(error, { event: 'repost.task_crashed' });
+        try {
+          channel.nack(message, false, true);
+        } catch (nackError) {
+          // The channel is gone: the broker requeues every unacked task by itself.
+          log('warn', 'repost task not nacked', {
+            event: 'repost.nack_failed',
+            error: String(nackError),
+          });
+        }
+      },
+    );
   });
   return {
     stop: async () => {

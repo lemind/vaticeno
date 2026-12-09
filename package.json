@@ -17,6 +17,7 @@
     "corpus": "tsx --env-file-if-exists=.env src/cli/corpus.ts",
     "seeds:crypto": "tsx --env-file-if-exists=.env src/cli/seeds.ts crypto",
     "seeds:open": "tsx --env-file-if-exists=.env src/cli/seeds.ts open",
+    "seeds:judge": "tsx --env-file-if-exists=.env src/cli/seeds.ts judge",
     "claim:submit": "tsx --env-file-if-exists=.env src/cli/claim-submit.ts",
     "claim:reply": "tsx --env-file-if-exists=.env src/cli/claim-reply.ts",
     "claim:edit": "tsx --env-file-if-exists=.env src/cli/claim-edit.ts",
@@ -28,6 +29,7 @@
     "events:publish": "tsx --env-file-if-exists=.env src/cli/events-publish.ts",
     "events:replay": "tsx --env-file-if-exists=.env src/cli/events-replay.ts",
     "seed:claims": "tsx --env-file-if-exists=.env src/cli/seed-claims.ts",
+    "load:events": "tsx --env-file-if-exists=.env src/cli/load-events.ts",
     "events:invalidate": "tsx --env-file-if-exists=.env src/cli/events-invalidate.ts",
     "content:tick": "tsx --env-file-if-exists=.env src/cli/content-tick.ts",
     "content:job": "tsx --env-file-if-exists=.env src/cli/content-job.ts",
@@ -62,6 +64,7 @@
     "fastify": "5.12.5",
     "node-cron": "4.6.0",
     "postgres": "3.4.9",
+    "prom-client": "^15.1.3",
     "redis": "6.4.0",
     "unpdf": "2.2.1",
     "zod": "^4.6.5"

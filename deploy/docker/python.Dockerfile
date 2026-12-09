@@ -1,4 +1,4 @@
-# The Python side from one image (spec 012 T1229): the status page, the settlement workers and the statistics reader.
+# The Python side from one image (spec 012 T1229): status page, settlement workers, statistics reader, load stub.
 # The escrow ABIs live in settle/chain.py, so no contract build output comes in.
 FROM python:3.12-slim-bookworm
 
@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir ".[status,settle,stats]" && rm -rf build *.egg-in
 COPY settle ./settle
 COPY status ./status
 COPY stats ./stats
+COPY load/stub ./load/stub
 COPY docs/progress.md ./docs/progress.md
 
 ARG COMMIT=unknown

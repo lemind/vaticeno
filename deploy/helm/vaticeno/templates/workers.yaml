@@ -2,8 +2,8 @@
 # and the consumer may scale (KEDA, T1240). The consumer runs the feed in dry run unless values say otherwise.
 {{- $workers := list
   (dict "name" "publisher" "script" "src/cli/events-publish.ts" "recreate" true)
-  (dict "name" "invalidator" "script" "src/cli/events-invalidate.ts")
-  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "env" (dict "ENABLE_FEED" "true")) }}
+  (dict "name" "invalidator" "script" "src/cli/events-invalidate.ts" "scaled" true)
+  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "scaled" true "env" (dict "ENABLE_FEED" "true")) }}
 {{- range $workers }}
 ---
 apiVersion: apps/v1
@@ -11,7 +11,9 @@ kind: Deployment
 metadata:
   name: {{ .name }}
 spec:
-  replicas: 1
+  {{- if not .scaled }}
+  replicas: 1 # KEDA owns the count of the scaled ones (scaling.yaml)
+  {{- end }}
   {{- if .recreate }}
   strategy:
     type: Recreate

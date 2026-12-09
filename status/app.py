@@ -19,6 +19,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from prometheus_client import Histogram, start_http_server
 
 from status import auth, queries
 from status.build_info import Build, read_build
@@ -34,6 +35,22 @@ log = logging.getLogger("vaticeno.status")
 
 app = FastAPI(title="Vaticeno status", docs_url=None, redoc_url=None, openapi_url=None)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+# Metrics on a listener of their own, outside the page and its sign-in; METRICS_PORT unset (the droplet) → none.
+REQUEST_SECONDS = Histogram("vaticeno_status_request_duration_seconds", "Status page requests by route and status",
+                            ["route", "method", "status"])
+if os.environ.get("METRICS_PORT"):
+    start_http_server(int(os.environ["METRICS_PORT"]))
+
+
+@app.middleware("http")
+async def time_request(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    route = request.scope.get("route")  # the pattern, never the raw path
+    REQUEST_SECONDS.labels(getattr(route, "path", "unmatched"), request.method,
+                           str(response.status_code)).observe(time.perf_counter() - started)
+    return response
 
 
 @dataclass(frozen=True)

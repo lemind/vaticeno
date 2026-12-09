@@ -22,3 +22,11 @@ spec:
               path: /healthz
               port: 3000
             periodSeconds: 10
+          # The memory is in Postgres; .state is its rollback mirror and the token import's file (T1211f).
+          volumeMounts:
+            - name: state
+              mountPath: /app/.state
+      volumes:
+        - name: state
+          emptyDir:
+            medium: Memory
