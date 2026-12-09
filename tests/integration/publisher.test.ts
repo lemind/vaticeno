@@ -237,6 +237,14 @@ describe('the publisher', () => {
     );
   });
 
+  test('a channel the broker closes alone settles the handle, so the sink connects again', async () => {
+    const own = await connectRabbit(RABBIT);
+    // A 404 closes only the channel; the connection stays open until the handle is closed.
+    await assert.rejects(own.channel.checkExchange('vaticeno.no-such-exchange'));
+    await own.closed;
+    await own.close();
+  });
+
   test('an event committed after a later one (pos 10 after pos 11) is still sent', async () => {
     const first = await insertClaim(t.sql, 'locked');
     const second = await insertClaim(t.sql, 'locked');

@@ -150,7 +150,9 @@ backed-off pass, never a crash of the other broker's loop.
   Redis when it is up, otherwise in the process's memory (production has no Redis); `trustProxy` set to
   `TRUSTED_PROXIES` only, loopback by default (on the droplet the app listens on 127.0.0.1, so every socket is
   Caddy's; without it every visitor would share one address and one limit).
-- Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts.
+- Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts. A copy read before
+  the resolver's run started is read again (the second read before money moves must re-read); one Redis client per
+  process (`sharedCache`), shared by the web server and every `buildDeps`.
 
 ### Database client (`src/db/client.ts`)
 

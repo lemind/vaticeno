@@ -9,7 +9,7 @@ import { buildBotDeps } from '../bot/wire.js';
 import { buildDeps } from '../deps.js';
 import { authorPageKey, cachedPage, claimPageKey } from '../cache/page-cache.js';
 import { addRateLimit } from '../cache/rate-limit.js';
-import { type Cache, createCache, noCache } from '../cache/redis.js';
+import { type Cache, noCache, sharedCache } from '../cache/redis.js';
 import { closeDb, type Db, getDb, getLockSql } from '../db/client.js';
 import { startScheduler } from '../jobs/scheduler.js';
 import { createFileSourceReader } from '../lifecycle/source-reader.js';
@@ -85,13 +85,16 @@ export function buildServer(deps: {
       .send(await homePage(deps.db, now(), deps.botHandle)),
   );
 
-  // Cached under the claim row's version: any write to the claim is fresh on the next request (spec 012 FR-1212).
+  // Cached under the claim row's version: a write to the claim row is fresh on the next request (spec 012 FR-1212).
   app.get<{ Params: { slug: string } }>('/claim/:slug', async (request, reply) => {
     const { slug } = request.params;
-    const key = cache.enabled ? await claimPageKey(deps.db, slug) : null;
-    const { page, cache: from } = key
-      ? await cachedPage(cache, key, () => claimPage(deps.db, slug, now()))
-      : { page: await claimPage(deps.db, slug, now()), cache: 'miss' as const };
+    const key = cache.enabled
+      ? await claimPageKey(deps.db, slug)
+      : `page:claim:${slug}`;
+    if (key === null) return notFound(reply); // no such claim: one query, not two
+    const { page, cache: from } = await cachedPage(cache, key, () =>
+      claimPage(deps.db, slug, now()),
+    );
     return page
       ? reply.header('x-cache', from).type('text/html; charset=utf-8').send(page)
       : notFound(reply);
@@ -199,7 +202,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     (error) => void die(error, 'process.uncaught_exception'),
   );
 
-  const cache = createCache(config.REDIS_URL);
+  const cache = sharedCache(config.REDIS_URL); // the evidence cache in buildDeps is this client too
   const app = buildServer({
     db: getDb(),
     botHandle: config.X_BOT_HANDLE,

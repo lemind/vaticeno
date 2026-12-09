@@ -140,4 +140,17 @@ test('evidence pages are cached 10 minutes by URL; an X URL never is (spec 012 T
   assert.equal(fetches, 4, 'every X URL fetched afresh');
   assert.deepEqual(touched, [], 'the cache never asked for X');
   assert.equal(stored.size, 1);
+
+  // A copy read before the run started is read again: the second read before money moves is never the first.
+  const later = new Date(first.retrievedAt.getTime() + 1);
+  const reread = await cached(`${PUBLIC}/score`, later);
+  assert.equal(fetches, 5, 'a copy older than the run is fetched afresh');
+  assert.ok(reread.retrievedAt >= later);
+  await cached(`${PUBLIC}/score`, later);
+  assert.equal(fetches, 5, 'the fresh copy serves the rest of the run');
+
+  // An entry in another shape (an older build) is a miss, never a failed run.
+  for (const key of stored.keys()) stored.set(key, '{"url":1}');
+  await cached(`${PUBLIC}/score`);
+  assert.equal(fetches, 6, 'an unreadable entry is fetched afresh');
 });

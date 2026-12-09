@@ -26,20 +26,32 @@ export const noCache: Cache = {
   close: async () => {},
 };
 
+// One client per process: the web server and every buildDeps call share it, and the server closes it at stop.
+const shared = new Map<string, Cache>();
+export function sharedCache(url: string | undefined): Cache {
+  if (!url) return noCache;
+  let cache = shared.get(url);
+  if (!cache) shared.set(url, (cache = createCache(url)));
+  return cache;
+}
+
 export function createCache(url: string | undefined): Cache {
   if (!url) return noCache;
-  // Offline commands fail at once rather than queue, so a down cache never holds up a page. Reconnecting is ours,
-  // on an unref'd timer: the client's own retry waits on a timer that would keep a command-line run alive.
+  // Offline commands fail at once rather than queue, so a down cache never holds up a page.
+  // HACK(node-redis): OBSERVED (node-redis 6.4.0, 2026-12-08): its own retry timer is ref'd and kept a CLI alive
+  // with Redis down, so reconnecting is ours, on an unref'd timer. See specs/012-capacity-and-scaling/plan.md.
+  // REVISIT: on a node-redis upgrade, or if it gains an unref'd reconnect.
   const client = createClient({
     url,
     disableOfflineQueue: true,
     socket: { connectTimeout: 2_000, reconnectStrategy: false },
   });
-  let lastError = 0;
+  // One line a minute while it stays down or slow, not one per reconnect attempt or per request.
+  let lastDown = 0;
+  let lastFailed = 0;
   const down = (error: unknown) => {
-    // One line a minute while it stays down, not one per reconnect attempt.
-    if (Date.now() - lastError < 60_000) return;
-    lastError = Date.now();
+    if (Date.now() - lastDown < 60_000) return;
+    lastDown = Date.now();
     log('warn', 'cache unavailable; serving from the database', {
       event: 'cache.down',
       error: String(error),
@@ -60,7 +72,8 @@ export function createCache(url: string | undefined): Cache {
     retry = setTimeout(connect, RECONNECT_MS);
     retry.unref();
   };
-  // A lost connection emits only 'error' when the client does not reconnect itself (measured, node-redis 6.4).
+  // HACK(node-redis): OBSERVED (6.4.0, 2026-12-08): with reconnectStrategy false a lost connection emits only
+  // 'error', never 'end'. See specs/012-capacity-and-scaling/plan.md. REVISIT: on a node-redis upgrade.
   client.on('error', (error: unknown) => {
     down(error);
     reconnectLater();
@@ -85,6 +98,8 @@ export function createCache(url: string | undefined): Cache {
         }),
       ]);
     } catch (error) {
+      if (Date.now() - lastFailed < 60_000) return null;
+      lastFailed = Date.now();
       log('warn', 'cache command failed', {
         event: 'cache.command_failed',
         command: name,

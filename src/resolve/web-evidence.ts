@@ -134,7 +134,7 @@ export async function gatherWebEvidence(
   async function readPage(url: string): Promise<boolean> {
     let page;
     try {
-      page = await deps.fetchPage(url);
+      page = await deps.fetchPage(url, now); // a cached copy only from this run (spec 012 R6)
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error; // replay misses and bugs fail loudly
       if (error.transient) transientFailures++;

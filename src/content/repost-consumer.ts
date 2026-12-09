@@ -59,7 +59,19 @@ export async function startRepostConsumer(
   await channel.prefetch(1);
   let inHand = Promise.resolve();
   const { consumerTag } = await channel.consume(topology.queue, (message) => {
-    if (!message) return; // the broker cancelled the consumer
+    if (!message) {
+      // The broker cancelled the consumer (its queue deleted): closing the channel ends the process for a restart.
+      log('warn', 'repost consumer cancelled by the broker', {
+        event: 'repost.cancelled',
+      });
+      void channel.close().catch((error: unknown) =>
+        log('warn', 'repost channel not closed', {
+          event: 'repost.close_failed',
+          error: String(error),
+        }),
+      );
+      return;
+    }
     inHand = handleRepostTask(deps, channel, message).catch((error) => {
       // A crash mid-task: the broker redelivers it; its delivery limit sends it through the delays.
       captureError(error, { event: 'repost.task_crashed' });

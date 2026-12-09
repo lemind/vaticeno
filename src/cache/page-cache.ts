@@ -1,6 +1,6 @@
 // Page caching (spec 012 FR-1212, research R6, contracts/http-and-cli.md). A claim page's key carries the claim
-// row's `row_version`, so any write to the claim is fresh on the next request; an author page lives 30 s, or less
-// when the invalidator drops it.
+// row's `row_version`, so a write to the claim row is fresh on the next request (other tables: within 30 s); an
+// author page lives 30 s, or less when the invalidator drops it.
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { claims } from '../db/schema.js';

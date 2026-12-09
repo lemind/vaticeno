@@ -245,7 +245,7 @@ model credential in the environment, a production database string, or a paid mod
 against the live bot would post to X and spend money.
 
 ```bash
-npm run dev                     # the service under test, with jobs and X off
+RATE_LIMIT_PER_MINUTE=1000000 npm run dev   # the service under test, jobs and X off, no 429s
 npm run load:burst              # ten times the live mention rate, one reply each
 
 LOAD_SLUG=<slug> LOAD_AUTHOR=<x_user_id> .venv/bin/locust -f load/locustfile.py \

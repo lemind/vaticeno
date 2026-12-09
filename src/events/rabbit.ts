@@ -10,23 +10,33 @@ export const FEED_POST = 'feed.post';
 
 export type Rabbit = {
   channel: ConfirmChannel;
-  closed: Promise<void>; // settles when the connection ends, asked for or not
+  closed: Promise<void>; // settles when the channel or the connection ends, asked for or not
   close: () => Promise<void>;
 };
 
 // A lost connection is logged, never an uncaught 'error' event: the caller sees `closed` settle and reconnects
 // or exits, and the other broker's loop in the same process keeps running (SC-1202).
 export async function connectRabbit(url: string): Promise<Rabbit> {
-  const connection = await amqp.connect(url);
-  const channel = await connection.createConfirmChannel();
   const lost = (error: unknown) =>
     log('warn', 'rabbitmq connection error', {
       event: 'events.rabbit_error',
       error: String(error),
     });
+  const connection = await amqp.connect(url);
   connection.on('error', lost);
+  let channel: ConfirmChannel;
+  try {
+    channel = await connection.createConfirmChannel();
+  } catch (error) {
+    await connection.close().catch(lost);
+    throw error;
+  }
   channel.on('error', lost);
-  const closed = new Promise<void>((resolve) => connection.once('close', resolve));
+  // The broker may close the channel alone (an unknown exchange, an ack timeout); that ends this handle too.
+  const closed = new Promise<void>((resolve) => {
+    connection.once('close', resolve);
+    channel.once('close', resolve);
+  });
   let closing = false;
   return {
     channel,
@@ -50,8 +60,8 @@ export function isFeedTask(event: Envelope, listed: ReadonlySet<string>): boolea
   );
 }
 
-// The publisher's RabbitMQ sink: connects on first use and again after a lost connection, so a broker that is
-// down at start or restarts is only a failed pass, backed off like any other.
+// The publisher's RabbitMQ sink: connects on first use and again after a lost channel or connection, so a broker
+// that is down at start or restarts is only a failed pass, backed off like any other.
 export function reconnectingRabbitSink(
   url: string,
   listed: ReadonlySet<string>,
@@ -62,8 +72,9 @@ export function reconnectingRabbitSink(
     async send(batch) {
       if (!rabbit) {
         const fresh = await connectRabbit(url);
-        void fresh.closed.then(() => {
+        void fresh.closed.then(async () => {
           if (rabbit === fresh) rabbit = null;
+          await fresh.close(); // a channel closed alone leaves its connection open
         });
         rabbit = fresh;
       }

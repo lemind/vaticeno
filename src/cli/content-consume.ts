@@ -18,7 +18,7 @@ await runCli('content-consume', async (config) => {
     { db: deps.db, content: buildContentDeps(deps, config) },
     rabbit.channel,
   );
-  // A lost connection exits with an error, so the service manager restarts the consumer with a fresh one.
+  // A lost channel or connection exits with an error, so the service manager restarts the consumer afresh.
   const lost = await Promise.race([
     rabbit.closed.then(() => true),
     new Promise<false>((resolve) => {
@@ -27,6 +27,6 @@ await runCli('content-consume', async (config) => {
     }),
   ]);
   await consumer.stop(); // the task in hand finishes before the database closes
-  if (lost) throw new Error('rabbitmq connection lost');
-  await rabbit.close();
+  await rabbit.close(); // a channel closed alone leaves its connection open, which would keep the process up
+  if (lost) throw new Error('rabbitmq channel or connection lost');
 });

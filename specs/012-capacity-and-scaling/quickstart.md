@@ -39,6 +39,9 @@ kubectl -n vaticeno scale statefulset kafka --replicas 1   # the log catches up,
 
 ## 4. Load runs
 
+The web pods run with `RATE_LIMIT_PER_MINUTE=1000000` and `TRUSTED_PROXIES` set to the ingress's addresses, so
+each locust user's forwarded address counts as a visitor and none is answered 429.
+
 ```sh
 .venv/bin/locust -f load/locustfile.py --headless -H http://localhost:8080 -u 400 -r 20 -t 5m --only-summary
 k6 run -e TARGET=http://stub.localhost:8080 load/k6/burst.js      # mention bursts through the bot

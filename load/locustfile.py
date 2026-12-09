@@ -5,6 +5,10 @@ Run it headless and ramp until p95 stops being flat:
     .venv/bin/locust -f load/locustfile.py --headless -H http://localhost:3000 \\
       -u 50 -r 10 -t 60s --only-summary
 
+Start the server with `RATE_LIMIT_PER_MINUTE=1000000`: each user asks far faster than a reader, and the limit
+(120 a minute per visitor, spec 012 FR-1213) would otherwise answer 429. Each user sends its own forwarded
+address, which the server trusts from loopback, so the limit's count is still paid per visitor.
+
 The three routes the public server serves are a claim page, an author page and health (001
 `contracts/http.md`). `LOAD_SLUG` and `LOAD_AUTHOR` name the rows to request; both default to a missing
 row, which still exercises routing and the database round trip, and is honest about what was measured.
@@ -12,6 +16,7 @@ row, which still exercises routing and the database round trip, and is honest ab
 
 from __future__ import annotations
 
+import itertools
 import os
 
 from locust import HttpUser, between, events, task
@@ -20,6 +25,7 @@ from load.guard import check_target
 
 SLUG = os.environ.get("LOAD_SLUG", "none00")
 AUTHOR = os.environ.get("LOAD_AUTHOR", "0")
+_VISITORS = itertools.count(1)
 
 
 @events.init.add_listener
@@ -31,6 +37,11 @@ def _refuse_remote_targets(environment, **_kwargs) -> None:
 class PublicPages(HttpUser):
     # A reader opening a page, not a scraper: the point is the service's own cost per request.
     wait_time = between(0.1, 0.5)
+
+    def on_start(self) -> None:
+        # One address per simulated visitor, as behind Caddy (TRUSTED_PROXIES defaults to loopback).
+        n = next(_VISITORS)
+        self.client.headers["X-Forwarded-For"] = f"10.{n >> 16 & 255}.{n >> 8 & 255}.{n & 255}"
 
     @task(5)
     def claim_page(self) -> None:
