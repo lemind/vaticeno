@@ -4,6 +4,20 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.18.0 — 2026-12-10
+
+Groundwork for running Vaticeno on more than one server; how the bot answers does not change.
+
+- Every claim keeps an ordered history of what happened to it: recorded, locked, judged, corrected, and its stakes
+  on chain. Claims made before this release get theirs written once, at the deploy.
+- The bot keeps its place in the mentions and its X login in the database instead of files on the server, so a
+  second server could take over. The files stay as a copy, for going back.
+- The settlement worker holds its lock for as long as it runs, one per network, so a second copy can never send a
+  settlement twice.
+- Smaller changes: each visitor can load at most 120 pages a minute; a web page read as evidence is reused for 10
+  minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
+  setup runs the whole service with stand-ins for X and the model.
+
 ## 1.17.6 — 2026-12-07
 
 The weekly "Coming due this week" post is gone.
