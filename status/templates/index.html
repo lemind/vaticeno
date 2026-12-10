@@ -1,5 +1,5 @@
-{#- One screen at 1280px, overall state first and the hand-edited plan last (003 SC-001). No client-side
-    JavaScript: the page is rendered here, like the public claim pages (FR-005). -#}
+{#- One screen at 1280px, overall state first and the hand-edited plan last (003 SC-001). Rendered here, like the
+    public claim pages (FR-005); the one script only swaps in a fresh render when `/live` says so (spec 012 US4). -#}
 <!doctype html>
 <html lang="en">
 <head>
@@ -33,9 +33,11 @@
   h1 .out button { font:11px/1 ui-monospace, Menlo, monospace; color:var(--dim); background:none;
                    border:1px solid var(--line); border-radius:3px; padding:5px 9px; cursor:pointer; }
   ul { margin:3px 0 0; padding-left:15px; } li { margin:1px 0; }
+  #live { color:var(--ok); } #live.stale { color:var(--warn); }
 </style>
 </head>
 <body>
+<main id="page">
 
 {#- First line answers "is it running", and names every job that is not fine. -#}
 <h1>Vaticeno <span class="state {{ s.state }}">{{ s.state }}</span>
@@ -49,6 +51,7 @@
   {%- endif %}
   {%- if s.waiting_jobs %} · not seen yet: {% for job in s.waiting_jobs %}{{ job.job }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
   · read {{ s.at.strftime('%Y-%m-%d %H:%M:%SZ') }}
+  {%- if live %} · <span id="live">live</span>{% endif %}
 </p>
 
 <div class="grid">
@@ -118,6 +121,7 @@
     <table>
       {% for status, n in s.feed | dictsort %}<tr><td class="k">{{ status }}</td><td class="r">{{ n }}</td></tr>{% endfor %}
       {% if not s.feed %}<tr><td class="note">nothing today</td></tr>{% endif %}
+      {% if s.dead_letters is not none %}<tr><td class="k">dead letters</td><td class="r{% if s.dead_letters %} FAILING{% endif %}">{{ s.dead_letters }}</td></tr>{% endif %}
     </table>
   </div>
 
@@ -194,5 +198,37 @@
   </div>
 
 </div>
+</main>
+{% if live %}
+<script>
+// Each snapshot from /live re-reads this page and swaps it in; closed, the page says "stale" and reconnects with
+// backoff. Signed out (4401), it reloads to the sign-in. A plain reload always works (contracts/http-and-cli.md).
+(() => {
+  const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + {{ prefix | tojson }} + '/live';
+  let wait = 1000;
+  const stale = () => { const mark = document.getElementById('live'); if (mark) { mark.textContent = 'stale'; mark.className = 'stale'; } };
+  async function refresh() {
+    const res = await fetch(location.href, { credentials: 'same-origin' });
+    if (!res.ok || res.redirected) { location.reload(); return; }
+    const next = new DOMParser().parseFromString(await res.text(), 'text/html');
+    document.getElementById('page').replaceWith(next.getElementById('page'));
+    document.title = next.title;
+  }
+  function open() {
+    const socket = new WebSocket(url);
+    socket.onopen = () => { wait = 1000; };
+    socket.onmessage = () => { refresh().catch(stale); };
+    socket.onclose = (event) => {
+      stale();
+      if (event.code === 4401) { location.reload(); return; }
+      if (event.code === 4403) return; // this page's origin is not the configured one: reloads only
+      setTimeout(open, wait);
+      wait = Math.min(wait * 2, 30000);
+    };
+  }
+  open();
+})();
+</script>
+{% endif %}
 </body>
 </html>

@@ -1,27 +1,31 @@
 """The owner's status page: is it running, and where are we (003 US1).
 
 Read-only and private: it binds to localhost (003 FR-004), connects as `status_ro` (FR-003), renders
-server-side with no client-side JavaScript (FR-005), and answers `/status.json` with the same numbers
-so a script needs no HTML parsing (FR-006).
+server-side (FR-005), and answers `/status.json` with the same numbers so a script needs no HTML parsing
+(FR-006). Where `STATUS_ORIGIN` is set, a small script keeps it fresh over `WS /live` (spec 012 US4).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs
 
 import psycopg
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from prometheus_client import Histogram, start_http_server
 
-from status import auth, queries
+from status import auth, live, queries
 from status.build_info import Build, read_build
 from status.progress import Progress, read_progress
 
@@ -33,7 +37,24 @@ FAILURE_WINDOW_SECONDS = 300
 
 log = logging.getLogger("vaticeno.status")
 
-app = FastAPI(title="Vaticeno status", docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """The broadcaster always; the log's consumer only where there is a log (the droplet has none: 30 s refresh)."""
+    broadcaster = asyncio.create_task(pushes.run())
+    stopping = threading.Event()
+    brokers = os.environ.get("KAFKA_BROKERS")
+    if brokers:
+        threading.Thread(target=live.consume, args=(lambda: live.kafka_consumer(brokers), pushes.poke, stopping),
+                         name="status-live", daemon=True).start()
+    try:
+        yield
+    finally:
+        stopping.set()
+        broadcaster.cancel()
+
+
+app = FastAPI(title="Vaticeno status", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # Metrics on a listener of their own, outside the page and its sign-in; METRICS_PORT unset (the droplet) → none.
@@ -74,6 +95,7 @@ class Snapshot:
     findings: list[queries.Finding]
     db_error: str | None
     version: str = ""
+    dead_letters: int | None = None  # repost tasks in the dead-letter queue (spec 012 US5), read by hand
     settlement: dict[str, int] = field(default_factory=dict)
     networks: list[queries.NetworkHealth] = field(default_factory=list)
     shadow: list[queries.ShadowCount] = field(default_factory=list)
@@ -133,6 +155,7 @@ def take_snapshot() -> Snapshot:
                 settlement=queries.settlement_queue(conn),
                 networks=queries.network_health(conn),
                 shadow=queries.shadow_count(conn),
+                dead_letters=queries.dead_letters(conn),
                 db_error=None,
             )
     except psycopg.Error as error:
@@ -162,11 +185,15 @@ def prefix(request: Request) -> str:
 
 
 def signed_in(request: Request) -> bool:
+    return session_ok(request.cookies.get(auth.COOKIE))
+
+
+def session_ok(cookie: str | None) -> bool:
     """No password configured means nobody gets in, rather than everybody (status/auth.py)."""
     configured = auth.configured()
     if configured is None:
         return False
-    return auth.valid(request.cookies.get(auth.COOKIE), configured[1])
+    return auth.valid(cookie, configured[1])
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -228,6 +255,8 @@ async def login(request: Request) -> Response:
 
 @app.post("/logout")
 def logout(request: Request) -> Response:
+    if signed_in(request):  # only the owner ends the sessions: a stranger's post would otherwise sign them out
+        auth.end_sessions()
     answer = RedirectResponse(f"{prefix(request)}/login", status_code=303)
     answer.delete_cookie(auth.COOKIE, path="/")
     return answer
@@ -237,7 +266,26 @@ def logout(request: Request) -> Response:
 def page(request: Request) -> Response:
     if not signed_in(request):
         return RedirectResponse(f"{prefix(request)}/login", status_code=303)
-    return templates.TemplateResponse(request, "index.html", {"s": take_snapshot(), "prefix": prefix(request)})
+    return templates.TemplateResponse(
+        request, "index.html",
+        {"s": take_snapshot(), "prefix": prefix(request), "live": bool(os.environ.get("STATUS_ORIGIN"))},
+    )
+
+
+@app.websocket("/live")
+async def live_socket(socket: WebSocket) -> None:
+    """Accepted, then closed with a code the page can read: refused before the handshake, it would see none."""
+    await socket.accept()
+    origin = os.environ.get("STATUS_ORIGIN")
+    # The cookie is SameSite=Lax, which a sibling site on the same domain still sends: the origin decides.
+    if not origin or socket.headers.get("origin") != origin:
+        await socket.close(code=4403)
+        return
+    cookie = socket.cookies.get(auth.COOKIE)
+    if not session_ok(cookie):
+        await socket.close(code=live.SIGNED_OUT)
+        return
+    await pushes.serve(socket, cookie)
 
 
 @app.get("/status.json")
@@ -268,6 +316,7 @@ def as_json(snapshot: Snapshot) -> dict:
         "spend": _plain(asdict(snapshot.spend)) if snapshot.spend else None,
         "feed": snapshot.feed,
         "settlement": snapshot.settlement,
+        "dead_letters": snapshot.dead_letters,
         "networks": [
             {**_plain(asdict(n)), "underfunded": n.underfunded, "unread": n.unread(snapshot.at)}
             for n in snapshot.networks
@@ -298,3 +347,7 @@ def _plain(value: object) -> object:
     if isinstance(value, datetime):
         return value.isoformat()
     return value
+
+
+# One per process: the page is single-process by design (see `_failures`).
+pushes = live.Live(lambda: as_json(take_snapshot()), session_ok)

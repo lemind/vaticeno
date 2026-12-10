@@ -28,6 +28,11 @@ spec:
           image: {{ .Values.images.python }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           env:
+            # The live push (spec 012 US4): the log that wakes it, and the only page origin its socket accepts.
+            - name: KAFKA_BROKERS
+              value: {{ .Values.env.KAFKA_BROKERS | quote }}
+            - name: STATUS_ORIGIN
+              value: {{ .Values.status.origin | quote }}
             {{- with .Values.metricsPort }}
             - name: METRICS_PORT
               value: {{ . | quote }}

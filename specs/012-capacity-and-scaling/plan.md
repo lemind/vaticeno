@@ -190,8 +190,10 @@ labelled by their pattern, never the raw URL. The chart's `metricsPort` is null 
 
 ### Status page live push (`status/live.py`)
 
-A background thread consumes `claim-events` (group `status-live`, from latest), sets an asyncio event; a
-broadcaster sends `/status.json`'s snapshot to every signed-in socket, at most once a second.
+A background thread consumes `claim-events` (group `status-live`, seeking to the end on every assignment, committing
+nothing), sets an asyncio event; a broadcaster sends `/status.json`'s snapshot to every signed-in socket, at most
+once a second, and every 30 s without an event. Without `KAFKA_BROKERS` only the 30 s refresh runs. The page keeps
+one server-side template: its script re-reads the page on each snapshot and swaps it in, rather than rendering JSON.
 
 ### Statistics (`stats/`, new Python package)
 

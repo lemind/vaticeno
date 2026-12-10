@@ -8,7 +8,9 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-status = ["fastapi>=0.115", "uvicorn>=0.32", "jinja2>=3.1", "psycopg[binary]>=3.2", "prometheus-client>=0.21,<1"]
+# websockets serves `WS /live`; confluent-kafka wakes it where a log exists (spec 012 research R3, 2026-12-08).
+status = ["fastapi>=0.115", "uvicorn>=0.32", "jinja2>=3.1", "psycopg[binary]>=3.2", "prometheus-client>=0.21,<1",
+          "websockets>=13", "confluent-kafka>=2.6,<3"]
 load = ["locust>=2.32"]
 # The settlement worker (003 T333): web3 for the chain, approved by the owner 2026-10-15; tronpy for Tron
 # (spec 007, approved 2026-11-21).

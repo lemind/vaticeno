@@ -36,6 +36,7 @@ web:
 
 status:
   host: status.localhost
+  origin: http://status.localhost:8080 # the page's own origin, port included; up.sh sets it from K3D_PORT
 
 # The X and model stand-in for load runs (load/stub/, T1241): local only.
 stub:

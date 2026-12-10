@@ -26,6 +26,7 @@ web:
     TRUSTED_PROXIES: "" # the ingress controller's addresses
 status:
   host: status.vaticeno.n30sk.cc
+  origin: https://status.vaticeno.n30sk.cc
 stub:
   enabled: false
 markets: [] # one entry per live market, as the droplet's vaticeno-settle@ units

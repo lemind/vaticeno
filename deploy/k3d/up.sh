@@ -99,6 +99,7 @@ helm upgrade --install infra deploy/helm/vaticeno-infra -n "$NS" \
 helm upgrade --install vaticeno deploy/helm/vaticeno -n "$NS" \
   -f deploy/helm/vaticeno/values-local.yaml \
   --set images.node="vaticeno-node:$TAG" --set images.python="vaticeno-python:$TAG" \
+  --set status.origin="http://status.localhost:$PORT" \
   --wait --timeout 10m
 
 # The bot posts to the stub with a stub token, imported as production imports its real one (T1211f); kept if present.

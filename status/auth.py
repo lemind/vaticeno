@@ -53,6 +53,16 @@ def issue(secret: str, now: float | None = None) -> str:
     return f"{expires}.{_sign(secret, str(expires))}"
 
 
+# Sessions issued before this second are over: signing out ends every session, not only the browser's cookie.
+# In memory, like the page's other state; a restart forgets it, and the 7-day expiry still holds.
+_ended_before = 0
+
+
+def end_sessions(now: float | None = None) -> None:
+    global _ended_before
+    _ended_before = int(now if now is not None else time.time())
+
+
 def valid(cookie: str | None, secret: str, now: float | None = None) -> bool:
     if not cookie or not secret:
         return False
@@ -60,7 +70,8 @@ def valid(cookie: str | None, secret: str, now: float | None = None) -> bool:
     if not signature or not compare_digest(signature, _sign(secret, expires)):
         return False
     try:
-        return int(expires) > (now if now is not None else time.time())
+        issued = int(expires) - SESSION_SECONDS
+        return int(expires) > (now if now is not None else time.time()) and issued >= _ended_before
     except ValueError:
         return False
 

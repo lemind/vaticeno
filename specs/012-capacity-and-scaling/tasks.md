@@ -96,9 +96,10 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 8: User Story 4 — the owner's status page updates live (P2)
 
-- [ ] T1244 [US4] `status/live.py`: Kafka consumer thread (group `status-live`, from latest), coalesced broadcaster, a 30-second refresh for the dead-letter count read from `task_attempts` (`dead_at` set); `WS /live` in `status/app.py` behind the sign-in cookie (4401 otherwise), the `Origin` checked against `STATUS_ORIGIN` (4403 otherwise), the session re-checked before every snapshot
-- [ ] T1245 [US4] `status/templates/`: open `/live`, show "stale" on close, reconnect with backoff
-- [ ] T1246 [US4] `status/tests/test_live.py`: unsigned socket refused; a foreign `Origin` refused; a socket closed once its session is signed out; a published event yields a snapshot within 5 s (SC-1206)
+- [x] T1244 [US4] `status/live.py`: Kafka consumer thread (group `status-live`, from latest), coalesced broadcaster, a 30-second refresh for the dead-letter count read from `task_attempts` (`dead_at` set); `WS /live` in `status/app.py` behind the sign-in cookie (4401 otherwise), the `Origin` checked against `STATUS_ORIGIN` (4403 otherwise), the session re-checked before every snapshot
+- [x] T1245 [US4] `status/templates/`: open `/live`, show "stale" on close, reconnect with backoff
+- [x] T1246 [US4] `status/tests/test_live.py`: unsigned socket refused; a foreign `Origin` refused; a socket closed once its session is signed out; a published event yields a snapshot within 5 s (SC-1206)
+- [x] T1246a [US4] As built (2026-12-10): the socket is accepted, then closed with 4401/4403, so the page can read the code; signing out ends every session (in memory); the script runs only where `STATUS_ORIGIN` is set and swaps in a fresh render of the page; the snapshot carries `dead_letters`. Checked against the compose Kafka: an event reached the page in 0.02 s, and none came in 5 s without one
 
 ## Phase 9: User Story 7 — statistics as a rebuildable view (P3)
 

@@ -16,7 +16,8 @@
 | Route | Change |
 |---|---|
 | `WS /live` (new) | requires the existing sign-in cookie; refused with close code 4401 otherwise. The handshake's `Origin` must be the status page's own (`STATUS_ORIGIN`), else 4403: the cookie is `SameSite=Lax`, which a sibling site on the same domain would still send. The session is checked again before every snapshot; a socket whose session ended or was signed out is closed with 4401. Sends the same JSON as `/status.json` on connect, after each event from the log, and every 30 s (coalesced: at most one snapshot a second). The dead-letter count in it comes from `task_attempts` (`dead_at` set), which changes without a log event; hence the 30-second refresh |
-| `GET /` | the page opens `/live`; on close it shows "stale" and reconnects with backoff; a reload always works |
+| `GET /` | the page opens `/live` when `STATUS_ORIGIN` is set (unset, as on the droplet today: no script, the page as before); each snapshot makes it re-read and swap in its own render; on close it shows "stale" and reconnects with backoff; a reload always works. The snapshot JSON gains `dead_letters` |
+| `POST /logout` | from a signed-in owner, ends every session issued before it (in memory: a restart forgets it, the 7-day expiry still holds), so an open socket is closed with 4401 at its next snapshot; from anyone else it only clears their cookie |
 | metrics (new) | not a route of the app: a listener of its own on `METRICS_PORT`, outside `/status` and its sign-in; unset (production) → none. The settlement worker the same: a metrics server only when `METRICS_PORT` is set |
 
 ## Load stub (Python, `load/stub/`, local cluster only)
