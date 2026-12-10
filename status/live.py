@@ -1,7 +1,8 @@
 """The status page's live push (spec 012 US4, FR-1215; contracts/http-and-cli.md `WS /live`).
 
-Every signed-in socket gets a fresh snapshot on connect, after events from the log and every 30 seconds (the
-dead-letter count changes without one), at most once a second. A socket whose session ended is closed with 4401.
+Every signed-in socket is told "changed" after events from the log and every 30 seconds (the dead-letter count
+changes without one), at most once a second; the page then re-reads itself. A socket whose session ended is
+closed with 4401.
 """
 
 from __future__ import annotations
@@ -9,27 +10,28 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
-from starlette.concurrency import run_in_threadpool
 
 log = logging.getLogger("vaticeno.status.live")
 
 TOPIC = "claim-events"  # contracts/events.md
-GROUP = "status-live"
+GROUP = "status-live"  # a prefix: each process adds its own suffix
 REFRESH_SECONDS = 30.0
 MIN_GAP_SECONDS = 1.0
 SIGNED_OUT = 4401
+HELLO = {"hello": True}  # on connect, once the socket is checked: a reconnecting page re-reads itself
+CHANGED = {"changed": True}
 
 
 class Live:
     """The sockets and the one broadcaster that feeds them; `poke` is called from any thread."""
 
-    def __init__(self, snapshot: Callable[[], dict], session_ok: Callable[[str | None], bool],
-                 refresh_seconds: float = REFRESH_SECONDS, min_gap_seconds: float = MIN_GAP_SECONDS) -> None:
-        self.snapshot = snapshot
+    def __init__(self, session_ok: Callable[[str | None], bool], refresh_seconds: float = REFRESH_SECONDS,
+                 min_gap_seconds: float = MIN_GAP_SECONDS) -> None:
         self.session_ok = session_ok
         self.refresh_seconds = refresh_seconds
         self.min_gap_seconds = min_gap_seconds
@@ -50,21 +52,21 @@ class Live:
                 await asyncio.wait_for(self.wake.wait(), timeout=self.refresh_seconds)
             except TimeoutError:
                 pass
-            self.wake.clear()  # every event up to here is covered by the snapshot below: coalesced
+            self.wake.clear()  # every event up to here is covered by the one message below: coalesced
             if self.sockets:
                 try:
                     await self.broadcast()
-                except Exception:  # one bad snapshot never ends the push; the next wake tries again
+                except Exception:  # one bad round never ends the push; the next wake tries again
                     log.exception("status.live_broadcast_failed")
             await asyncio.sleep(self.min_gap_seconds)
 
     async def broadcast(self) -> None:
-        body = await run_in_threadpool(self.snapshot)
+        # No snapshot here: the page re-reads its own render, so one built for the socket would be thrown away.
         for socket, cookie in list(self.sockets.items()):
-            await self.send(socket, cookie, body)
+            await self.send(socket, cookie, CHANGED)
 
     async def send(self, socket: WebSocket, cookie: str | None, body: dict) -> None:
-        # The session again before every snapshot: signed out or expired, the socket is closed, not fed.
+        # The session again before every message: signed out or expired, the socket is closed, not fed.
         if not self.session_ok(cookie):
             self.sockets.pop(socket, None)
             await _close(socket, SIGNED_OUT)
@@ -72,13 +74,13 @@ class Live:
         try:
             await socket.send_json(body)
         except (WebSocketDisconnect, RuntimeError, OSError):  # uvicorn's ClientDisconnected is an OSError
-            self.sockets.pop(socket, None)  # gone between snapshots; its reader below ends it
+            self.sockets.pop(socket, None)  # gone between messages; its reader below ends it
 
     async def serve(self, socket: WebSocket, cookie: str | None) -> None:
-        """An accepted socket: its first snapshot now, then whatever the broadcaster sends, until it closes."""
+        """An accepted socket: hello now, then whatever the broadcaster sends, until it closes."""
         self.sockets[socket] = cookie
         try:
-            await self.send(socket, cookie, await run_in_threadpool(self.snapshot))
+            await self.send(socket, cookie, HELLO)
             while socket in self.sockets:
                 await socket.receive_text()  # the page sends nothing; this only notices a close
         except WebSocketDisconnect:
@@ -90,8 +92,8 @@ class Live:
 async def _close(socket: WebSocket, code: int) -> None:
     try:
         await socket.close(code=code)
-    except RuntimeError:
-        pass  # already closed by the other side
+    except (RuntimeError, WebSocketDisconnect):
+        pass  # already closed by the other side: starlette raises the one or the other, by state
 
 
 def consume(make_consumer: Callable[[], Any], poke: Callable[[], None], stopping: threading.Event) -> None:
@@ -115,16 +117,14 @@ def consume(make_consumer: Callable[[], Any], poke: Callable[[], None], stopping
 
 
 def kafka_consumer(brokers: str) -> Any:
-    """`status-live` from the latest offset on every assignment, committing nothing (contracts/events.md)."""
-    from confluent_kafka import OFFSET_END, Consumer  # only where a log exists: the droplet has none
+    """A group of its own per process, from the latest offset, committing nothing (contracts/events.md).
 
-    consumer = Consumer({"bootstrap.servers": brokers, "group.id": GROUP, "enable.auto.commit": False,
-                         "auto.offset.reset": "latest"})
+    Every process needs every partition: a shared group would split them during a rollout, and a dead member would
+    keep its share until the session timeout.
+    """
+    from confluent_kafka import Consumer  # only where a log exists: the droplet has none
 
-    def at_end(target: Any, partitions: list) -> None:
-        for partition in partitions:
-            partition.offset = OFFSET_END
-        target.assign(partitions)
-
-    consumer.subscribe([TOPIC], on_assign=at_end)
+    consumer = Consumer({"bootstrap.servers": brokers, "group.id": f"{GROUP}-{uuid.uuid4().hex[:12]}",
+                         "enable.auto.commit": False, "auto.offset.reset": "latest"})
+    consumer.subscribe([TOPIC])
     return consumer

@@ -24,7 +24,6 @@ def client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("STATUS_ORIGIN", ORIGIN)
     monkeypatch.delenv("KAFKA_BROKERS", raising=False)
     monkeypatch.setattr(auth, "_ended_before", 0)
-    monkeypatch.setattr(status_app.pushes, "snapshot", lambda: {"state": "OK"})
     with TestClient(status_app.app) as made:  # a context, so the broadcaster runs
         yield made
 
@@ -53,7 +52,7 @@ def test_a_socket_from_another_site_is_refused_even_signed_in(client):
 def test_signing_out_closes_the_open_socket(client):
     signed(client)
     with client.websocket_connect("/live", headers={"origin": ORIGIN}) as socket:
-        assert socket.receive_json() == {"state": "OK"}  # the first snapshot, on connect
+        assert socket.receive_json() == live.HELLO  # on connect, once checked
         assert client.post("/logout", follow_redirects=False).status_code == 303
         status_app.pushes.poke()
         with pytest.raises(WebSocketDisconnect) as gone:
@@ -65,6 +64,13 @@ def test_signing_out_closes_the_open_socket(client):
 def test_a_stranger_signing_out_ends_no_session(client):
     owner = auth.issue(SECRET, now=time.time() - 10)
     client.post("/logout")  # no cookie
+    assert auth.valid(owner, SECRET)
+
+
+def test_a_sibling_sites_form_ends_no_session(client):
+    owner = auth.issue(SECRET, now=time.time() - 10)
+    client.cookies.set(auth.COOKIE, owner)  # the Lax cookie rides along on a same-site form post
+    client.post("/logout", headers={"sec-fetch-site": "same-site"}, follow_redirects=False)
     assert auth.valid(owner, SECRET)
 
 
@@ -94,11 +100,10 @@ def test_an_event_from_the_log_reaches_the_page_within_five_seconds(client):
     thread.start()
     try:
         with client.websocket_connect("/live", headers={"origin": ORIGIN}) as socket:
-            socket.receive_json()
-            status_app.pushes.snapshot = lambda: {"state": "DEGRADED"}
+            assert socket.receive_json() == live.HELLO
             started = time.monotonic()
             log.go.set()
-            assert socket.receive_json() == {"state": "DEGRADED"}
+            assert socket.receive_json() == live.CHANGED
             assert time.monotonic() - started < 5  # SC-1206; the refresh alone would take 30 s
     finally:
         stopping.set()

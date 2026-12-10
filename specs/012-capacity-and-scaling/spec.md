@@ -293,7 +293,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   back, an accepted degraded mode.
 - **FR-1214**: Page replicas reach Postgres through the transaction pooler with a setting proved by a test; the bot
   and the workers stay on the session pooler.
-- **FR-1215**: The owner's status page pushes a fresh snapshot over a live connection behind its sign-in when an
+- **FR-1215**: The owner's status page shows a fresh snapshot, told over a live connection behind its sign-in, when an
   event arrives.
 - **FR-1216**: The verdict history export streams from a database cursor inside one transaction and honours the
   client's pace; a client that disconnects ends the transaction at once, and an export runs at most 10 minutes.

@@ -481,7 +481,7 @@ def main() -> None:
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
     if os.environ.get("METRICS_PORT"):
         try:  # a port already taken costs the metrics, never the worker
-            start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST", "127.0.0.1"))
+            start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST") or "127.0.0.1")
         except OSError:
             log.exception("settle.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
     # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).

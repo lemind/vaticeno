@@ -10,6 +10,7 @@ const SIZE = Number(__ENV.SIZE || 100);
 const RATE = Number(__ENV.RATE || 50);
 const INTERVAL = Number(__ENV.INTERVAL || 30);
 const DRAIN_TIMEOUT = Number(__ENV.DRAIN_TIMEOUT || 600);
+const SETTLE_TIMEOUT = 90; // more than one bot poll (POLL_INTERVAL_SEC, 60 s by default)
 
 const drainTime = new Trend('mentions_drain_time', true);
 
@@ -21,6 +22,7 @@ if (authority.includes('@') || !(host === 'localhost' || host === '127.0.0.1' ||
 
 export const options = {
   scenarios: { bursts: { executor: 'per-vu-iterations', vus: 1, iterations: BURSTS, maxDuration: '2h' } },
+  setupTimeout: `${SETTLE_TIMEOUT + 30}s`,
   teardownTimeout: `${DRAIN_TIMEOUT + 30}s`,
   thresholds: { checks: ['rate==1'] }, // a failed check fails the run's exit code, not only its summary
 };
@@ -31,9 +33,15 @@ function stats(after) {
 
 // Only this run's mentions count: every one is released after `after`, the newest id when the run starts (a string:
 // a JSON number past 2^53 is rounded, and would hide the run's first mentions).
+// A fresh stub holds one mention of its own until the bot's first poll (load/stub/app.py): one poll is waited out.
 export function setup() {
-  const before = stats(0);
-  if (before.mentions_pending > 0) fail(`the stub still holds ${before.mentions_pending} mentions of an earlier run`);
+  const deadline = Date.now() + SETTLE_TIMEOUT * 1000;
+  let before = stats(0);
+  while (before.mentions_pending > 0 && Date.now() < deadline) {
+    sleep(5);
+    before = stats(0);
+  }
+  if (before.mentions_pending > 0) fail(`the stub still holds ${before.mentions_pending} mentions the bot has not read`);
   return { after: before.last_id, started: Date.now() };
 }
 

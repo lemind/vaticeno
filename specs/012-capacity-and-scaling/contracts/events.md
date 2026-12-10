@@ -46,7 +46,7 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
 - Producer: idempotent, `acks=all`. Delivered = the delivery report succeeded → `event_deliveries (id, 'kafka',
   'delivered')`. The publisher is a singleton (Recreate, plus a session advisory lock per broker), so one claim's
   events reach the topic in sequence order.
-- Consumer groups: `status-live` (starts at latest, no ledger: it only triggers a snapshot), `statistics:v<N>`
+- Consumer groups: `status-live-<random>`, one per process (starts at latest, commits nothing, no ledger: it only wakes the page; a shared group would split the partitions between processes), `statistics:v<N>`
   and `page-cache:v<N>` (a new group starts at the earliest offset, `auto.offset.reset=earliest`). A partition
   change is a new topic `claim-events.v2` filled by replay.
 

@@ -100,6 +100,7 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 - [x] T1245 [US4] `status/templates/`: open `/live`, show "stale" on close, reconnect with backoff
 - [x] T1246 [US4] `status/tests/test_live.py`: unsigned socket refused; a foreign `Origin` refused; a socket closed once its session is signed out; a published event yields a snapshot within 5 s (SC-1206)
 - [x] T1246a [US4] As built (2026-12-10): the socket is accepted, then closed with 4401/4403, so the page can read the code; signing out ends every session (in memory); the script runs only where `STATUS_ORIGIN` is set and swaps in a fresh render of the page; the snapshot carries `dead_letters`. Checked against the compose Kafka: an event reached the page in 0.02 s, and none came in 5 s without one
+- [x] T1246b [US4] Review (2026-12-10): a Kafka group per process, left on shutdown; the socket says "changed" instead of carrying a snapshot nobody read; the page re-reads one fetch at a time, shows "stale" on a failed re-read instead of leaving, and resets its backoff only on a hello; closing a vanished socket no longer ends a round; a sibling site's sign-out ends no session; a blank `LISTEN_HOST` binds metrics to localhost; k6 waits out the stub's own first mention; 003 FR-005 allows the one script
 
 ## Phase 9: User Story 7 — statistics as a rebuildable view (P3)
 

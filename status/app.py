@@ -44,14 +44,18 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     broadcaster = asyncio.create_task(pushes.run())
     stopping = threading.Event()
     brokers = os.environ.get("KAFKA_BROKERS")
+    consumer = None
     if brokers:
-        threading.Thread(target=live.consume, args=(lambda: live.kafka_consumer(brokers), pushes.poke, stopping),
-                         name="status-live", daemon=True).start()
+        consumer = threading.Thread(target=live.consume, args=(lambda: live.kafka_consumer(brokers), pushes.poke,
+                                    stopping), name="status-live", daemon=True)
+        consumer.start()
     try:
         yield
     finally:
         stopping.set()
         broadcaster.cancel()
+        if consumer is not None:
+            consumer.join(timeout=5)  # its poll ends within a second, then close() leaves the group at once
 
 
 app = FastAPI(title="Vaticeno status", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -62,7 +66,7 @@ REQUEST_SECONDS = Histogram("vaticeno_status_request_duration_seconds", "Status 
                             ["route", "method", "status"])
 if os.environ.get("METRICS_PORT"):
     try:  # a port already taken costs the metrics, never the page
-        start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST", "127.0.0.1"))
+        start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST") or "127.0.0.1")
     except OSError:
         log.exception("status.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
 
@@ -255,7 +259,8 @@ async def login(request: Request) -> Response:
 
 @app.post("/logout")
 def logout(request: Request) -> Response:
-    if signed_in(request):  # only the owner ends the sessions: a stranger's post would otherwise sign them out
+    # Only the owner, from the page itself, ends the sessions: a sibling site's form still carries the Lax cookie.
+    if signed_in(request) and request.headers.get("sec-fetch-site", "same-origin") == "same-origin":
         auth.end_sessions()
     answer = RedirectResponse(f"{prefix(request)}/login", status_code=303)
     answer.delete_cookie(auth.COOKIE, path="/")
@@ -350,4 +355,4 @@ def _plain(value: object) -> object:
 
 
 # One per process: the page is single-process by design (see `_failures`).
-pushes = live.Live(lambda: as_json(take_snapshot()), session_ok)
+pushes = live.Live(session_ok)
