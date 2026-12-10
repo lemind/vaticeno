@@ -26,7 +26,7 @@
 | X endpoints the bot calls (mentions, post lookup, reply, repost, token) | canned valid answers; posts are counted, not sent anywhere |
 | model generate call | canned valid JSON for the contract normalizer and the resolver |
 | `POST /inject` | body `{count, rate}`; queues `count` synthetic mentions that the next polls return |
-| `GET /stats` | posts made, mentions served |
+| `GET /stats?after=ID` | posts made, mentions served; mentions released, answered and answered twice among ids above `ID`; mentions still pending; the newest id |
 | any post id it never made | an unedited post, so a seeded claim locks as on X |
 
 ## Commands
@@ -41,8 +41,8 @@
 | `npm run content:consume` | the repost consumer for `feed.post` |
 | `python -m stats.consumer --version N` | the statistics reader for version N |
 | `python -m stats.rebuild --version N` | builds version N from Postgres history, then follows the log until caught up; prints "caught up" |
-| `npm run seeds:judge -- --count N` | local cluster only: judges the N locked seeded claims due first through the normal resolver path, as of an hour past each deadline, with made-up candles (half hit, half miss) |
+| `npm run seeds:judge -- --count N` | local cluster only: writes N locked seeds whose deadline has just passed and judges each now through the normal resolver path, with made-up candles (half hit, half miss); the seeds' authors are on the local repost list, so each verdict is also a RabbitMQ task |
 | `npm run load:events -- --count N` | local cluster only: writes N new seeded claims, half locked, each with its `claim.recorded`/`claim.locked` events, 20 at a time, in one burst |
 | `npm run lint` | ESLint over `src/`, `tests/` |
 | `deploy/k3d/up.sh` / `down.sh` | creates or deletes the local cluster and installs the chart with `values-local.yaml` |
-| `k6 run load/k6/burst.js` | injects mention bursts through the stub; refuses a non-local target |
+| `k6 run load/k6/burst.js` | injects mention bursts through the stub and fails unless each of this run's mentions got exactly one reply; refuses a non-local target |

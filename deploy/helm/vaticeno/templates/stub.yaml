@@ -16,6 +16,8 @@ metadata:
   name: stub
 spec:
   replicas: 1 # its queue of injected mentions is in memory
+  strategy:
+    type: Recreate # two stubs at once would split the mentions, and the bot's cursor would skip the old one's
   selector:
     matchLabels:
       app: stub

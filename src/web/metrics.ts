@@ -90,7 +90,11 @@ export async function timeMessage<T>(
   }
 }
 
-export function startMetricsServer(port: number | undefined): Server | null {
+// `host`: the process's own LISTEN_HOST, so the droplet's loopback default holds for metrics too.
+export function startMetricsServer(
+  port: number | undefined,
+  host = '127.0.0.1',
+): Server | null {
   if (port === undefined) return null;
   const server = createServer((request, response) => {
     if (request.url !== '/metrics') {
@@ -117,7 +121,7 @@ export function startMetricsServer(port: number | undefined): Server | null {
       error: String(error),
     }),
   );
-  server.listen(port, '0.0.0.0', () =>
+  server.listen(port, host, () =>
     log('info', 'metrics listening', { event: 'metrics.started', port }),
   );
   return server;

@@ -23,6 +23,7 @@ export const SEED_AUTHOR_IDS = Array.from({ length: AUTHORS }, (_, i) =>
   String(1000 + i),
 );
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 export function assertLocalDatabase(url: string): void {
   const host = new URL(url).hostname;
@@ -37,13 +38,26 @@ export function settlementNetworks(config: CoreConfig): string[] {
 }
 
 // A BTC price claim from one of 20 authors: a draft in its edit window, or locked and waiting on its deadline.
+// `due`: locked with its deadline just passed, for `seeds:judge`; the resolver's next look is a day away, so it
+// never fetches a real price for a seed.
 export async function insertSeedClaim(
   db: Db,
-  opts: { index: number; locked: boolean; networks: string[]; now: number },
+  opts: {
+    index: number;
+    locked: boolean;
+    networks: string[];
+    now: number;
+    due?: boolean;
+  },
 ): Promise<string> {
-  const { index, locked, networks, now } = opts;
-  const created = new Date(now - (locked ? randomInt(1, 30) * DAY_MS : 5 * 60_000));
-  const deadline = new Date(now + randomInt(7, 180) * DAY_MS);
+  const { index, locked, networks, now, due = false } = opts;
+  if (due && !locked) throw new Error('a due seed is a locked one');
+  const created = new Date(
+    now - (locked ? randomInt(due ? 2 : 1, 30) * DAY_MS : 5 * 60_000),
+  );
+  const deadline = new Date(
+    due ? now - randomInt(1, 12) * HOUR_MS : now + randomInt(7, 180) * DAY_MS,
+  );
   const threshold = 100_000 + 1_000 * randomInt(0, 100);
   const author = SEED_AUTHOR_IDS[index % AUTHORS]!;
   const contract = {
@@ -116,7 +130,7 @@ export async function insertSeedClaim(
         status: 'locked',
         lockedSourceVersion: sourceTweetId,
         lockedSourceHash: createHash('sha256').update(`seed ${id}`).digest('hex'),
-        nextCheckAt: deadline,
+        nextCheckAt: due ? new Date(now + DAY_MS) : deadline,
       })
       .where(eq(claims.id, id));
     await recordEvent(

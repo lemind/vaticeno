@@ -31,6 +31,8 @@ spec:
             {{- with .Values.metricsPort }}
             - name: METRICS_PORT
               value: {{ . | quote }}
+            - name: LISTEN_HOST
+              value: {{ $.Values.env.LISTEN_HOST | quote }}
             {{- end }}
             {{- range $key := list "DATABASE_URL_RO" "STATUS_PASSWORD_HASH" "STATUS_SECRET" }}
             - name: {{ $key }}

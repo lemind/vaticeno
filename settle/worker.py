@@ -51,7 +51,7 @@ PASSES = Counter("vaticeno_settle_passes_total", "Settlement passes by result", 
 PASS_SECONDS = Histogram("vaticeno_settle_pass_seconds", "Time of one settlement pass", ["network"],
                          buckets=(0.1, 0.5, 1, 5, 15, 60, 300))
 ACTIONS = Counter("vaticeno_settle_actions_total", "What the passes did", ["network", "action"])
-LAST_PASS = Gauge("vaticeno_settle_last_pass_timestamp_seconds", "When the last pass ended", ["network"])
+LAST_OK = Gauge("vaticeno_settle_last_ok_timestamp_seconds", "When the last pass that succeeded ended", ["network"])
 
 
 @dataclass
@@ -480,7 +480,10 @@ def main() -> None:
     sign = os.environ.get("SIGN_AUTHORIZATIONS", "1") == "1"
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
     if os.environ.get("METRICS_PORT"):
-        start_http_server(int(os.environ["METRICS_PORT"]))
+        try:  # a port already taken costs the metrics, never the worker
+            start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST", "127.0.0.1"))
+        except OSError:
+            log.exception("settle.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
     # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).
     conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network)
     # Kubernetes runs this as PID 1, which ignores SIGTERM without a handler: stop after the pass in hand.
@@ -500,11 +503,11 @@ def main() -> None:
                 count_actions(escrow.network, run)
                 heartbeat(conn, escrow, started, None)
                 PASSES.labels(escrow.network, "ok").inc()
+                LAST_OK.labels(escrow.network).set_to_current_time()  # ok passes only: a failing worker goes stale
             except Exception as error:
                 PASSES.labels(escrow.network, "failed").inc()
                 heartbeat(conn, escrow, started, error)
                 log.exception("settle.run_failed")
-            LAST_PASS.labels(escrow.network).set_to_current_time()
             if isinstance(escrow, TronEscrow):
                 spent = escrow.drain_costs()
                 try:  # bookkeeping: a refused row never marks the pass that settled as failed

@@ -18,7 +18,8 @@ export async function runCli(
   try {
     const config = loadCoreConfig();
     initObservability(`cli:${name}`, config.SENTRY_DSN);
-    if (opts.metrics) metrics = startMetricsServer(config.METRICS_PORT);
+    if (opts.metrics)
+      metrics = startMetricsServer(config.METRICS_PORT, config.LISTEN_HOST);
     await main(config);
   } catch (error) {
     captureError(error, { event: 'cli.failed', command: name });

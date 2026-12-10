@@ -47,6 +47,8 @@ spec:
             {{- with $.Values.metricsPort }}
             - name: METRICS_PORT
               value: {{ . | quote }}
+            - name: LISTEN_HOST
+              value: {{ $.Values.env.LISTEN_HOST | quote }}
             {{- end }}
             - name: ESCROW_CHAIN_ID
               value: {{ .chainId | quote }}

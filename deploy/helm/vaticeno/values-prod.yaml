@@ -5,9 +5,7 @@ images:
   pullPolicy: IfNotPresent
 env:
   NODE_ENV: production
-  REPLY_ALLOWLIST_USER_IDS: "*" # every mention gets a reply
-  REPLY_MAX_PER_AUTHOR_PER_HOUR: "3"
-  REPLY_MAX_PER_DAY: "300"
+  REPLY_ALLOWLIST_USER_IDS: "*" # every mention gets a reply; the reply caps are the code's own
   LLM_MODE: live
   ENABLE_X: "true"
   ENABLE_FEED: "true"

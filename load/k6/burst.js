@@ -22,15 +22,18 @@ if (authority.includes('@') || !(host === 'localhost' || host === '127.0.0.1' ||
 export const options = {
   scenarios: { bursts: { executor: 'per-vu-iterations', vus: 1, iterations: BURSTS, maxDuration: '2h' } },
   teardownTimeout: `${DRAIN_TIMEOUT + 30}s`,
+  thresholds: { checks: ['rate==1'] }, // a failed check fails the run's exit code, not only its summary
 };
 
-function stats() {
-  return http.get(`${TARGET}/stats`).json();
+function stats(after) {
+  return http.get(`${TARGET}/stats?after=${after}`).json();
 }
 
+// Only this run's mentions count: every one is released after `after`, the newest id when the run starts.
 export function setup() {
-  const before = stats();
-  return { answered: before.mentions_answered, extra: before.extra_replies, started: Date.now() };
+  const before = stats(0);
+  if (before.mentions_pending > 0) fail(`the stub still holds ${before.mentions_pending} mentions of an earlier run`);
+  return { after: before.last_id, started: Date.now() };
 }
 
 export default function () {
@@ -45,14 +48,15 @@ export default function () {
 export function teardown(data) {
   const sent = BURSTS * SIZE;
   const deadline = Date.now() + DRAIN_TIMEOUT * 1000;
-  let now = stats();
-  while (now.mentions_answered - data.answered < sent && Date.now() < deadline) {
+  let now = stats(data.after);
+  while (now.mentions_answered < sent && Date.now() < deadline) {
     sleep(5);
-    now = stats();
+    now = stats(data.after);
   }
-  const answered = now.mentions_answered - data.answered;
-  if (answered >= sent) drainTime.add(Date.now() - data.started); // from the first burst, sleeps included
-  check(answered, { 'every mention answered': (n) => n >= sent });
-  check(now.extra_replies - data.extra, { 'none answered twice': (n) => n === 0 });
-  console.log(`answered ${answered} of ${sent}, extra replies ${now.extra_replies - data.extra}`);
+  if (now.mentions_answered === sent) drainTime.add(Date.now() - data.started); // from the first burst, sleeps included
+  check(now, {
+    'every mention answered': (s) => s.mentions_released === sent && s.mentions_answered === sent,
+    'none answered twice': (s) => s.extra_replies === 0,
+  });
+  console.log(`answered ${now.mentions_answered} of ${sent}, extra replies ${now.extra_replies}`);
 }

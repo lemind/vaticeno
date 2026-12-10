@@ -4,7 +4,7 @@
 import { SEEDS_JUDGE_VERSION } from '../llm/judges.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ContractSchema } from '../contract/schema.js';
 import { newSlug } from '../contract/slug.js';
@@ -24,7 +24,11 @@ import { createReplayStore } from '../llm/replay.js';
 import { CLAIM_BUDGET_USD } from '../llm/prices.js';
 import { createPageFetcher } from '../resolve/fetch.js';
 import { type ResolverDeps, resolveClaim } from '../resolve/resolver.js';
-import { assertLocalDatabase, SEED_AUTHOR_IDS } from './local-seed.js';
+import {
+  assertLocalDatabase,
+  insertSeedClaim,
+  settlementNetworks,
+} from './local-seed.js';
 import { cliArgs, printJson, runCli } from './run.js';
 
 const SEEDS_DIR = fileURLToPath(new URL('../../fixtures/seeds', import.meta.url));
@@ -292,46 +296,44 @@ function summarize(set: 'crypto' | 'open', results: Result[]) {
   };
 }
 
-// N of the local cluster's locked seeds judged by the resolver as of an hour past their deadline: made-up candles,
-// half above the threshold and half below, so nothing is fetched or paid for and the verdicts flow as real ones do.
+// `seeds:judge --count N`: N new seeds whose deadline just passed, judged now against made-up prices, half above
+// their threshold; local only. Their verdicts are recorded, published and replied to as real ones are.
 async function judgeSeeded(config: CoreConfig, count: number): Promise<void> {
   if (!Number.isInteger(count) || count < 1)
     throw new Error('--count is a whole number');
   assertLocalDatabase(config.DATABASE_URL);
   const db = getDb();
   const store = createReplayStore();
-  const rows = await db
-    .select()
-    .from(claims)
-    .where(
-      and(
-        eq(claims.status, 'locked'),
-        eq(claims.resolutionMethod, 'price_feed'),
-        inArray(claims.authorXUserId, SEED_AUTHOR_IDS), // seeds only, never a claim someone made
-      ),
-    )
-    .orderBy(asc(claims.deadlineAt))
-    .limit(count);
+  const base: Omit<ResolverDeps, 'coinbase'> = {
+    db,
+    llm: createLlmClient({ mode: 'replay', store }),
+    fetchPage: createPageFetcher({ mode: 'replay', store }),
+    judgeModelA: config.JUDGE_MODEL_A,
+    judgeModelB: config.JUDGE_MODEL_B,
+    arbiterModel: config.ARBITER_MODEL,
+  };
+  const networks = settlementNetworks(config);
   const outcomes: Record<string, number> = {};
-  for (const [i, claim] of rows.entries()) {
-    const threshold = ContractSchema.parse(claim.contract).price!.threshold;
-    const deps: ResolverDeps = {
-      db,
-      llm: createLlmClient({ mode: 'replay', store }),
-      fetchPage: createPageFetcher({ mode: 'replay', store }),
-      coinbase: madeUpCoinbase(i % 2 === 0 ? threshold + 1_000 : threshold - 1_000),
-      judgeModelA: config.JUDGE_MODEL_A,
-      judgeModelB: config.JUDGE_MODEL_B,
-      arbiterModel: config.ARBITER_MODEL,
-    };
+  for (let i = 0; i < count; i++) {
+    const now = Date.now();
+    const id = await insertSeedClaim(db, {
+      index: i,
+      locked: true,
+      due: true,
+      networks,
+      now,
+    });
+    const [claim] = await db.select().from(claims).where(eq(claims.id, id));
+    const threshold = ContractSchema.parse(claim!.contract).price!.threshold;
+    const close = i % 2 === 0 ? threshold + 1_000 : threshold - 1_000;
     const outcome = await resolveClaim(
-      deps,
-      claim,
-      new Date(claim.deadlineAt!.getTime() + HOUR_MS),
+      { ...base, coinbase: madeUpCoinbase(close) },
+      claim!,
+      new Date(),
     );
     outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
   }
-  printJson({ judged: rows.length, outcomes });
+  printJson({ judged: count, outcomes });
 }
 
 function madeUpCoinbase(close: number): Coinbase {

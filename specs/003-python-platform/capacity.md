@@ -58,7 +58,7 @@ nothing left the machine. Locust with 8 processes and 800 users, 3 minutes a run
 | Pages, 2,000 of ~16,000 claims | 4 | 5 | 449 | 4.9 s | each web pod near one core, Postgres ~1.1 cores |
 | Pages, 2,000 of ~16,000 claims | 4 | 20 | 454 | 5.1 s | same as pool 5: **the pool is not the limit here** |
 | Pages, same, PgBouncer pool 40 | 4 | 20 | 538 | 4.0 s | 10 failures in 97,160 |
-| Event burst: 10,000 claims, 15,000 events | — | 5 | 195 events/s written | — | both brokers and the page-cache reader drained **20 s after the writes ended**; undelivered never above ~300; the reader scaled 1→6 in ~20 s |
+| Event burst: 10,000 claims, 15,000 events | — | 5 | 195 events/s written | — | both brokers and the page-cache reader drained **20 s after the writes ended** (none was a repost task: RabbitMQ only marked them delivered); undelivered never above ~300; the reader scaled 1→6 in ~20 s |
 | Mention bursts: 5 × 100 at 50/s, 30 s apart | bot 1 | 5 | ~9 mentions/s per poll | — | **500 of 500 answered, once each**; 100–200 per one-minute poll |
 
 **Peak memory over the runs**: Kafka 444 MiB, Prometheus 512 MiB, Postgres 240 MiB, RabbitMQ 221 MiB, Redis 35

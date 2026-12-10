@@ -23,42 +23,47 @@ export async function readEvent(
   message: { eventId?: string; value: string },
   apply: ReaderEffect,
 ): Promise<ReadOutcome> {
-  let outcome: ReadOutcome;
+  let read: Read;
   try {
-    outcome = await timeMessage(reader, () => readOnce(db, reader, message, apply));
+    read = await timeMessage(reader, () => readOnce(db, reader, message, apply));
   } catch (error) {
     messagesProcessed.inc({ consumer: reader, outcome: 'failed' });
     throw error;
   }
-  messagesProcessed.inc({ consumer: reader, outcome });
+  // Counted once committed: a rolled-back transaction is redelivered and would count its rejects again.
+  if (read.rejects) eventsRejected.inc({ reader }, read.rejects);
+  messagesProcessed.inc({ consumer: reader, outcome: read.outcome });
   // Applied only: a duplicate re-sent by a replay is old by design, not lag.
-  const event = outcome === 'applied' ? parseEnvelope(message.value) : null;
-  if (event)
+  if (read.observedAt)
     eventAge.observe(
       { consumer: reader },
-      (Date.now() - new Date(event.observedAt).getTime()) / 1000,
+      (Date.now() - new Date(read.observedAt).getTime()) / 1000,
     );
-  return outcome;
+  return read.outcome;
 }
+
+// `rejects`: events this read ledgered as rejected; `observedAt`: the applied event's, for its age.
+type Read = { outcome: ReadOutcome; rejects: number; observedAt?: string };
 
 async function readOnce(
   db: Db,
   reader: string,
   message: { eventId?: string; value: string },
   apply: ReaderEffect,
-): Promise<ReadOutcome> {
+): Promise<Read> {
   const event = parseEnvelope(message.value);
-  if (!event) rejected(reader, message.eventId);
+  if (!event) logRejected(reader, message.eventId);
   // An unreadable body is placed by its row in Postgres; with no row it cannot be ledgered at all.
   const target = event ?? (await eventRow(db, message.eventId));
-  if (!target) return 'rejected';
-  return db.transaction(async (tx) => {
+  if (!target) return { outcome: 'rejected', rejects: 1 };
+  let rejects = 0;
+  return db.transaction(async (tx): Promise<Read> => {
     // One claim at a time per reader, so two copies of a redelivered event cannot both pass the ledger check.
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`reader:${reader}:${target.claimId}`}))`,
     );
     if (await ledgered(tx, reader, target.id))
-      return event ? 'duplicate' : 'rejected';
+      return { outcome: event ? 'duplicate' : 'rejected', rejects: 0 };
     const [last] = await tx
       .select({ seq: sql<number>`coalesce(max(${processedEvents.seq}), 0)` })
       .from(processedEvents)
@@ -83,8 +88,9 @@ async function readOnce(
     for (const row of missing) {
       const earlier = EnvelopeSchema.safeParse(toEnvelope(row));
       if (!earlier.success) {
-        rejected(reader, row.id);
+        logRejected(reader, row.id);
         await ledger(tx, reader, row.id, row.claimId, row.seq, 'rejected');
+        rejects += 1;
         continue;
       }
       await apply(tx, earlier.data);
@@ -94,11 +100,11 @@ async function readOnce(
       // Never guessed at: ledgered as rejected (so the claim's next event is not held behind it) and kept in
       // Postgres, where a fixed reader version can read it again.
       await ledger(tx, reader, target.id, target.claimId, target.seq, 'rejected');
-      return 'rejected';
+      return { outcome: 'rejected', rejects: rejects + 1 };
     }
     await apply(tx, event);
     await ledger(tx, reader, event.id, event.claimId, event.seq, 'applied');
-    return 'applied';
+    return { outcome: 'applied', rejects, observedAt: event.observedAt };
   });
 }
 
@@ -120,8 +126,7 @@ async function eventRow(db: Db, eventId: string | undefined) {
   return row ?? null;
 }
 
-function rejected(reader: string, eventId: string | undefined) {
-  eventsRejected.inc({ reader });
+function logRejected(reader: string, eventId: string | undefined) {
   log('error', 'event envelope rejected', {
     event: 'events.envelope_rejected',
     reader,

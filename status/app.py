@@ -40,17 +40,24 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 REQUEST_SECONDS = Histogram("vaticeno_status_request_duration_seconds", "Status page requests by route and status",
                             ["route", "method", "status"])
 if os.environ.get("METRICS_PORT"):
-    start_http_server(int(os.environ["METRICS_PORT"]))
+    try:  # a port already taken costs the metrics, never the page
+        start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST", "127.0.0.1"))
+    except OSError:
+        log.exception("status.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
 
 
 @app.middleware("http")
 async def time_request(request: Request, call_next):
     started = time.perf_counter()
-    response = await call_next(request)
-    route = request.scope.get("route")  # the pattern, never the raw path
-    REQUEST_SECONDS.labels(getattr(route, "path", "unmatched"), request.method,
-                           str(response.status_code)).observe(time.perf_counter() - started)
-    return response
+    status = "500"  # a route that raises is a 500 to the visitor, and counted as one
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+        return response
+    finally:
+        route = request.scope.get("route")  # the pattern, never the raw path
+        REQUEST_SECONDS.labels(getattr(route, "path", "unmatched"), request.method, status).observe(
+            time.perf_counter() - started)
 
 
 @dataclass(frozen=True)
