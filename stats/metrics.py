@@ -47,3 +47,9 @@ def refresh(conn: psycopg.Connection, view: View) -> None:
     for outcome, count in (("hit", hits), ("miss", misses), ("void", voids)):
         VERDICTS.labels(name, outcome).set(count)
     AUTHORS.labels(name).set(authors)
+
+
+def clear() -> None:
+    """This reader exports no counts: another holds partition 0 (stats/consumer.py)."""
+    VERDICTS.clear()
+    AUTHORS.clear()

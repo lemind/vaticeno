@@ -12,6 +12,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 from collections import Counter
 from typing import Any
 
@@ -23,6 +24,7 @@ from stats.consumer import TOPIC, View, envelope_of, kafka_consumer, message_par
 log = logging.getLogger("vaticeno.stats.rebuild")
 
 PAGE = 1000
+IDLE_SECONDS = 120  # no message for this long while partitions remain: the log is unreachable, so fail and retry
 
 
 def tables_ready(conn: psycopg.Connection, view: View) -> str | None:
@@ -62,10 +64,18 @@ def from_log(conn: psycopg.Connection, view: View, consumer: Any) -> Counter:
             left.add(partition)
     consumer.assign([TopicPartition(TOPIC, partition, OFFSET_BEGINNING) for partition in partitions])
     outcomes: Counter = Counter()
+    heard = time.monotonic()
     while left:
         message = consumer.poll(5.0)
         if message is None:
+            for partition in list(left):
+                low, _ = consumer.get_watermark_offsets(TopicPartition(TOPIC, partition), timeout=10)
+                if low >= ends[partition]:  # retention took the rest since the start: nothing left to read there
+                    left.discard(partition)
+            if left and time.monotonic() - heard > IDLE_SECONDS:
+                raise RuntimeError(f"no message from the log for {IDLE_SECONDS} s, partitions {sorted(left)} unread")
             continue
+        heard = time.monotonic()
         if message.error():
             raise RuntimeError(f"the log failed during the rebuild: {message.error()}")
         # Every message read is read in full and committed, even one past the start's end: the ledger absorbs it.
@@ -83,6 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m stats.rebuild")
     parser.add_argument("--version", type=int, required=True)
     view = View(parser.parse_args(argv).version)
+    if os.environ.get("STATS_VERSION") == str(view.version):
+        # Its readers are members of the group: Kafka refuses offsets from outside it, and the readers keep it current.
+        print(f"version {view.version} is the one the readers run: rebuild a new version", file=sys.stderr)
+        return 1
     with psycopg.connect(os.environ["DATABASE_URL_STATS"], autocommit=True) as conn:
         problem = tables_ready(conn, view)
         if problem:

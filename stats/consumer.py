@@ -109,7 +109,7 @@ def parse(envelope: Any) -> Event | None:
             observed_at=_instant(envelope["observedAt"]),
             facts=envelope["facts"],
         )
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):  # e.g. a number where the id's text belongs
         return None
     return event if _facts_readable(event) else None
 
@@ -125,11 +125,15 @@ def _facts_readable(event: Event) -> bool:
     """Only the facts this view counts by: an author and an outcome, where it needs them."""
     facts = event.facts
     if event.type == "claim.judged":
-        return isinstance(facts.get("authorXUserId"), str) and facts.get("outcome") in OUTCOMES
+        return isinstance(facts.get("authorXUserId"), str) and _outcome(facts.get("outcome"))
     if event.type == "claim.corrected":
-        return (isinstance(facts.get("authorXUserId"), str) and facts.get("from") in OUTCOMES
-                and facts.get("to") in OUTCOMES)
+        return (isinstance(facts.get("authorXUserId"), str) and _outcome(facts.get("from"))
+                and _outcome(facts.get("to")))
     return True
+
+
+def _outcome(value: Any) -> bool:
+    return isinstance(value, str) and value in OUTCOMES  # a list is unhashable: `in` alone would raise
 
 
 def envelope_of(row: dict) -> dict:
@@ -296,14 +300,14 @@ def run(consumer: Any, connect: Any, view: View, stopping: threading.Event, retr
     while not stopping.is_set():
         try:
             conn = conn if conn is not None and not conn.closed else connect()
-            if time.monotonic() >= next_gauges:
-                metrics.refresh(conn, view)
-                next_gauges = time.monotonic() + 60
         except psycopg.Error:
             log.exception("stats.database_unreachable")
             conn = None
             stopping.wait(retry_seconds)
             continue
+        if time.monotonic() >= next_gauges:
+            next_gauges = time.monotonic() + 60
+            _refresh_gauges(conn, consumer, view)
         message = consumer.poll(1.0)
         if message is None:
             continue
@@ -324,6 +328,18 @@ def run(consumer: Any, connect: Any, view: View, stopping: threading.Event, retr
             stopping.wait(retry_seconds)
             continue
         consumer.commit(message=message, asynchronous=True)
+
+
+def _refresh_gauges(conn: psycopg.Connection, consumer: Any, view: View) -> None:
+    """One reader exports the view's counts, the one holding partition 0: KEDA runs up to six, and six copies of
+    one count would add up to six times it. A failure costs the gauges, never the reading, and says why."""
+    try:
+        if any(part.partition == 0 for part in consumer.assignment()):
+            metrics.refresh(conn, view)
+        else:
+            metrics.clear()
+    except psycopg.Error:
+        log.exception("stats.gauges_failed reader=%s", view.reader)
 
 
 if __name__ == "__main__":

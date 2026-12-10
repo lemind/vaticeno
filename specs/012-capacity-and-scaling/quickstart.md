@@ -61,7 +61,9 @@ helm -n vaticeno upgrade vaticeno deploy/helm/vaticeno --reuse-values --set stat
 ```
 
 Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row. The rebuild is a Job, never an exec into a
-reader: KEDA removes readers as their lag falls, and the one running the rebuild with them. A rerun resumes. The
+reader: KEDA removes readers as their lag falls, and the one running the rebuild with them. A rerun resumes; a
+Job never reruns or changes, so set 0, then the version again (also before a deploy with a new image). The chart
+refuses to rebuild the version the readers run. The
 version 2 tables come from a version 2 migration; until one exists, create them by hand as copies of version 1's
 shape (`create table stats_v2_author (like stats_v1_author including all)`, the same for `daily`) and drop them
 after, as the rebuild test (T1249) does.

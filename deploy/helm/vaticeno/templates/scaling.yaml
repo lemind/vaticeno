@@ -83,6 +83,7 @@ spec:
         bootstrapServers: kafka.{{ .Release.Namespace }}.svc:9092
         consumerGroup: statistics:v{{ .Values.statistics.version }}
         topic: claim-events
+        offsetResetPolicy: earliest # as the reader: a new version with no offsets has the whole log to read
         lagThreshold: {{ .Values.scaling.statistics.lagThreshold | quote }}
 {{- end }}
 {{- end }}
