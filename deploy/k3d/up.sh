@@ -62,6 +62,7 @@ apply_secret vaticeno-secrets \
   --from-literal=DATABASE_URL_TRANSACTION="$DB@pgbouncer:5432/vaticeno" \
   --from-literal=DATABASE_URL_RO="$DB@postgres:5432/vaticeno" \
   --from-literal=DATABASE_URL_SETTLE="$DB@postgres:5432/vaticeno" \
+  --from-literal=DATABASE_URL_STATS="$DB@postgres:5432/vaticeno" \
   --from-literal=RABBITMQ_URL="amqp://vaticeno:dev@rabbitmq.$NS.svc:5672" \
   --from-literal=X_TOKEN_KEY="$X_TOKEN_KEY" \
   --from-literal=X_BEARER_TOKEN=stub --from-literal=X_API_KEY=stub --from-literal=X_API_KEY_SECRET=stub \

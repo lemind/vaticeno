@@ -17,8 +17,7 @@ kubectl -n vaticeno get pods  # all Running/Completed: web, bot, status, settle-
                               # pgbouncer, anvil, stub; and the monitoring and keda namespaces
 ```
 
-`up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Until T1241 and Phase 9, the
-`stub` and `statistics` pods are not there yet, and X stays off (`ENABLE_X=false`). Pages are at
+`up.sh` runs the migration hook, deploys the escrow to anvil, and seeds 200 claims. Pages are at
 `http://localhost:8080`, the status page at `http://status.localhost:8080`, Grafana at
 `http://grafana.localhost:8080`. When 8080 is taken, `K3D_PORT=8088 deploy/k3d/up.sh` serves them on 8088.
 
@@ -56,11 +55,16 @@ per run in `specs/003-python-platform/capacity.md` with the machine, the date an
 ## 5. Rebuild a view
 
 ```sh
-kubectl -n vaticeno exec deploy/statistics -- python -m stats.rebuild --version 2
+helm -n vaticeno upgrade vaticeno deploy/helm/vaticeno --reuse-values --set statistics.rebuild=2
+kubectl -n vaticeno logs -f job/stats-rebuild-v2
+helm -n vaticeno upgrade vaticeno deploy/helm/vaticeno --reuse-values --set statistics.rebuild=0   # removes the Job
 ```
 
-Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row. The version 2 tables come from a version 2
-migration; until one exists, the rebuild test (T1249) creates them as copies of version 1's shape.
+Expect "caught up", then `stats_v2_*` equal to `stats_v1_*` row for row. The rebuild is a Job, never an exec into a
+reader: KEDA removes readers as their lag falls, and the one running the rebuild with them. A rerun resumes. The
+version 2 tables come from a version 2 migration; until one exists, create them by hand as copies of version 1's
+shape (`create table stats_v2_author (like stats_v1_author including all)`, the same for `daily`) and drop them
+after, as the rebuild test (T1249) does.
 
 ## 6. Down
 

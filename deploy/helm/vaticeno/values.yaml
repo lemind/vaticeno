@@ -47,11 +47,18 @@ stub:
 monitoring:
   enabled: true
 
-# KEDA's limits for the scaled workers (T1240), which need KEDA's CRDs; statistics joins with Phase 9.
+# The statistics reader (spec 012 US7): the version whose tables it fills and whose group it reads as.
+statistics:
+  enabled: true
+  version: 1
+  rebuild: 0 # a version number: a Job builds that version (quickstart step 5); 0, none
+
+# KEDA's limits for the scaled workers (T1240), which need KEDA's CRDs.
 scaling:
   enabled: true
   repostConsumer: { max: 3, queueLength: "20" }
   invalidator: { max: 6, lagThreshold: "100" }
+  statistics: { max: 6, lagThreshold: "100" }
 
 # One settlement worker per market, each with its own oracle key in Secret vaticeno-oracle-<key>.
 markets:

@@ -40,8 +40,8 @@
 | `npm run state:import [-- --replace]` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; each file only into empty tables (`kept` otherwise), unless `--replace` (going forward again after a rollback, when the files are the newer copy); a missing file changes nothing; prints `imported`, `replaced`, `kept` or `no file` per file |
 | `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |
 | `npm run content:consume` | the repost consumer for `feed.post` |
-| `python -m stats.consumer --version N` | the statistics reader for version N |
-| `python -m stats.rebuild --version N` | builds version N from Postgres history, then follows the log until caught up; prints "caught up" |
+| `python -m stats.consumer --version N` | the statistics reader for version N (default: `STATS_VERSION`, else 1); `DATABASE_URL_STATS`, `KAFKA_BROKERS` |
+| `python -m stats.rebuild --version N` | builds version N from Postgres history, then reads the log to the end it had at the start, committing to group `statistics:vN`; prints "caught up". Exits 1 when the version's tables are missing; tables with rows are a rebuild resumed (the version's ledger skips what it counted). Without `KAFKA_BROKERS`, Postgres only. In the cluster, the Job `stats-rebuild-vN` (`statistics.rebuild=N`) |
 | `npm run seeds:judge -- --count N` | local cluster only: writes N locked seeds whose deadline has just passed and judges each now through the normal resolver path, with made-up candles (half hit, half miss); the seeds' authors are on the local repost list, so each verdict is also a RabbitMQ task |
 | `npm run load:events -- --count N` | local cluster only: writes N new seeded claims, half locked, each with its `claim.recorded`/`claim.locked` events, 20 at a time, in one burst |
 | `npm run lint` | ESLint over `src/`, `tests/` |

@@ -44,3 +44,22 @@ envFrom:
     {{- end }}
     {{- end }}
 {{- end }}
+
+{{/* The statistics reader's and its rebuild's environment (statistics.yaml). */}}
+{{- define "vaticeno.statsEnv" -}}
+- name: KAFKA_BROKERS
+  value: {{ $.Values.env.KAFKA_BROKERS | quote }}
+- name: STATS_VERSION
+  value: {{ $.Values.statistics.version | quote }}
+- name: DATABASE_URL_STATS
+  valueFrom:
+    secretKeyRef:
+      name: vaticeno-secrets
+      key: DATABASE_URL_STATS
+{{- with $.Values.metricsPort }}
+- name: METRICS_PORT
+  value: {{ . | quote }}
+- name: LISTEN_HOST
+  value: {{ $.Values.env.LISTEN_HOST | quote }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,51 @@
+# The statistics reader (spec 012 US7): the log into its version's tables. A rebuild is a Job of its own
+# (statistics.rebuild=N), never an exec into a reader that KEDA may remove; then set statistics.version to N.
+{{- if .Values.statistics.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: statistics
+spec:
+  {{- if not .Values.scaling.enabled }}
+  replicas: 1 # KEDA owns the count when scaling is on (scaling.yaml)
+  {{- end }}
+  selector:
+    matchLabels:
+      app: statistics
+  template:
+    metadata:
+      labels:
+        app: statistics
+    spec:
+      containers:
+        - name: statistics
+          image: {{ .Values.images.python }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: [python, -m, stats.consumer]
+          env:
+            {{- include "vaticeno.statsEnv" . | nindent 12 }}
+          {{- with .Values.metricsPort }}
+          ports:
+            - name: metrics
+              containerPort: {{ . }}
+          {{- end }}
+{{- with .Values.statistics.rebuild }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stats-rebuild-v{{ . }}
+spec:
+  backoffLimit: 3 # a rerun resumes: the version's ledger skips what is already counted
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: rebuild
+          image: {{ $.Values.images.python }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          command: [python, -m, stats.rebuild, --version, {{ . | quote }}]
+          env:
+            {{- include "vaticeno.statsEnv" $ | nindent 12 }}
+{{- end }}
+{{- end }}

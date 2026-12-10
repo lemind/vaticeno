@@ -66,4 +66,23 @@ spec:
         consumerGroup: page-cache:v1
         topic: claim-events
         lagThreshold: {{ .Values.scaling.invalidator.lagThreshold | quote }}
+{{- if .Values.statistics.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: statistics
+spec:
+  scaleTargetRef:
+    name: statistics
+  minReplicaCount: 1
+  maxReplicaCount: {{ .Values.scaling.statistics.max }} # the topic's partitions: one reader each at most
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.{{ .Release.Namespace }}.svc:9092
+        consumerGroup: statistics:v{{ .Values.statistics.version }}
+        topic: claim-events
+        lagThreshold: {{ .Values.scaling.statistics.lagThreshold | quote }}
+{{- end }}
 {{- end }}

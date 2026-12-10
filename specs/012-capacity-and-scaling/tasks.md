@@ -104,9 +104,10 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 9: User Story 7 — statistics as a rebuildable view (P3)
 
-- [ ] T1247 [US7] `stats/consumer.py` (version N, tables `stats_vN_*`, ledger `statistics:vN`, gap filling from Postgres, a new group from the earliest offset, connects as `stats_rw`, daily counts by `coalesce(occurred_at, observed_at)`)
-- [ ] T1248 [US7] `stats/rebuild.py`: Postgres history, then the log from 30 days back, "caught up"; migration creating `stats_v2_*` only when a version 2 is introduced
-- [ ] T1249 [US7] `stats/tests/test_rebuild.py`: the test creates `stats_v2_*` as `like stats_v1_* including all` (a real version 2 brings its own migration); version 2 built from nothing equals version 1 row for row (SC-1208); a replay to one broker leaves version 1 unchanged
+- [x] T1247 [US7] `stats/consumer.py` (version N, tables `stats_vN_*`, ledger `statistics:vN`, gap filling from Postgres, a new group from the earliest offset, connects as `stats_rw`, daily counts by `coalesce(occurred_at, observed_at)`)
+- [x] T1248 [US7] `stats/rebuild.py`: Postgres history, then the log from 30 days back, "caught up"; migration creating `stats_v2_*` only when a version 2 is introduced
+- [x] T1249 [US7] `stats/tests/test_rebuild.py`: the test creates `stats_v2_*` as `like stats_v1_* including all` (a real version 2 brings its own migration); version 2 built from nothing equals version 1 row for row (SC-1208); a replay to one broker leaves version 1 unchanged
+- [x] T1249a [US7] As built (2026-12-10): the rebuild is the Job `stats-rebuild-vN` (`statistics.rebuild=N`), not an exec: KEDA's scale-in killed the first run with the reader it ran in; a rerun resumes through the ledger, so a version's tables need only exist. Local cluster: version 1 read all 41,217 events, none rejected; step 2 moved it by one verdict; step 5 rebuilt version 2 (41,221 events) equal to version 1 row for row, lag 0. The live page, through the ingress: "changed" 0.7 s after a verdict's event was written, a foreign origin closed with 4403
 
 **Checkpoint**: quickstart steps 2 and 5 pass in the local cluster.
 

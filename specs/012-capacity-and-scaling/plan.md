@@ -205,6 +205,15 @@ Grafana). Tables are created by the version's migration. A new group starts at t
 than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily counts use
 `coalesce(occurred_at, observed_at)`.
 
+As built (T1247–T1249): `consumer.py` holds the Python half of the shared reader step (`src/events/reader.ts`): the
+envelope check, the ledger row in the effect's transaction under a per-claim advisory lock, and the gap filled from
+`events`. Offsets are committed after the effect; a database failure seeks back to the same message after a pause,
+never skipping it. `rebuild.py` refuses a version whose tables are missing, reads `events` in `(claim_id, seq)`
+pages, then the log from its earliest offset to the end it had at the start, committing to the version's group, so
+the reader set to that version carries on from there; a rerun resumes through the ledger. The chart's `statistics`
+Deployment (`statistics.version`, `DATABASE_URL_STATS`) scales on its group's lag, 1–6; a rebuild is the Job
+`stats-rebuild-vN` (`statistics.rebuild`), since KEDA's scale-in would kill one run by exec in a reader.
+
 ### Images, chart, cluster
 
 - `deploy/docker/node.Dockerfile`, `deploy/docker/python.Dockerfile`, `.dockerignore` excluding `.env*`, `.state/`,
