@@ -71,11 +71,11 @@ def test_stats_after_count_only_a_runs_own_mentions():
     old, _ = fresh.due_mentions(None, 1.0, 100)
     fresh.inject(3, rate=1000, now=1.0)
     start = fresh.stats()
-    assert start["mentions_pending"] == 3 and start["last_id"] == int(old[0]["id"])
+    assert start["mentions_pending"] == 3 and start["last_id"] == old[0]["id"]
     mine, _ = fresh.due_mentions(None, 2.0, 100)
     fresh.record_post(old[0]["id"])  # an earlier run's late answer never fills this run's count
     fresh.record_post(mine[0]["id"])
-    run = fresh.stats(after=start["last_id"])
+    run = fresh.stats(after=int(start["last_id"]))
     assert (run["mentions_released"], run["mentions_answered"], run["extra_replies"]) == (3, 1, 0)
 
 

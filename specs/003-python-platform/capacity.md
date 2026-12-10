@@ -59,6 +59,7 @@ nothing left the machine. Locust with 8 processes and 800 users, 3 minutes a run
 | Pages, 2,000 of ~16,000 claims | 4 | 20 | 454 | 5.1 s | same as pool 5: **the pool is not the limit here** |
 | Pages, same, PgBouncer pool 40 | 4 | 20 | 538 | 4.0 s | 10 failures in 97,160 |
 | Event burst: 10,000 claims, 15,000 events | — | 5 | 195 events/s written | — | both brokers and the page-cache reader drained **20 s after the writes ended** (none was a repost task: RabbitMQ only marked them delivered); undelivered never above ~300; the reader scaled 1→6 in ~20 s |
+| Repost tasks: 1,000 verdicts of listed authors (`seeds:judge`, 2026-12-10) | consumer 1→2→1 | 5 | 1,000 judged in 39 s | — | every task finished in 43 min, **none dead-lettered**; 100 reposted, 900 skipped after 5 tries as "reply not posted"; the last wave of 940 retries cleared on one consumer in ~50 s (~19 tasks/s) |
 | Mention bursts: 5 × 100 at 50/s, 30 s apart | bot 1 | 5 | ~9 mentions/s per poll | — | **500 of 500 answered, once each**; 100–200 per one-minute poll |
 
 **Peak memory over the runs**: Kafka 444 MiB, Prometheus 512 MiB, Postgres 240 MiB, RabbitMQ 221 MiB, Redis 35
@@ -70,6 +71,13 @@ sub-linearly on a single machine, which also runs the load generator. A 4→1 re
 502 at the instant the extra pods went away (first run, discarded for a saturated load generator). With the
 web pods' 10-second `preStop` wait, the same 4→1 cut under 400 users answered **no 5xx in 85,978 requests**
 (the run's only failures were author pages, 404 because the run named no authors).
+
+**Repost tasks wait on the verdict replies, not on RabbitMQ**: the bot posts at most 20 verdict replies a run,
+every 5 minutes, and at most **100 in any 24 hours** (fixed in code); past 100 each run raises a
+`verdict.cap_reached` alert. A task retries through the four delays (30 s, 2 min, 10 min, 30 min) for its reply,
+then is skipped, never dead-lettered. So in this run 100 verdicts were replied to and reposted within 23 minutes,
+and the other 900 waited for a later day. The queue never held more than 1,000, and the consumer scaled to 2 for
+the first wave only.
 
 **Kafka down for an hour (SC-1202)**, 19:56–20:57: 100 claims written every ~53 s (16,450 events in all) while
 Kafka was scaled to zero. RabbitMQ carried them throughout (its undelivered count never above 150), no write

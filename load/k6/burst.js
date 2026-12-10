@@ -29,7 +29,8 @@ function stats(after) {
   return http.get(`${TARGET}/stats?after=${after}`).json();
 }
 
-// Only this run's mentions count: every one is released after `after`, the newest id when the run starts.
+// Only this run's mentions count: every one is released after `after`, the newest id when the run starts (a string:
+// a JSON number past 2^53 is rounded, and would hide the run's first mentions).
 export function setup() {
   const before = stats(0);
   if (before.mentions_pending > 0) fail(`the stub still holds ${before.mentions_pending} mentions of an earlier run`);

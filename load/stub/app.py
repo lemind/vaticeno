@@ -93,13 +93,13 @@ class Stub:
                 self.replies[reply_to] += 1
             return self.take_id()
 
-    def stats(self, after: int = 0) -> dict[str, int]:
+    def stats(self, after: int = 0) -> dict[str, int | str]:
         """`after`: count only mentions with a higher id, so a run counts its own and no earlier run's backlog."""
         with self.lock:
             mine = [n for post_id, n in self.replies.items() if int(post_id) > after]
             return {**self.counts, "mentions_released": len(mine), "mentions_answered": sum(1 for n in mine if n),
                     "extra_replies": sum(n - 1 for n in mine if n > 1), "mentions_pending": len(self.pending),
-                    "last_id": self.ids[-1] if self.ids else 0}
+                    "last_id": str(self.ids[-1] if self.ids else 0)}  # a string, as X's ids: past 2^53 in JSON
 
 
 stub = Stub()
@@ -121,7 +121,7 @@ def inject(body: Injection) -> dict[str, int]:
 
 
 @app.get("/stats")
-def stats(after: int = 0) -> dict[str, int]:
+def stats(after: int = 0) -> dict[str, int | str]:
     return stub.stats(after)
 
 
