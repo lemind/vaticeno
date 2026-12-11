@@ -165,17 +165,22 @@ def db():
         owner = psycopg.connect(url, autocommit=True, connect_timeout=3)
     except psycopg.Error:
         _require("the local database is not running")
+    _empty(owner)
+    worker = psycopg.connect(url, autocommit=True, connect_timeout=3)
+    worker.execute("set role settle_rw")  # the worker's own rights, nothing more
+    yield {"owner": owner, "worker": worker}
+    worker.close()
+    _empty(owner)  # a test's claims carry stub contracts, which the local site's pages cannot render
+    owner.close()
+
+
+def _empty(owner) -> None:
     owner.execute("""truncate stake_watch, stats_v1_daily, stats_v1_author, task_attempts, processed_events,
         event_pending, event_deliveries, events, stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources,
         cost_events, recheck_findings, wager_replies,
         verifier_shadow, outcome_confirmations, settlement_outbox, corrections, resolutions, evidences, positions,
         claims""")
     owner.execute("delete from job_state where job like 'settle-%%'")
-    worker = psycopg.connect(url, autocommit=True, connect_timeout=3)
-    worker.execute("set role settle_rw")  # the worker's own rights, nothing more
-    yield {"owner": owner, "worker": worker}
-    worker.close()
-    owner.close()
 
 
 def _chain_now(w3: Web3) -> int:
