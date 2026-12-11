@@ -81,6 +81,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | A verdict that was wrong is corrected (spec 004): the original is never edited, the correction is a separate record posted once in the claim's thread on its own; the Monday recheck writes one when today's rules decide a HIT or MISS differently; a match nobody can place in time is refused rather than recorded | |
 | Local verifier (spec 003): our own model, published on Hugging Face, reads each web verdict's pages in shadow and records what it would conclude; person-confirmed outcomes counted on the status page | Parked: going live saves no paid call |
 | `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; an answer counts when two bookmakers price it (the search lists no pages, so none is required); a card with no fight named gets its main event; each lookup's prices logged | Cost per reply measured after a week (T609a) |
+| Capacity and scaling (spec 012): each claim's history in Postgres, also in production; in a local cluster, Kafka, RabbitMQ and Redis, autoscaling and measured numbers, the status page live, statistics rebuilt from the history; the verdict history as one download | Production stays on the droplet: moving it onto the cluster's design is not planned |
 | Error tracking, logs and alerts (Sentry, production only); an email when a scheduled job fails, with the reason, and a warning when one finds nothing to do; tests on every pull request | |
 
 ## Commands (on X)
@@ -255,6 +256,23 @@ LOAD_SLUG=<slug> LOAD_AUTHOR=<x_user_id> .venv/bin/locust -f load/locustfile.py 
 The page run needs a claim that exists **and** a position row for the author, or a quarter of the
 requests are 404s and the latency numbers come out flattering.
 
+### Local cluster (spec 012)
+
+The whole service on one machine, built from images, with every broker, a dashboard and autoscaling: how far it
+scales is measured there, never on the droplet, which cannot hold it (4.3 GB for the cluster against the
+droplet's 458 MB). X and the model are a local stub; nothing leaves the machine.
+
+```bash
+K3D_PORT=8088 deploy/k3d/up.sh   # cluster, images, brokers, monitoring, the chart, 200 seeded claims
+deploy/k3d/down.sh               # remove it
+```
+
+Pages at `http://localhost:8088`, the status page at `http://status.localhost:8088`, Grafana at
+`http://grafana.localhost:8088`. The steps, the load runs and the statistics rebuild are in the
+[quickstart](specs/012-capacity-and-scaling/quickstart.md); the numbers in
+[capacity.md](specs/003-python-platform/capacity.md). The whole verdict history downloads as one file at
+`/verdicts.csv`, here and in production.
+
 ## Layout
 
 ```
@@ -270,19 +288,23 @@ src/
   replies/    reply texts
   feeds/      Coinbase
   db/         tables, connection, cost records
-  web/        claim, author and wager pages; wallet.js, the one browser script
+  web/        claim, author and wager pages; wallet.js, the one browser script; the verdict history download
+  events/     each claim's history: recorded with the change, published to Kafka and RabbitMQ, read once per reader
+  cache/      Redis page cache and the per-visitor rate limit
   wager/      when a claim can be wagered: one rule for the bot and the page
   x/          X API client and login
   cli/        command-line entry points
   commands/ ingest/ poc/   the first proof-of-concept bot (not run)
 drizzle/      SQL migrations (tables, triggers, row-level security)
-status/       the owner's status page (Python, FastAPI)
+status/       the owner's status page (Python, FastAPI), live over a WebSocket where there is a log
+stats/        statistics from the claim history (Python): a reader per version, and its rebuild
 load/         load-test harness, local targets only
 contracts/    the escrows (Solidity, Foundry): v1 on the testnet, v2 for real money, also built for Tron; tests, deploy scripts
 settle/       the settlement worker (Python): signs open authorizations, settles stakes; EVM and Tron adapters
 verifier/     the local verifier (Python): eval and training (offline), serve (the Cloud Run service)
 tests/        database tests against real Postgres
-deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts
+deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts;
+              docker/ (images), helm/ (the charts), k3d/ (the local cluster)
 specs/        what we build and why (spec, plan, tasks)
 docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010)
 ```
@@ -297,6 +319,8 @@ Fastify (server-rendered pages; one browser script, for the wallet) · node-cron
 the feed's on systemd timers).
 Python 3.12 · FastAPI + Jinja2 (the status page) · ONNX Runtime on Cloud Run (the verifier; trained
 with PyTorch and Transformers on Colab). Solidity + Foundry on Base and Arbitrum One, Tron's solc and tronpy for Tron (the escrows,
-[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis, RabbitMQ, WebSocket, Kafka and a
-Kubernetes cluster, allowed without a measured trigger since 2026-12-02 and 2026-12-08 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md),
-[decision 011](docs/decisions/011-capacity-and-scaling.md)).
+[settlement policy](docs/settlement-policy.md)). In the local cluster only (spec 012): Kafka (each claim's
+history, read by the page cache, the statistics and the status page's WebSocket), RabbitMQ (repost tasks with
+retries), Redis (page cache, rate limit), k3d, Helm, KEDA, Prometheus and Grafana; oxlint and Prettier in CI.
+Production runs none of them: it writes each claim's history to Postgres and nothing reads it there yet
+([decision 003](docs/decisions/003-redis-and-rabbitmq.md), [decision 011](docs/decisions/011-capacity-and-scaling.md)).

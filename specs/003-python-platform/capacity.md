@@ -3,6 +3,11 @@
 Measured numbers only, each with its date and the machine (003 SC-003, FR-009). Nothing is estimated: a
 number nobody measured is absent rather than guessed.
 
+Two machines: the laptop, alone and as a local cluster (spec 012, from 2026-12-09), and the droplet, measured
+for memory only. Spec 012 measures scaling in the cluster because the droplet cannot hold one; decision 011 was
+matched to that design on 2026-12-07. A cluster number says what the design does with more machines, not what
+the droplet serves.
+
 ## How these were produced
 
 ```bash

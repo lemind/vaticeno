@@ -4,8 +4,8 @@ Everything here runs on the owner's machine. Nothing touches production, its dat
 
 ## Prerequisites
 
-Docker, `k3d`, `kubectl`, `helm`, `k6`, and the repository's Python venv with the `load` extra (Locust). About 8 GB
-of free memory for the cluster with brokers, cache and dashboards (UNRECONCILED until the first run measures it).
+Docker, `k3d`, `kubectl`, `helm`, `k6`, and the repository's Python venv with the `load` extra (Locust). About 4.3 GB
+of memory for the cluster with brokers, cache and dashboards (the k3d node, measured 2026-12-11; 3.0 GB of it in pods).
 
 ## 1. Bring the cluster up
 

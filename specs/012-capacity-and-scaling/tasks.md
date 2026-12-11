@@ -127,9 +127,10 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 12: Polish
 
-- [ ] T1254 Docs: `README.md` (local cluster), `docs/architecture/` current view, `specs/003-python-platform/capacity.md` header (decision 011 was matched to this design on 2026-12-07)
-- [ ] T1255 Full suite (`npm test`, integration, `pytest settle status stats`), `deploy/deploy.sh` dry run on the droplet's shape with no broker configured (SC-1209)
-- [ ] T1256 The last pull request's `CHANGELOG.md` entry finished (its version was raised at its first deploy, T1211h)
+- [x] T1254 Docs: `README.md` (local cluster), `docs/architecture/` current view, `specs/003-python-platform/capacity.md` header (decision 011 was matched to this design on 2026-12-07)
+- [x] T1255 Full suite (`npm test`, integration, `pytest settle status stats`), `deploy/deploy.sh` dry run on the droplet's shape with no broker configured (SC-1209)
+- [x] T1256 The last pull request's `CHANGELOG.md` entry finished (its version was raised at its first deploy, T1211h)
+- [x] T1256a As built (2026-12-11): the full suite green (typecheck, oxlint, Prettier, 239 unit, 362 integration, 129 Python with the one model-file test skipped, ruff). Dry run in the droplet's shape, on this machine, no broker configured: migrations, `events-backfill` twice (1 claim and 2 events, then nothing), `src/web/server.ts` as `vaticeno.service` starts it: the front page, `/healthz`, `/verdicts.csv` and its `HEAD` answer 200; the status page without `KAFKA_BROKERS` refreshes every 30 s (`status/tests/test_live.py`). Nothing was deployed. **Before the first deploy**: this branch's `deploy/Caddyfile` lacks `import /etc/caddy/sites/*.caddy`, which PR #41 adds; deployed as it is, it drops the other site on the droplet, so main (with #41) is merged in first. The bot's memory moves by `state:import` after the deploy (docs/server.md). Found on the way, not fixed: `settle/tests/test_worker.py` leaves claims with stub contracts in the local database, whose claim pages then answer 500 (local only)
 
 ## Dependencies
 
