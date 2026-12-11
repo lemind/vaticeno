@@ -18,8 +18,9 @@ memory: there is no Redis here. The visitor is the address Caddy forwards, belie
 127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database.
 
 `/verdicts.csv` streams the whole verdict history, one download at a time (`EXPORT_MAX_CONCURRENT`), on a database
-connection of its own that opens with the first download: one more connection to Supabase, only while it runs.
-An export ends after 10 minutes.
+connection of its own that opens with a download and closes 20 seconds after it: one more connection to
+Supabase, only around a download. A download ends after 10 minutes, or after 30 seconds in which the client takes
+nothing.
 
 ## Every scheduled job
 

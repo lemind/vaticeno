@@ -35,7 +35,7 @@ after(async () => {
 });
 
 // A server on a real socket: `inject` has no socket, so neither pace nor a client leaving could be tested.
-async function serve(opts: { maxMs?: number } = {}) {
+async function serve(opts: { maxMs?: number; stallMs?: number } = {}) {
   const verdictExport = createVerdictExport({
     url: t.url,
     maxConcurrent: 1,
@@ -165,6 +165,50 @@ describe('GET /verdicts.csv', () => {
       await waitForExports(server.verdictExport);
     } finally {
       await server.close();
+    }
+  });
+
+  test('a client that takes nothing for the stall limit is cut off', async () => {
+    const server = await serve({ stallMs: 300 });
+    try {
+      const res = await get(`${server.base}/verdicts.csv`);
+      res.pause();
+      await waitForExports(server.verdictExport); // a paused response reports nothing: the export's end is the sign
+      assert.equal(await openTransactions(), 0, 'transaction ended');
+      const closed = new Promise((resolve) => res.once('close', resolve));
+      res.resume(); // reads what was sent before the cut
+      await closed;
+      assert.equal(res.complete, false, 'the file ends short');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('HEAD runs no export, and a shutdown ends a running one at once', async () => {
+    const server = await serve();
+    let res: http.IncomingMessage | undefined;
+    try {
+      const head = await server.app.inject({ method: 'HEAD', url: '/verdicts.csv' });
+      assert.equal(head.statusCode, 200);
+      assert.equal(head.headers['content-type'], 'text/csv; charset=utf-8');
+      assert.equal(server.verdictExport.running(), 0);
+      res = await get(`${server.base}/verdicts.csv`);
+      res.pause();
+      await sleep(200);
+      const started = Date.now();
+      await server.verdictExport.close();
+      await server.app.close(); // held by the download unless the export ended first
+      assert.ok(
+        Date.now() - started < 5_000,
+        'the server closed without waiting for the client',
+      );
+      assert.ok(
+        await until(async () => (await openTransactions()) === 0),
+        'transaction ended',
+      );
+    } finally {
+      res?.destroy();
+      await server.close().catch(() => {}); // closed already unless an assertion failed first
     }
   });
 

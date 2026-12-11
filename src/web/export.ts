@@ -9,6 +9,9 @@ import { captureError } from '../observe.js';
 
 const ROWS_PER_FETCH = 500;
 const MAX_MS = 10 * 60_000; // an export runs at most 10 minutes (FR-1216)
+// A client that takes nothing for this long is cut off, so a stalled reader frees the slot and the transaction.
+const STALL_MS = 30_000;
+const IDLE_SECONDS = 20; // the export's connection closes this long after the last export ends
 const HEADER = 'slug,deadline_at,outcome,decided_by,decided_at,corrected\n';
 
 export type VerdictExport = {
@@ -17,19 +20,23 @@ export type VerdictExport = {
   close: () => Promise<void>;
 };
 
-// `maxMs` is shortened by tests only; production keeps the 10 minutes.
+// `maxMs` and `stallMs` are shortened by tests only.
 export function createVerdictExport(opts: {
   url: string;
   maxConcurrent: number;
   maxMs?: number;
+  stallMs?: number;
 }): VerdictExport {
   // One connection per export allowed at once. A cursor lives in one transaction, which a transaction pooler pins.
   const sql = postgres(opts.url, {
     max: opts.maxConcurrent,
+    idle_timeout: IDLE_SECONDS,
     prepare: false,
     onnotice: () => {},
   });
   const maxMs = opts.maxMs ?? MAX_MS;
+  const stallMs = opts.stallMs ?? STALL_MS;
+  const active = new Set<AbortController>(); // the running ones, so shutdown can end them
   let running = 0;
 
   function send(request: FastifyRequest, reply: FastifyReply): FastifyReply {
@@ -43,15 +50,17 @@ export function createVerdictExport(opts: {
     const started = Date.now();
     const out = new PassThrough();
     const stop = new AbortController();
-    // The client leaving, or the 10 minutes passing, ends the transaction at once.
-    reply.raw.once('close', () => stop.abort(new Error('client closed')));
-    const timer = setTimeout(() => stop.abort(new Error('time limit')), maxMs);
+    active.add(stop);
+    // The client leaving, the time limit, a stall or a shutdown ends the transaction at once.
+    reply.raw.once('close', () => stop.abort(CLIENT_LEFT));
+    const timer = setTimeout(() => stop.abort(TIME_LIMIT), maxMs);
     let rows = 0;
     sql
       .begin('read only', async (tx) => {
         out.write(HEADER);
         const cursor = tx<Row[]>`
-          select c.slug, c.deadline_at, v.outcome, v.decided_by, v.decided_at, v.corrected
+          select c.slug, c.deadline_at, v.outcome, coalesce(v.corrected_by, v.decided_by) as decided_by,
+            v.decided_at, v.corrected
           from published_verdicts v join claims c on c.id = v.claim_id
           order by v.decided_at, v.claim_id`.cursor(ROWS_PER_FETCH);
         for await (const batch of cursor) {
@@ -59,7 +68,7 @@ export function createVerdictExport(opts: {
           rows += batch.length;
           // At the client's pace: the next fetch waits until the reply has taken this one.
           if (!out.write(batch.map(csvLine).join('')))
-            await once(out, 'drain', { signal: stop.signal });
+            await drained(out, stop, stallMs);
         }
       })
       .then(
@@ -67,15 +76,20 @@ export function createVerdictExport(opts: {
         (error: unknown) => {
           // Cut off, the file ends short: a client can tell it from a whole one by the missing last lines.
           out.destroy();
-          const reason = stop.signal.aborted ? String(stop.signal.reason) : null;
-          if (reason === 'Error: client closed') return;
-          if (reason)
-            log('warn', 'verdict export cut off', { event: 'export.cut_off', rows });
+          const reason: unknown = stop.signal.aborted ? stop.signal.reason : null;
+          if (reason === CLIENT_LEFT) return;
+          if (reason instanceof Error)
+            log('warn', 'verdict export cut off', {
+              event: 'export.cut_off',
+              reason: reason.message,
+              rows,
+            });
           else captureError(error, { event: 'export.failed' });
         },
       )
       .finally(() => {
         clearTimeout(timer);
+        active.delete(stop);
         running -= 1;
         log('info', 'verdict export ended', {
           event: 'export.ended',
@@ -93,8 +107,28 @@ export function createVerdictExport(opts: {
   return {
     send,
     running: () => running,
-    close: () => sql.end({ timeout: 5 }),
+    // Before the server closes: a running export would otherwise hold it open until the process is killed.
+    close: async () => {
+      for (const stop of active) stop.abort(SHUTDOWN);
+      await sql.end({ timeout: 5 });
+    },
   };
+}
+
+// Compared by identity, never by their wording.
+const CLIENT_LEFT = new Error('client left');
+const TIME_LIMIT = new Error('time limit');
+const STALLED = new Error('client stalled');
+const SHUTDOWN = new Error('server shutting down');
+
+// The reply took the last batch: the client's pace. Nothing taken for `stallMs` cuts the export off.
+async function drained(out: PassThrough, stop: AbortController, stallMs: number) {
+  const timer = setTimeout(() => stop.abort(STALLED), stallMs);
+  try {
+    await once(out, 'drain', { signal: stop.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type Row = {

@@ -167,10 +167,18 @@ export function buildServer(deps: {
 
   // The whole verdict history as one file, streamed at the client's pace (spec 012 FR-1216).
   const verdictExport = deps.verdictExport;
-  if (verdictExport)
-    app.get('/verdicts.csv', async (request, reply) =>
+  if (verdictExport) {
+    // HEAD answers from the headers alone: Fastify's automatic one would run a whole export and drop the body.
+    app.get('/verdicts.csv', { exposeHeadRoute: false }, async (request, reply) =>
       verdictExport.send(request, reply),
     );
+    app.head('/verdicts.csv', async (_request, reply) =>
+      reply
+        .header('cache-control', 'no-store')
+        .type('text/csv; charset=utf-8')
+        .send(),
+    );
+  }
 
   app.get('/healthz', async (_request, reply) => {
     try {
@@ -264,8 +272,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stop = async () => {
     try {
       await scheduler?.stop();
+      await verdictExport.close(); // ends running exports, which would hold the close below
       await app.close();
-      await verdictExport.close();
       metrics?.close();
       await cache.close();
       await flush();

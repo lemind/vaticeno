@@ -179,7 +179,9 @@ reply, which honours `drain`. The request's `close` aborts the pipeline, which c
 transaction; a 10-minute timer does the same. A per-process counter allows `EXPORT_MAX_CONCURRENT` exports
 (default 1), answering `429` beyond it; the export's pool is its own, one connection, so pages and jobs never
 wait for it. As built: a `PassThrough` sits between the cursor and the reply; the abort ends the wait for `drain`,
-which rolls the transaction back. SC-1207 counts the heap and the buffers outside it (`external`).
+which rolls the transaction back. SC-1207 counts the heap and the buffers outside it (`external`). A wait for
+`drain` over 30 s cuts the export off; shutdown ends running exports before the server closes; the pool's
+connection closes 20 s after the last export.
 
 ### Metrics
 

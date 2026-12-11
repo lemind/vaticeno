@@ -296,7 +296,8 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **FR-1215**: The owner's status page shows a fresh snapshot, told over a live connection behind its sign-in, when an
   event arrives.
 - **FR-1216**: The verdict history export streams from a database cursor inside one transaction and honours the
-  client's pace; a client that disconnects ends the transaction at once, and an export runs at most 10 minutes.
+  client's pace; a client that disconnects ends the transaction at once, a client that takes nothing for 30 seconds
+  is cut off, and an export runs at most 10 minutes.
   Exports run one at a time per process by default, on a connection of their own, so an export never holds a
   connection that pages or jobs need.
 
