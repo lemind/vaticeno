@@ -29,17 +29,18 @@ Decisions behind `plan.md`. Decision 011 settles *what*; this settles *how*, wit
 
 ## R3. Clients
 
-| Need | Node | Python | Why |
-|---|---|---|---|
-| Event log | `@confluentinc/kafka-javascript` | `confluent-kafka` | librdkafka on both sides: idempotent producer, `acks=all`, consumer groups, maintained by the vendor. `kafkajs` is no longer maintained |
-| Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue |
-| Cache | `redis` (node-redis) | — | only Node reads or writes the cache |
-| Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes |
-| Lint | `eslint`, `typescript-eslint` | ruff (exists) | ESLint beside Prettier (decision 011) |
-| Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server |
-| Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages |
+| Need | Node | Python | Why | Approved |
+|---|---|---|---|---|
+| Event log | `@confluentinc/kafka-javascript` | `confluent-kafka` | librdkafka on both sides: idempotent producer, `acks=all`, consumer groups, maintained by the vendor. `kafkajs` is no longer maintained | owner, 2026-12-08 |
+| Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue | owner, 2026-12-08 |
+| Cache | `redis` (node-redis) | — | only Node reads or writes the cache | owner, 2026-12-08 |
+| Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes | owner, 2026-12-08 |
+| Lint | `oxlint` | ruff (exists) | a linter beside Prettier (decision 011); ESLint planned, but typescript-eslint does not run on TypeScript 7 | owner, 2026-12-08; oxlint 2026-12-11 |
+| Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server | owner, 2026-12-08 |
+| Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages | owner, 2026-12-08 |
 
-Each is a new dependency and needs the owner's approval with this reason (constitution VII).
+Each is a new dependency and needs the owner's approval with this reason (constitution VII). The owner approved
+every row on 2026-12-08 (T1202).
 
 ## R4. Running the brokers in the cluster: plain StatefulSets, two upstream charts
 
@@ -62,9 +63,12 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 - **Decision**: locally, PgBouncer in transaction mode stands in for Supabase's transaction pooler. A new setting,
   `DATABASE_POOLER=transaction`, changes the Node client's options and refuses `ENABLE_JOBS=true` at start: jobs
   hold session advisory locks (`src/jobs/lock.ts`).
-- **Pipelining**: Supabase documents `prepare: false` for Postgres.js (already set). Whether Postgres.js must also
-  limit pipelining behind a transaction pooler is **UNRECONCILED**: an integration test against PgBouncer runs
-  concurrent queries, transactions and a cursor on one client before web replicas use it.
+- **Pipelining** (measured 2026-12-09, PgBouncer 1.24.1 in transaction mode): no limit is needed. With the
+  client's own options (`prepare: false`, five connections), 400 concurrent queries each got their own answer, 20
+  concurrent transactions each kept one server and their local settings beside 100 queries outside them, a failed
+  transaction rolled back and the client went on, and a cursor read 2,500 rows in five batches
+  (`tests/integration/pooler.test.ts`). `DATABASE_POOLER=transaction` therefore changes no client option; it only
+  refuses session locks and jobs.
 - **The export** runs its cursor inside one `begin` block, which the transaction pooler pins to one connection.
 
 ## R6. Caches and their lifetimes
@@ -115,9 +119,12 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 
 - **Bot and settlement workers**: Deployment, one replica, `strategy: Recreate`.
 - **Settlement worker lock**: at start, a dedicated psycopg connection takes
-  `pg_try_advisory_lock(hashtext('settle:' || network || ':' || contract))` and holds it for life. No lock: the
-  worker logs, waits and retries without sending. A dropped lock connection: the worker exits non-zero, and
-  Kubernetes restarts it. The workers reach Postgres through the session pooler.
+  `pg_try_advisory_lock(hashtext('settle:' || network))` and holds it for life. Per network, as the outbox rows are
+  split, so a stale second contract on the same network is refused too. Every pass runs on that connection: once it
+  is lost the next statement fails, so at most the send in flight completes. No lock: the worker logs, waits and
+  retries without sending. A dropped lock connection: the worker exits non-zero, and Kubernetes restarts it. TCP
+  keepalives notice a dead peer in about a minute (UNRECONCILED). SIGTERM stops it after the pass in hand. The
+  workers reach Postgres through the session pooler.
 
 ## R10. Releases and migrations
 
@@ -155,8 +162,13 @@ Each is a new dependency and needs the owner's approval with this reason (consti
 - **Decision**: read the finalized block's number once per pass and pin every EVM call to it; on Tron read
   through the solidity node and fetch the solidified block after the reads.
 - **Why it may fail**: Base and Arbitrum finalize about 15–40 minutes behind the head; non-archive nodes often
-  keep state for only the last ~128 blocks, and Arbitrum's blocks are a quarter second. Whether the public
-  endpoints serve the finalized block's state is **UNRECONCILED** until T1211g measures it.
+  keep state for only the last ~128 blocks, and Arbitrum's blocks are a quarter second.
+- **Measured 2026-12-08 (T1211g)**: every configured endpoint serves it. `eth_call` (a token's `totalSupply`)
+  at the finalized block and at 2,000 blocks before it answered on `mainnet.base.org` (finalized 6,014 blocks
+  behind the head), `arb1.arbitrum.io/rpc` (4,386 behind), `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`
+  and `sepolia-rollup.arbitrum.io/rpc`. On Tron, `walletsolidity/triggerconstantcontract` answered on
+  `api.trongrid.io` and `nile.trongrid.io`, their solidified block 19 behind the head. One measurement: a provider
+  may change its pruning, which the step reports as `events.state_unavailable`.
 - **If they do not**: the events step stops for the pass and says so; settlement is untouched. The fix is an
   endpoint that keeps that much state, a paid choice left to the owner. Reading `latest` instead was rejected: a
   reorganisation could record a state that never became final.

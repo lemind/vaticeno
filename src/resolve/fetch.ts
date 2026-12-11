@@ -1,6 +1,9 @@
 // Fetch one source page or PDF and extract its text, in memory only (FR-029). Replay files keep the fingerprint
 // (final URL, sha256, simhash, time, status, extractor, PDF links) — never the text.
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { type Cache, noCache } from '../cache/redis.js';
+import { log } from '../log.js';
 import { VERSION } from '../version.js';
 import type { ReplayStore } from '../llm/replay.js';
 import { PdfUnreadable, pdfText } from './pdf-text.js';
@@ -50,14 +53,67 @@ export type FetchedPage = {
   documents: string[]; // PDF links of an HTML page on its own site, absolute (009 FR-902); [] for a PDF
 };
 
+// Evidence pages are kept 10 minutes (spec 012 research R6): repeat fetches inside one run, never past the
+// resolver's hourly re-read. In memory only (Redis without persistence, constitution V 2.13.0), never X.
+const EVIDENCE_TTL_SECONDS = 600;
+// A stored page is read back like any outside answer: anything else is a miss (an older build's shape).
+const CachedPageSchema = z.object({
+  url: z.string(),
+  text: z.string(),
+  sha256: z.string(),
+  simhash: z.string().nullable(),
+  retrievedAt: z.coerce.date(),
+  extractor: z.string(),
+  documents: z.array(z.string()),
+});
+const X_DOMAINS = new Set(['x.com', 'twitter.com', 't.co', 'twimg.com']);
+
+const isXUrl = (url: string): boolean => {
+  const host = hostOf(url);
+  return host !== null && X_DOMAINS.has(registrableDomain(host));
+};
+
+const evidenceKey = (url: string) =>
+  `evidence:${createHash('sha256').update(url).digest('hex')}`;
+
 export function createPageFetcher(options: {
   mode: 'live' | 'record' | 'replay';
   store: ReplayStore;
   get?: Get; // tests pass a stub; live fetches connect only to public addresses (public-host.ts)
+  cache?: Cache; // live mode only: a recording must fetch, and a replay reads its files
 }) {
   const { mode, store, get = getPublic } = options;
+  const cache = mode === 'live' ? (options.cache ?? noCache) : noCache;
 
-  return async function fetchPage(url: string): Promise<FetchedPage> {
+  // `since`: a copy read before it is read again. The resolver passes its run's start, so a page is shared
+  // within one run, and a re-read (the second read before money moves) never gets the first read's copy.
+  return async function fetchPage(url: string, since?: Date): Promise<FetchedPage> {
+    if (!cache.enabled || isXUrl(url)) return fetchFresh(url);
+    const key = evidenceKey(url);
+    const stored = await cache.get(key);
+    if (stored !== null) {
+      const page = cachedCopy(stored);
+      if (page && (!since || page.retrievedAt >= since)) return page;
+    }
+    const page = await fetchFresh(url); // a failure throws, so it is never cached
+    if (!isXUrl(page.url))
+      await cache.set(key, JSON.stringify(page), EVIDENCE_TTL_SECONDS);
+    return page;
+  };
+
+  function cachedCopy(stored: string): FetchedPage | null {
+    try {
+      return CachedPageSchema.parse(JSON.parse(stored));
+    } catch (error) {
+      log('warn', 'unreadable cached page; fetching again', {
+        event: 'evidence.cache_unreadable',
+        error: String(error),
+      });
+      return null;
+    }
+  }
+
+  async function fetchFresh(url: string): Promise<FetchedPage> {
     if (mode === 'replay') {
       const entry = await store.get('fetch', { url });
       if (entry.kind !== 'fetch')
@@ -158,7 +214,7 @@ export function createPageFetcher(options: {
       extractor,
       documents,
     };
-  };
+  }
 }
 
 // Redirects followed by hand, so every hop is checked to be on the public internet (009 T901a).

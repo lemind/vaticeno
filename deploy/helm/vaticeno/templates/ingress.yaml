@@ -1,0 +1,39 @@
+# The public pages and the status page through the cluster's ingress controller (k3d: traefik).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vaticeno
+spec:
+  rules:
+    - host: {{ .Values.web.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 3000
+    - host: {{ .Values.status.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: status
+                port:
+                  number: 3001
+    {{- if .Values.stub.enabled }}
+    - host: {{ .Values.stub.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: stub
+                port:
+                  number: 8080
+    {{- end }}

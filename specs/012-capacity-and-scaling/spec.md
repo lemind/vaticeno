@@ -209,7 +209,7 @@ memory stays flat and the file is complete.
 
 ### User Story 9 — Lint joins formatting in CI (Priority: P3)
 
-ESLint runs beside Prettier in CI; a pull request that breaks either fails.
+A linter runs beside Prettier in CI; a pull request that breaks either fails.
 
 ### Edge Cases
 
@@ -293,16 +293,17 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
   back, an accepted degraded mode.
 - **FR-1214**: Page replicas reach Postgres through the transaction pooler with a setting proved by a test; the bot
   and the workers stay on the session pooler.
-- **FR-1215**: The owner's status page pushes a fresh snapshot over a live connection behind its sign-in when an
+- **FR-1215**: The owner's status page shows a fresh snapshot, told over a live connection behind its sign-in, when an
   event arrives.
 - **FR-1216**: The verdict history export streams from a database cursor inside one transaction and honours the
-  client's pace; a client that disconnects ends the transaction at once, and an export runs at most 10 minutes.
+  client's pace; a client that disconnects ends the transaction at once, a client that takes nothing for 30 seconds
+  is cut off, and an export runs at most 10 minutes.
   Exports run one at a time per process by default, on a connection of their own, so an export never holds a
   connection that pages or jobs need.
 
 ### Running and scaling
 
-- **FR-1217**: CI builds and pushes one Node image and one Python image per commit on main; ESLint and Prettier
+- **FR-1217**: CI builds and pushes one Node image and one Python image per commit on main; a linter and Prettier
   both run in CI.
 - **FR-1218**: The repository's charts describe the whole system, each with a local values file and a production
   values file (written, not applied), installed in an order that works on an empty cluster: the operators, then
@@ -311,7 +312,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 - **FR-1219**: Pages and the bot are separate workloads from one image, split by the existing jobs flag; pages scale
   1–4 on CPU; queue consumers 1–3 on queue depth; log consumers up to one per partition on lag.
 - **FR-1220**: The bot, the publisher and each market's settlement worker run as exactly one copy, never
-  overlapping in a rollout. Each settlement worker holds a session lock per network and contract for its whole life
+  overlapping in a rollout. Each settlement worker holds a session lock per network for its whole life
   and sends nothing without it; the publisher holds one per broker and publishes nothing without it.
 - **FR-1221**: Migrations run before a release starts and stay backward compatible, so a rollback never needs a
   down migration. The bot's memory moves into the database but keeps the old files current on every write until

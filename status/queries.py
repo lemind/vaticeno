@@ -152,6 +152,11 @@ def network_health(conn: Connection) -> list[NetworkHealth]:
             for row in rows]
 
 
+def dead_letters(conn: Connection) -> int:
+    """Repost tasks dead-lettered (spec 012 US5): each needs a person to read it (contracts/events.md)."""
+    return _rows(conn, "select count(*)::int as n from task_attempts where dead_at is not null")[0]["n"]
+
+
 def settlement_queue(conn: Connection) -> dict[str, int]:
     """The settlement outbox by state (003 FR-029): `held` and `failed` need a person, the rest move alone."""
     rows = _rows(conn, "select state, count(*)::int as n from settlement_outbox group by state")

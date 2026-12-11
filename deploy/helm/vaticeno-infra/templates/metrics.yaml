@@ -1,0 +1,52 @@
+# The brokers' metrics for the "Vaticeno load" dashboard (T1239): RabbitMQ's own plugin, per queue, and Kafka's
+# consumer-group lag through an exporter.
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: rabbitmq
+spec:
+  selector:
+    matchLabels:
+      app: rabbitmq
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics/detailed
+      params:
+        family: [queue_coarse_metrics]
+      interval: 15s
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka-exporter
+  template:
+    metadata:
+      labels:
+        app: kafka-exporter
+    spec:
+      containers:
+        - name: kafka-exporter
+          image: {{ .Values.kafka.exporterImage }}
+          args: [--kafka.server=kafka:9092]
+          ports:
+            - name: metrics
+              containerPort: 9308
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kafka-exporter
+spec:
+  selector:
+    matchLabels:
+      app: kafka-exporter
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s
+{{- end }}

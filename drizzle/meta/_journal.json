@@ -232,6 +232,27 @@
       "when": 1792821600000,
       "tag": "0032_corrected_settlements",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1792908000000,
+      "tag": "0033_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1792994400000,
+      "tag": "0034_bot_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1793080800000,
+      "tag": "0035_final_decision",
+      "breakpoints": true
     }
   ]
 }

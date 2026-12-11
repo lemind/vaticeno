@@ -1,0 +1,31 @@
+# Before any new pod starts (research R10): migrations, then the events of claims older than the log, as
+# deploy/deploy.sh runs them. A pre-install hook runs before this chart's ConfigMap exists, so it reads the Secret
+# and its own settings only. Migrations are expand-only (README.md).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ .Values.images.node }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - node --import tsx src/cli/db-migrate.ts && node --import tsx src/cli/events-backfill.ts
+          envFrom:
+            - secretRef:
+                name: vaticeno-secrets
+          env:
+            - name: DATABASE_POOLER
+              value: session
+            - name: LLM_MODE
+              value: replay

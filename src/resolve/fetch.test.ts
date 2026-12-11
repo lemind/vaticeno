@@ -96,3 +96,61 @@ test('a redirect to a private address is refused at that hop', async () => {
     (error: unknown) => error instanceof SourceUnavailable && !error.transient,
   );
 });
+
+test('evidence pages are cached 10 minutes by URL; an X URL never is (spec 012 T1227)', async () => {
+  const stored = new Map<string, string>();
+  const touched: string[] = [];
+  const cache = {
+    enabled: true,
+    get: async (key: string) => (touched.push(key), stored.get(key) ?? null),
+    set: async (key: string, value: string, ttl: number) => {
+      assert.equal(ttl, 600);
+      stored.set(key, value);
+    },
+    del: async () => {},
+    hit: async () => null,
+    close: async () => {},
+  };
+  let fetches = 0;
+  const page = () => {
+    fetches++;
+    return new Response('<p>Final score 2-1</p>', {
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+  const cached = createPageFetcher({
+    mode: 'live',
+    store: createReplayStore(),
+    cache,
+    get: async () => page(),
+  });
+  const first = await cached(`${PUBLIC}/score`);
+  const again = await cached(`${PUBLIC}/score`);
+  assert.equal(fetches, 1, 'the repeat came from the cache');
+  assert.deepEqual(again, first);
+  assert.ok(again.retrievedAt instanceof Date);
+
+  touched.length = 0;
+  for (const url of [
+    'https://x.com/a/status/1',
+    'https://mobile.twitter.com/a',
+    'https://t.co/abc',
+  ])
+    await cached(url);
+  assert.equal(fetches, 4, 'every X URL fetched afresh');
+  assert.deepEqual(touched, [], 'the cache never asked for X');
+  assert.equal(stored.size, 1);
+
+  // A copy read before the run started is read again: the second read before money moves is never the first.
+  const later = new Date(first.retrievedAt.getTime() + 1);
+  const reread = await cached(`${PUBLIC}/score`, later);
+  assert.equal(fetches, 5, 'a copy older than the run is fetched afresh');
+  assert.ok(reread.retrievedAt >= later);
+  await cached(`${PUBLIC}/score`, later);
+  assert.equal(fetches, 5, 'the fresh copy serves the rest of the run');
+
+  // An entry in another shape (an older build) is a miss, never a failed run.
+  for (const key of stored.keys()) stored.set(key, '{"url":1}');
+  await cached(`${PUBLIC}/score`);
+  assert.equal(fetches, 6, 'an unreadable entry is fetched afresh');
+});

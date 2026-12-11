@@ -1,0 +1,64 @@
+# The owner's status page (003 Stage 1): read-only role, its own sign-in.
+apiVersion: v1
+kind: Service
+metadata:
+  name: status
+spec:
+  selector:
+    app: status
+  ports:
+    - port: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: status
+  template:
+    metadata:
+      labels:
+        app: status
+    spec:
+      containers:
+        - name: status
+          image: {{ .Values.images.python }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            # The live push (spec 012 US4): the log that wakes it, and the only page origin its socket accepts.
+            - name: KAFKA_BROKERS
+              value: {{ .Values.env.KAFKA_BROKERS | quote }}
+            - name: STATUS_ORIGIN
+              value: {{ .Values.status.origin | quote }}
+            {{- with .Values.metricsPort }}
+            - name: METRICS_PORT
+              value: {{ . | quote }}
+            - name: LISTEN_HOST
+              value: {{ $.Values.env.LISTEN_HOST | quote }}
+            {{- end }}
+            {{- range $key := list "DATABASE_URL_RO" "STATUS_PASSWORD_HASH" "STATUS_SECRET" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: {{ $key }}
+            {{- end }}
+            {{- with first .Values.markets }}
+            - name: ESCROW_ADDRESS
+              value: {{ .escrow | quote }}
+            - name: ESCROW_CHAIN_ID
+              value: {{ .chainId | quote }}
+            {{- end }}
+          ports:
+            - containerPort: 3001
+            {{- with .Values.metricsPort }}
+            - name: metrics
+              containerPort: {{ . }}
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: 3001
+            periodSeconds: 5

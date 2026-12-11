@@ -1,0 +1,50 @@
+# The public pages, scaled out (research R5): no jobs, the transaction pooler.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  {{- if not .Values.web.autoscale }}
+  replicas: {{ .Values.web.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        {{- $env := merge (dict "ENABLE_JOBS" "false") .Values.web.env }}
+        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "web" "script" "src/web/server.ts" "pooler" "transaction" "httpPort" 3000 "env" $env) | nindent 8 }}
+          # Out of the ingress's endpoints before the server closes, so a scale-in answers no request with 502.
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, "10"]
+          resources:
+            requests:
+              cpu: {{ .Values.web.cpu }} # the HPA scales on this share (T1240)
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 20
+            failureThreshold: 6

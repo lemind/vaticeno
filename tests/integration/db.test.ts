@@ -300,7 +300,7 @@ describe('row level security', () => {
   test('RLS is enabled on every table', async () => {
     const rows = await t.sql<{ tablename: string; rowsecurity: boolean }[]>`
       select tablename, rowsecurity from pg_tables where schemaname = 'public' and tablename not like '__drizzle%'`;
-    assert.equal(rows.length, 20); // + stake_voids, stake_alerts (011), x_handles (display cache), feed_posts, feed_queue (002), corrections (001 FR-035), job_state, recheck_findings, settlement_outbox, wager_replies, verifier_shadow, outcome_confirmations, network_health (003)
+    assert.equal(rows.length, 34); // + ingest_state, replied_mentions, reply_log, mention_stops, pending_quotes, x_token (012 bot memory), events, event_deliveries, event_pending, processed_events, task_attempts, stats_v1_author, stats_v1_daily, stake_watch (012), stake_voids, stake_alerts (011), x_handles (display cache), feed_posts, feed_queue (002), corrections (001 FR-035), job_state, recheck_findings, settlement_outbox, wager_replies, verifier_shadow, outcome_confirmations, network_health (003)
     for (const row of rows)
       assert.equal(row.rowsecurity, true, `${row.tablename} has RLS off`);
   });

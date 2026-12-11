@@ -20,9 +20,11 @@ the droplet, unchanged in behaviour: with no broker configured, every path works
 
 ## Technical Context
 
-**Language/Version**: TypeScript on Node 22 (`tsx`), Python 3.12.
+**Language/Version**: TypeScript on Node 22 (`tsx`), Python 3.12. Node 22 is a requirement, not a floor: the Kafka client
+(`@confluentinc/kafka-javascript` 1.6) ships prebuilt binaries only for released Node ABIs, and its source build
+fails on Node 26 (measured 2026-12-09). CI, the droplet (`deploy/setup.sh`) and the images run Node 22. `.nvmrc` pins it for local work.
 **Primary Dependencies** (new, each to be approved, research R3): Node `@confluentinc/kafka-javascript`,
-`amqplib`, `redis`, `prom-client`, `eslint`, `typescript-eslint`; Python `confluent-kafka`, `prometheus-client`.
+`amqplib`, `redis`, `prom-client`, `oxlint` (not ESLint: typescript-eslint does not run on TypeScript 7, owner 2026-12-11); Python `confluent-kafka`, `prometheus-client`.
 Tools, not packages: k3d, Helm, k6. Chart dependencies: `kube-prometheus-stack`, `keda`.
 **Storage**: Postgres (Supabase in production; Postgres 17 in the cluster) with two migrations, `0033_events.sql`
 and `0034_bot_state.sql` (the bot's memory, today in `.state/` files);
@@ -39,8 +41,8 @@ any store; production behaviour unchanged (SC-1209); bot and settlement workers 
 
 ## Constitution Check
 
-*Before Phase 0 and after Phase 1 design. Result: **blocked on one amendment**, which decision 011 already
-decided; tasks T1201 is the amendment and comes before any code.*
+*Before Phase 0 and after Phase 1 design. Result: **passes since amendment 2.13.0** (T1201, 2026-12-08),
+which decision 011 had decided.*
 
 | Principle | Effect |
 |---|---|
@@ -48,10 +50,10 @@ decided; tasks T1201 is the amendment and comes before any code.*
 | II. Checkable by construction | unaffected: verdicts are decided exactly as before; events copy them |
 | III. An outage is never a verdict | strengthened in shape: a broker outage delays delivery only, never a decision; the cache failing falls through to the database |
 | IV. Speak only when spoken to | unchanged: the repost consumer runs the existing step with its reservation and caps; more consumers never mean more posts |
-| V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache needs the amendment's V clarification**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
+| V. IDs, not text | events, messages, cache keys, statistics and the bot's memory tables hold ids, states and enums only; cached pages are the public page HTML, which already carries no post text. **The evidence cache rests on V's clarification (2.13.0)**: it keeps other sites' pages (never X) for 10 minutes, in memory only, never on disk (owner decision 2026-12-07). The X token is a secret: stored encrypted (FR-1225) |
 | VI. Platform policy | unchanged: no new kind of post |
-| VII. Boring by design | **needs the amendment**: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table; the repost consumers (1–3 copies) post from processes other than the bot, which VII's "one TypeScript process" forbids; the Python worker now takes a claim-row lock, so a stalled worker could hold up the TypeScript side unless the lock is bounded |
-| Operational constraint "exactly one instance runs" | **needs the amendment**: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
+| VII. Boring by design | **amended in 2.13.0**; before it: Kafka and the cluster are not named in VII (only Redis, RabbitMQ, WebSocket); runtimes would integrate through the event log as well as a table; the repost consumers (1–3 copies) post from processes other than the bot, which VII's "one TypeScript process" forbids; the Python worker now takes a claim-row lock, so a stalled worker could hold up the TypeScript side unless the lock is bounded |
+| Operational constraint "exactly one instance runs" | **amended in 2.13.0** to one bot, one publisher, one settlement worker per market: page replicas run without jobs (`ENABLE_JOBS=false`); the bot stays exactly one |
 
 **The amendment (T1201, MINOR, owner approval)**: VII allows Kafka and a Kubernetes cluster on the same terms as
 Redis, RabbitMQ and WebSocket (a real job, its own spec, decision 003's rules); the event log is a permitted
@@ -126,26 +128,36 @@ per change), nobody publishes them until production moves, and the publisher the
 ### Queue consumer (`src/content/repost-consumer.ts`)
 
 Prefetch 1. Per message: ledger check first (finished → ack, nothing counted); raise `task_attempts.attempts`
-(its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP or sent with an uncertain result → final `skipped`; a
-reply not posted yet → wait through the delays, then final `skipped`; run `runVerdictRepost`; record the ledger
-row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
-(contracts/events.md).
+(its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP → final `skipped`; a reply not posted yet, or marked with no post id
+(in flight or uncertain) → wait through the delays, then final `skipped`; run `runVerdictRepost`, once (a failed
+repost → final `skipped`); record the ledger row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
+(contracts/events.md). A skipped task's reason is kept in `task_attempts.last_error` as `skipped: <reason>`. The queue
+names are a `Topology` argument: production uses deploy/rabbitmq/definitions.json, and the tests declare their own
+copy under a fresh prefix with 300 ms delays (the "test-only setting" of T1220). On SIGTERM it cancels the consumer
+and waits for the task in hand before the database closes; a lost connection exits non-zero for a restart. The
+publisher's sinks connect on first use and again after a failure, so a broker down at start or restarting is a
+backed-off pass, never a crash of the other broker's loop.
 
 ### Cache and limits (`src/cache/`)
 
-- `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op.
+- `redis.ts`: one client from `REDIS_URL`; absent → every helper is a no-op. Down or slower than 250 ms → a miss,
+  logged once a minute; offline commands fail at once rather than queue. It reconnects every 5 s on an unref'd
+  timer, so a command-line run still ends with the cache down.
 - `page-cache.ts`: get/set with 30 s TTL around the claim renderer (key `page:claim:<slug>:<row_version>`, the
   column a trigger raises on every write to the claim row) and the author renderer (`page:author:<id>`) in
   `src/web/server.ts`.
 - `rate-limit.ts`: Fastify `onRequest` hook, fixed window per address (`RATE_LIMIT_PER_MINUTE`, default 120), in
   Redis when it is up, otherwise in the process's memory (production has no Redis); `trustProxy` set to
-  `TRUSTED_PROXIES` only.
-- Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts.
+  `TRUSTED_PROXIES` only, loopback by default (on the droplet the app listens on 127.0.0.1, so every socket is
+  Caddy's; without it every visitor would share one address and one limit).
+- Evidence: `src/resolve/fetch.ts` checks the cache by URL hash, 10 minutes, never for X hosts. A copy read before
+  the resolver's run started is read again (the second read before money moves must re-read); one Redis client per
+  process (`sharedCache`), shared by the web server and every `buildDeps`.
 
 ### Database client (`src/db/client.ts`)
 
-`DATABASE_POOLER=session|transaction` (default session). Transaction: the options proved by the PgBouncer test
-(R5). A session advisory lock on a transaction-pooled connection would be held by a server connection other
+`DATABASE_POOLER=session|transaction` (default session). Transaction: the same client options, proved by the
+PgBouncer test (R5): pipelining needs no limit. A session advisory lock on a transaction-pooled connection would be held by a server connection other
 clients reuse, so every session lock (`src/jobs/lock.ts`, the publisher's, the X token refresh's) refuses to run
 when `DATABASE_POOLER=transaction`, and config refuses that setting with `ENABLE_JOBS=true`. The chart sets
 `DATABASE_POOLER` on every workload explicitly: `transaction` for `web` only.
@@ -153,11 +165,12 @@ when `DATABASE_POOLER=transaction`, and config refuses that setting with `ENABLE
 ### The bot's memory (`src/ingest/state.ts`, `src/x/oauth.ts`)
 
 The two `.state/` files become the tables of data-model.md (`0034_bot_state.sql`). `readIngestState` and
-`writeIngestState` keep their signatures and read and write the tables in one transaction where they read and
-write the file today. `loadToken`/`saveToken` read and write the `x_token` row, sealed with AES-256-GCM
+`writeIngestState` take the database as their first argument and read and write the tables in one transaction
+where they read and write the file today, then rewrite the file as the rollback mirror. `loadToken`/`saveToken` read and write the `x_token` row, sealed with AES-256-GCM
 (`node:crypto`) under `X_TOKEN_KEY`; the refresh runs under the existing advisory lock with the row locked.
 `src/cli/state-import.ts` imports the files once. On the droplet: deploy, import, restart; the files stay as a
-backup. A root-run command can no longer take the token file away from the bot.
+backup. Until the import, a bot that finds a file but no row answers nothing and says so, rather than start
+empty. The bot no longer reads the token file, so a root-run command can no longer take its login away.
 
 ### Export (`src/web/export.ts`)
 
@@ -165,17 +178,29 @@ backup. A root-run command can no longer take the token file away from the bot.
 reply, which honours `drain`. The request's `close` aborts the pipeline, which closes the cursor and ends the
 transaction; a 10-minute timer does the same. A per-process counter allows `EXPORT_MAX_CONCURRENT` exports
 (default 1), answering `429` beyond it; the export's pool is its own, one connection, so pages and jobs never
-wait for it.
+wait for it. As built: a `PassThrough` sits between the cursor and the reply; the abort ends the wait for `drain`,
+which rolls the transaction back. SC-1207 counts the heap and the buffers outside it (`external`). While a write waits
+on the client the socket's idle timeout (30 s) is armed, and from the last fetch until the reply ends; Node counts
+any byte the socket takes as progress, and a wait on the database never counts. Fastify's `preClose` aborts every
+download and destroys its response (new requests get `503` by then); the pool's connection closes 20 s after the
+last export. A download holds its slot until its response closes.
 
 ### Metrics
 
 Every process that serves metrics does so on its own listener, `METRICS_PORT`, never on the public port and never
-under `/status`. Unset → no listener: the droplet sets none, so production exposes nothing new (SC-1209).
+under `/status`. Unset → no listener: the droplet sets none, so production exposes nothing new (SC-1209). Node
+CLIs open it only when they are long-running workers (the publisher, the invalidator, the repost consumer), so a
+one-off CLI run inside a pod never collides with the worker's port. Names carry the `vaticeno_` prefix; routes are
+labelled by their pattern, never the raw URL. The chart's `metricsPort` is null in `values-prod.yaml`.
 
 ### Status page live push (`status/live.py`)
 
-A background thread consumes `claim-events` (group `status-live`, from latest), sets an asyncio event; a
-broadcaster sends `/status.json`'s snapshot to every signed-in socket, at most once a second.
+A background thread consumes `claim-events` (a group of its own per process, `status-live-<random>`, from the
+latest offset, committing nothing; joined on shutdown so it leaves the group at once), sets an asyncio event; a
+broadcaster tells every signed-in socket "changed", at most once a second, and every 30 s without an event. Without
+`KAFKA_BROKERS` only the 30 s refresh runs. The page keeps one server-side template: its script re-reads the page on
+each "changed" and swaps it in, so the socket carries no snapshot. Sign-out from a sibling site's form
+(`Sec-Fetch-Site: same-site`) ends no session.
 
 ### Statistics (`stats/`, new Python package)
 
@@ -184,6 +209,15 @@ to the end, then the log from 30 days back, the ledger absorbing the overlap), `
 Grafana). Tables are created by the version's migration. A new group starts at the earliest offset; claims older
 than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily counts use
 `coalesce(occurred_at, observed_at)`.
+
+As built (T1247–T1249): `consumer.py` holds the Python half of the shared reader step (`src/events/reader.ts`): the
+envelope check, the ledger row in the effect's transaction under a per-claim advisory lock, and the gap filled from
+`events`. Offsets are committed after the effect; a database failure seeks back to the same message after a pause,
+never skipping it. `rebuild.py` refuses a version whose tables are missing, reads `events` in `(claim_id, seq)`
+pages, then the log from its earliest offset to the end it had at the start, committing to the version's group, so
+the reader set to that version carries on from there; a rerun resumes through the ledger. The chart's `statistics`
+Deployment (`statistics.version`, `DATABASE_URL_STATS`) scales on its group's lag, 1–6; a rebuild is the Job
+`stats-rebuild-vN` (`statistics.rebuild`), since KEDA's scale-in would kill one run by exec in a reader.
 
 ### Images, chart, cluster
 
@@ -194,12 +228,18 @@ than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily cou
 - Install order on an empty cluster (R4, R10): `up.sh` creates the Secrets from a local, uncommitted values file;
   installs `keda` and `kube-prometheus-stack` as upstream releases (their CRDs must exist first); then
   `deploy/helm/vaticeno-infra/` (`kafka` + `kafka-topic` Job, `rabbitmq` + definitions ConfigMap, `redis`; local
-  only: `postgres`, `pgbouncer`, `anvil` + escrow deploy Job, `stub`), waiting until ready; then
+  only: `postgres`, `pgbouncer`, `anvil` + escrow deploy Job), waiting until ready; then
   `deploy/helm/vaticeno/`: migration hook Job, `web`, `bot` (Recreate), `status`, `settle` (one per market,
-  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, HPA, KEDA
-  ScaledObjects, ServiceMonitors, Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`,
-  `values-local.yaml`, `values-prod.yaml`.
-- `deploy/k3d/up.sh`, `down.sh`.
+  Recreate), `publisher`, `invalidator`, `repost-consumer`, `statistics`, content CronJobs, the `stub` (local
+  only, in the Python image), HPA, KEDA ScaledObjects, PodMonitors (pods, not Services: most workers have no
+  Service), Grafana dashboard ConfigMap, Ingress. Each chart has `values.yaml`, `values-local.yaml`,
+  `values-prod.yaml`; `monitoring.enabled` and `scaling.enabled` switch the operator-dependent objects, off in prod.
+- Pool size: `DATABASE_POOL_MAX` (default 5), measured in `capacity.md`: pages are bound by CPU per Node process,
+  not by the pool. Web pods sleep 10 s in `preStop` so a scale-in leaves the ingress before the server closes.
+- `deploy/k3d/up.sh`, `down.sh`. `up.sh` writes `deploy/k3d/local.env` (ignored by git) on its first run, builds
+  the escrow's bytecode with forge into a ConfigMap, and seeds claims with `npm run seed:claims`. Pods listen on
+  `LISTEN_HOST=0.0.0.0` (the droplet keeps the 127.0.0.1 default); the web pods trust the pod network (traefik).
+  The escrow on anvil sits at the addresses anvil's account 0 gives its first two deployments, so values name them.
 
 ### Load (`load/`)
 
@@ -234,10 +274,11 @@ src/web/           export.ts, metrics.ts; server.ts (cache, limit, routes)
 src/db/            client.ts (pooler mode), schema.ts (events tables)
 src/lifecycle/, src/resolve/   recordEvent calls
 src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, events-backfill.ts, state-import.ts,
-                   load-events.ts, seeds.ts
+                   load-events.ts, local-seed.ts, seeds.ts (`judge`)
 src/ingest/, src/x/  state.ts, oauth.ts (the bot's memory in Postgres)
 src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
-                   X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY
+                   X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY,
+                   DATABASE_POOL_MAX
 drizzle/           0033_events.sql, 0034_bot_state.sql
 settle/            events.py, lock.py, worker.py
 status/            live.py, app.py, templates
@@ -247,7 +288,7 @@ deploy/docker/     node.Dockerfile, python.Dockerfile
 deploy/helm/vaticeno/, deploy/helm/vaticeno-infra/
 deploy/k3d/        up.sh, down.sh
 .github/workflows/ images.yml, test.yml
-eslint.config.js, compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
+compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
 ```
 
 ## Delivery order

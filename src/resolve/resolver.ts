@@ -20,6 +20,7 @@ import {
 } from '../llm/client.js';
 import { arbitrate } from '../llm/judges.js';
 import { CLAIM_BUDGET_USD } from '../llm/prices.js';
+import { recordEvent } from '../events/record.js';
 import { log } from '../log.js';
 import { alert, captureError } from '../observe.js';
 import { decideResolution, type Decision } from './decide.js';
@@ -550,6 +551,19 @@ async function finalize(
         nextCheckAt: null,
       })
       .where(eq(claims.id, claim.id));
+    await recordEvent(
+      tx,
+      claim.id,
+      'claim.judged',
+      {
+        slug: claim.slug,
+        authorXUserId: claim.authorXUserId,
+        outcome: row.outcome!,
+        decidedBy: row.decidedBy!,
+        ...(row.voidReason ? { voidReason: row.voidReason } : {}),
+      },
+      row.decidedAt ?? new Date(),
+    );
     if (row.outcome === 'hit' || row.outcome === 'miss')
       await recordSourceStanding(
         tx,

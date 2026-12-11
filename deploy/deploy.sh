@@ -26,8 +26,12 @@ rsync -az --delete --delete-excluded \
 DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ssh "$HOST" "cd /opt/vaticeno && printf '{\"commit\":\"%s\",\"deployed_at\":\"%s\",\"node\":\"%s\",\"version\":\"%s\"}\n' \
   '$COMMIT' '$DEPLOYED_AT' \"\$(node --version)\" '$VERSION' > .build-info.json"
-ssh "$HOST" 'cd /opt/vaticeno && chown -R vaticeno:vaticeno . && sudo -u vaticeno npm ci --no-audit --no-fund \
-  && cp deploy/vaticeno.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart vaticeno'
+ssh "$HOST" 'cd /opt/vaticeno && chown -R vaticeno:vaticeno . && sudo -u vaticeno npm ci --no-audit --no-fund'
+# Old claims get their events before new code adds any, so history comes first (spec 012 data-model). Stops the
+# deploy while 0033 is not applied; a rerun writes nothing.
+ssh "$HOST" 'cd /opt/vaticeno && sudo -u vaticeno node --env-file=.env --import tsx src/cli/events-backfill.ts'
+ssh "$HOST" 'cd /opt/vaticeno && cp deploy/vaticeno.service /etc/systemd/system/ && systemctl daemon-reload \
+  && systemctl restart vaticeno'
 # The own feed runs from systemd timers, not from the bot (owner, 2026-11-09): copied and enabled on every deploy.
 ssh "$HOST" 'cd /opt/vaticeno && cp deploy/vaticeno-content@.service deploy/vaticeno-content-*.timer /etc/systemd/system/ \
   && systemctl daemon-reload && systemctl enable --now vaticeno-content-{pool,original,record,event,race,verdict}.timer'

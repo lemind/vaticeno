@@ -1,0 +1,89 @@
+# Scaling (spec 012 T1240): pages on CPU, the repost consumer on queue depth, readers on consumer lag.
+{{- if .Values.web.autoscale }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 1
+  maxReplicas: {{ .Values.web.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+{{- end }}
+{{- if .Values.scaling.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: vaticeno-secrets
+      key: RABBITMQ_URL
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: repost-consumer
+spec:
+  scaleTargetRef:
+    name: repost-consumer
+  minReplicaCount: 1
+  maxReplicaCount: {{ .Values.scaling.repostConsumer.max }}
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: feed.post
+        mode: QueueLength
+        value: {{ .Values.scaling.repostConsumer.queueLength | quote }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: invalidator
+spec:
+  scaleTargetRef:
+    name: invalidator
+  minReplicaCount: 1
+  maxReplicaCount: {{ .Values.scaling.invalidator.max }} # the topic's partitions: one reader each at most
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.{{ .Release.Namespace }}.svc:9092 # KEDA resolves from its own namespace
+        consumerGroup: page-cache:v1
+        topic: claim-events
+        lagThreshold: {{ .Values.scaling.invalidator.lagThreshold | quote }}
+{{- if .Values.statistics.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: statistics
+spec:
+  scaleTargetRef:
+    name: statistics
+  minReplicaCount: 1
+  maxReplicaCount: {{ .Values.scaling.statistics.max }} # the topic's partitions: one reader each at most
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.{{ .Release.Namespace }}.svc:9092
+        consumerGroup: statistics:v{{ .Values.statistics.version }}
+        topic: claim-events
+        offsetResetPolicy: earliest # as the reader: a new version with no offsets has the whole log to read
+        lagThreshold: {{ .Values.scaling.statistics.lagThreshold | quote }}
+{{- end }}
+{{- end }}

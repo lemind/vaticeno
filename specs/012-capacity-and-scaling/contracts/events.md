@@ -22,17 +22,17 @@ retyped or removed; a reader ignores fields it does not know. A breaking change 
 keep understanding every older one. A reader rejects an envelope that fails its Zod (Node) or
 pydantic-free dataclass check (Python), never by guessing: it logs `events.envelope_rejected` with the event id,
 records the event in its ledger with outcome `rejected` (so the claim's later events are not held behind a gap),
-and counts it on its `events_rejected_total` metric. The event stays in Postgres; a fixed reader version can be
+and counts it on `vaticeno_events_rejected_total{reader}`. The event stays in Postgres; a fixed reader version can be
 rebuilt over it.
 
 ## `facts` per type
 
 | Type | Facts |
 |---|---|
-| `claim.recorded` | `slug`, `authorXUserId`, `deadlineAt`, `sourceKind` |
+| `claim.recorded` | `slug`, `authorXUserId`, `deadlineAt` (null when none), `sourceKind` (the claim's resolution method, `price_feed`/`model`; null when none) |
 | `claim.locked` | `slug`, `lockedAt` |
 | `claim.judged` | `slug`, `authorXUserId`, `outcome` (`hit`/`miss`/`void`), `decidedBy`, `voidReason?` |
-| `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3) |
+| `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3; null only on a backfilled correction older than 0032) |
 | `stake.*` | `network`, `contract`, `stakeId`, `state`, `outcome?`, `settledAt?`, `observedBlock`, `derived` (true when inferred from a later state) |
 
 Ids and enums only: no post text, no reason prose, no handles (a handle is a display cache, INIT_SPEC §3). Any
@@ -46,7 +46,7 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
 - Producer: idempotent, `acks=all`. Delivered = the delivery report succeeded → `event_deliveries (id, 'kafka',
   'delivered')`. The publisher is a singleton (Recreate, plus a session advisory lock per broker), so one claim's
   events reach the topic in sequence order.
-- Consumer groups: `status-live` (starts at latest, no ledger: it only triggers a snapshot), `statistics:v<N>`
+- Consumer groups: `status-live-<random>`, one per process (starts at latest, commits nothing, no ledger: it only wakes the page; a shared group would split the partitions between processes), `statistics:v<N>`
   and `page-cache:v<N>` (a new group starts at the earliest offset, `auto.offset.reset=earliest`). A partition
   change is a new topic `claim-events.v2` filled by replay.
 
@@ -60,7 +60,7 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
 | `feed.post.delay.1`…`.4` | quorum queues, `vaticeno.retry` keys `delay.1`…`delay.4` | `x-message-ttl` 30 s, 2 min, 10 min, 30 min; `x-dead-letter-exchange: vaticeno.tasks`, `x-dead-letter-routing-key: feed.post`, `x-dead-letter-strategy: at-least-once`, `x-overflow: reject-publish` |
 | `feed.post.dead` | quorum queue, `vaticeno.tasks` key `feed.post.dead` | `x-delivery-limit: -1` (unlimited, replacing RabbitMQ 4's default of 20: it is read by hand, and a message read and requeued is never dropped) |
 
-- Published by the publisher only for a `claim.judged` event whose author is on the owner's list
+- Published by the publisher only for a live (not `backfilled`) `claim.judged` event whose author is on the owner's list
   (`FEED_SHOW_AUTHOR_IDS`, decision 011), with `message-id` = the event id (the task's stable id). Every other
   event, an unlisted author's verdict included, gets `event_deliveries (id, 'rabbitmq', 'not_applicable')`: the
   queue carries tasks, not the history. The task is a trigger: the consumer runs the existing verdict-repost step
@@ -68,15 +68,17 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
   first, one a day, spec 005 FR-014b), its reservation and its caps.
 - **What each result does**:
   - posted, cap reached, nothing new, not listed, corrected: final, recorded and acked.
-  - a reply withheld by STOP (`verdict_withheld`), or one marked sent with no post id (an uncertain send, never
-    retried, INIT_SPEC §6.7): final `skipped`.
-  - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld): **waiting**, retried through the
-    delays; still waiting after the last one → final `skipped: reply not posted`, never a dead letter (the daily
+  - a reply withheld by STOP (`verdict_withheld`): final `skipped`.
+  - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld), or marked with no post id (being
+    sent right now, or an uncertain send, INIT_SPEC §6.7): **waiting**, retried through the delays; still so after
+    the last one → final `skipped: reply not posted` or `skipped: reply uncertain`, never a dead letter (the daily
     verdict run picks the claim up later).
-  - an error (X refuses or fails, the database fails, a crash): retried through the delays; after the fifth
-    attempt, a dead letter.
+  - the repost failed at X: one try, as the daily run: final `skipped: repost failed`. X may have seen the post,
+    and a retry would take the next verdict.
+  - an error (the database fails, a crash): retried through the delays; after the fifth attempt, a dead letter.
 - Published persistent, `mandatory`, on a confirm channel. Delivered = confirmed → `event_deliveries (id,
-  'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, retried next pass, logged.
+  'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, the pass fails and the publisher backs off,
+  logged; the rest of the batch is marked.
 - **One delay queue per attempt** (research R12): a quorum queue expires messages from its head, so mixed delays in
   one queue would hold a 30-second retry behind a 30-minute one.
 - **Order on receipt**: first the ledger: a task already finished (its `repost:v1` row exists) is acked at once,

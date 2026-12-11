@@ -63,7 +63,10 @@ sends months after the hold is still observed. A stake with an end state is neve
 **Bounded and fair**: the watch list is a table, `stake_watch` (`network`, `contract`, `stake_id` primary key;
 `claim_id`; `last_read_at timestamptz`, null until first read; `done_at timestamptz`, set at the end state). Each
 pass reads at most `EVENTS_STAKES_PER_PASS` (default 200) unfinished stakes, never-read first, then the longest
-unread, and stamps `last_read_at`. Progress survives restarts, every stake is read again within
+unread, and stamps `last_read_at`. New stakes are found by reading each claim's `stakesOf` at the same finalized
+block until that block is an hour past the claim's deadline (no stake can be opened after it); then
+`settlement_outbox.stakes_listed_at` is set and the claim's list is never read again. So a stake that existed
+before 0033 is found once too. Progress survives restarts, every stake is read again within
 ⌈unfinished ÷ 200⌉ passes, and none starves however long the list grows. `settle_rw` gets `SELECT, INSERT,
 UPDATE` on it with its RLS policies.
 
@@ -80,7 +83,7 @@ UPDATE` on it with its RLS policies.
 **Reading at the finalized block.** EVM: the finalized block's number is read once per pass, and every stake is
 read with `block_identifier` = that number, so all reads describe one block. Base and Arbitrum finalize about
 15–40 minutes behind the head, older than many non-archive nodes keep state for: whether the public endpoints
-(`mainnet.base.org`, `arb1.arbitrum.io/rpc`) serve it is UNRECONCILED until T1211g measures it. A node that cannot
+(`mainnet.base.org`, `arb1.arbitrum.io/rpc`) serve it was measured on 2026-12-08: they do (research R13). A node that cannot
 ("missing trie node", "historical state unavailable") ends the step for the pass with one log line
 (`events.state_unavailable`); events are delayed, never written from an unfinalized block. Tron: the stake is read
 through the solidity node (`walletsolidity/triggerconstantcontract`), and the solidified block is fetched after
@@ -143,7 +146,7 @@ Exact transactions need the contract's logs, not built (decision 011).
 | `task_id` | `uuid primary key` | the task's stable id: the event id that created it |
 | `queue` | `text not null` | CHECK in `feed.post` |
 | `attempts` | `smallint not null default 0` | raised by one, in its own transaction, each time a consumer receives the task unfinished (its ledger row absent) and before any work, so a crash counts too; a finished task's redelivery is acked without counting |
-| `last_error` | `text` | an error tag, never post text |
+| `last_error` | `text` | an error tag, never post text; for a task that ended skipped, `skipped: <reason>` (withheld by STOP, reply uncertain, reply not posted, repost failed) |
 | `dead_at` | `timestamptz` | set (only if null) when the task is dead-lettered; a dead letter is a row with `dead_at` set |
 
 The attempt count lives here, not in the broker: RabbitMQ 4 no longer updates `x-death` on a message a client
@@ -160,10 +163,13 @@ The status page's dead-letter count is `count(*) where dead_at is not null`; Pyt
 
 Version 2 creates `stats_v2_*` beside them; readers switch by setting; `v1` is dropped in a later release (R10).
 
-**History older than the log**: claims recorded before 0033 have no events. `npm run events:backfill`, run once
-after the migration, writes for each such claim the events its rows already show (`claim.recorded`, then
+**History older than the log**: claims recorded before 0033 have no events. `npm run events:backfill`, run by
+every deploy after the migration and before any new process starts (`deploy/deploy.sh`; the chart's migration
+hook Job), writes for each such claim the events its rows already show (`claim.recorded`, then
 `claim.locked`, `claim.judged` and each `claim.corrected`, in that order, at their original times) with
-`facts.backfilled = true`. A claim with `event_seq > 0` is skipped, so a rerun changes nothing. Stakes need no
+`facts.backfilled = true`. A claim with `event_seq > 0` is skipped, so a rerun changes nothing. It runs before the new code because a live
+event written first would take the claim's first sequence numbers: the backfill would then skip the claim, or,
+widened, put its verdict after a correction, and readers apply events in sequence order. Stakes need no
 backfill: the worker observes every known stake. Without it, author records would miss every older verdict, and
 a correction of one would take away a count that was never added.
 
@@ -183,31 +189,58 @@ the same order of steps, so behaviour does not change.
 
 | Table | Columns | Replaces |
 |---|---|---|
-| `ingest_state` | `id smallint primary key` (CHECK `id = 1`), `mentions_since_id text`, `last_successful_poll_at timestamptz` | the cursor fields |
-| `processed_mentions` | `tweet_id text primary key`, `author_x_user_id text not null`, `state text not null` (CHECK in `replied`, `failing`, `waiting_quote`), `attempts smallint not null default 0`, `next_at timestamptz`, `conversation_id text`, `quote_topic text` (the quote topic the bot derived, as the file keeps it; never post text), `replied_at timestamptz` | `replied_tweet_ids`, `failing`, `pending_quotes`; `reply_log` becomes `count(*) where state = 'replied' and replied_at > now() - 24 h` per author |
+| `ingest_state` | `id smallint primary key` (CHECK `id = 1`), `mentions_since_id text`, `last_successful_poll_at timestamptz`, `failing_tweet_id text`, `failing_attempts smallint`, `failing_next_at timestamptz` (CHECK: the failing fields are all set or all null, `next_at` may be null as in old files), `updated_at timestamptz` | the cursor fields and `failing` |
+| `replied_mentions` | `tweet_id text primary key`, `pos bigint identity` (insertion order), `replied_at timestamptz default now()` | `replied_tweet_ids`; only ever added to, the last 1,000 read back as the file kept them |
+| `reply_log` | `id bigint identity primary key`, `author_x_user_id text not null`, `at timestamptz not null` | `reply_log` (the sent replies of the last 24 hours, for the caps) |
 | `mention_stops` | `author_x_user_id text primary key`, `conversation_id text not null`, `stopped_at timestamptz not null default now()` | `stopped_in` |
-| `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null`, `auth_tag bytea not null`, `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
+| `pending_quotes` | `tweet_id text primary key`, `pos bigint identity` (insertion order, read back in it), `author_x_user_id text not null`, `attempts smallint not null` (CHECK ≥ 0), `next_at timestamptz not null`, `quote_topic text` (the topic the bot derived; never post text), `conversation_id text` | `pending_quotes` |
+| `x_token` | `id smallint primary key` (CHECK `id = 1`), `ciphertext bytea not null`, `iv bytea not null` (12 bytes), `auth_tag bytea not null` (16 bytes), `key_id smallint not null`, `expires_at timestamptz not null`, `updated_at timestamptz not null default now()` | `x-oauth.json` |
+
+The first draft folded the replied ids, the reply log, the failing mention and the waiting quotes into one
+`processed_mentions` table. The file does not hold what that needs (a replied id has no author, a reply-log entry
+no post id, the failing mention no author), so neither the import nor `writeIngestState` with its old signature
+could fill it. Each field therefore keeps a table of its own (decided while building T1211b, 2026-12-08).
 
 - **The token is encrypted** with AES-256-GCM from `node:crypto` (no new dependency). The key is `X_TOKEN_KEY`
   (32 bytes, base64), in the environment only, never in the database or the images; `key_id` names which key
   sealed the row, so a key can be rotated. The database alone never yields a usable token. `expires_at` stays in
   clear, so knowing when to refresh needs no decryption.
 - **One refresh at a time, for every process on every machine**: under the existing advisory refresh lock (ADR
-  014), in one transaction, `select … for update`, decrypt, ask X, encrypt the new pair, update. A process that
-  waited reads the row again and uses the token the other one got, as it re-reads the file today.
-- **Import once**: `npm run state:import` reads both files into empty tables and refuses when the tables already
-  hold data (`--replace` overwrites them, for going forward after a rollback); after it the new code never reads
-  the files.
+  014), taken by default for every caller: read the row again, decrypt, ask X (30-second timeout), encrypt the new
+  pair, write the row. No transaction is open while X is asked. A process that waited uses the token the other one
+  got. X has spent the old refresh token by then, so the row write is tried three times; if it still fails, the
+  mirror file keeps the new pair, an `x_token.save_failed` alert goes out and posting stops until
+  `state:import -- --replace` (2026-12-09 review).
+- **Import once**: `npm run state:import` reads each file into its own tables when they are empty and keeps a
+  memory already there (`--replace` overwrites it, for going forward after a rollback); a missing file changes
+  nothing, even with `--replace`. After it the new code reads the files only to compare them with the tables.
+  Until the import, a bot that finds a file but no row refuses to start its poll ("run `npm run state:import`")
+  rather than starting empty, which would answer every mention again; with no file either, it starts empty (a
+  fresh install, a pod). A file newer than the tables (a later `last_successful_poll_at`, a later token expiry)
+  means an older release ran after a rollback: the bot refuses the same way, naming `--replace`. Once the tables
+  hold the memory, an unreadable file only alerts.
+- **The mirror is a backup, never a gate**: it is written after the commit, and a failed write raises
+  `state.mirror_failed` / `x_token.mirror_failed` and carries on, so a full disk never loses a reply.
 - **Rollback stays safe: the files are kept current.** The tables are the source of truth, but while a rollback to
   a file-reading release is possible, every write of the memory also rewrites the two files, as today (atomic
   rename; the token file decrypted, mode 0600). A rollback therefore needs no step: the older bot finds files as
   current as the tables, answers nothing twice and keeps every STOP. A guard in the new release could not help,
   because a rollback runs the older release's code. The mirror is removed by a later release, once the owner
   closes the rollback window. Going forward again after a rollback: `npm run state:import -- --replace` (the
-  files are then the newer copy). In the cluster the mirror writes to the pod's own disk and is never read.
+  files are then the newer copy). In the cluster the mirror writes to the pod's own disk and is only compared with the tables.
 - **Grants**: none beyond the Node processes' owner connection; RLS on with no policies, so `status_ro`,
   `settle_rw` and `stats_rw` read nothing here.
 - Ids, states and times only: no post text (constitution V).
+
+## `published_verdicts` (existing view, ADR 013): two columns appended (`drizzle/0035_final_decision.sql`)
+
+| Column | From | Meaning |
+|---|---|---|
+| `final_decided_by` | `coalesce(corrections.decided_by, resolutions.decided_by)` | who decided the published outcome |
+| `final_decided_at` | `coalesce(corrections.created_at, resolutions.decided_at)` | when it was decided |
+
+Read by the verdict history download and the settlement confirmation (a person's decision or correction is
+already the second look), so neither works it out from `corrected_by` itself.
 
 ## Load results
 

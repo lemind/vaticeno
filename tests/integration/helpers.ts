@@ -8,6 +8,7 @@ import type { ClaimStatus } from '../../src/lifecycle/transitions.js';
 import { randomSlug } from '../../src/contract/slug.js';
 
 export type TestDb = {
+  url: string;
   db: Db;
   sql: Sql;
   locks: Sql;
@@ -21,14 +22,18 @@ export async function setupTestDb(): Promise<TestDb> {
     throw new Error(
       'DATABASE_URL is required for integration tests (docker compose up -d)',
     );
-  const { db, sql, locks, close } = await createScratchDb(adminUrl, 'vaticeno_test');
+  const { url, db, sql, locks, close } = await createScratchDb(
+    adminUrl,
+    'vaticeno_test',
+  );
   return {
+    url,
     db,
     sql,
     locks,
     // TRUNCATE does not fire the row-level insert-only triggers.
     truncateAll: async () => {
-      await sql`truncate stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources, cost_events, recheck_findings, wager_replies, verifier_shadow, outcome_confirmations, settlement_outbox, corrections, resolutions, evidences, positions, claims`;
+      await sql`truncate x_token, pending_quotes, mention_stops, reply_log, replied_mentions, ingest_state, stake_watch, stats_v1_daily, stats_v1_author, task_attempts, processed_events, event_pending, event_deliveries, events, stake_alerts, stake_voids, feed_posts, feed_queue, opt_outs, sources, cost_events, recheck_findings, wager_replies, verifier_shadow, outcome_confirmations, settlement_outbox, corrections, resolutions, evidences, positions, claims`;
     },
     close,
   };

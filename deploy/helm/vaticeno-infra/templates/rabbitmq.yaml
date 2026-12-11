@@ -1,0 +1,89 @@
+# The task queue (contracts/events.md, "Task queue"): the topology and its user imported at boot from
+# deploy/rabbitmq, as compose loads them. Local user only: a production cluster brings its own users file.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq
+data:
+  definitions.json: {{ .Files.Get "rabbitmq/definitions.json" | quote }}
+  users.json: {{ .Files.Get "rabbitmq/local/users.json" | quote }}
+  rabbitmq.conf: {{ .Files.Get "rabbitmq/local/rabbitmq.conf" | quote }}
+  enabled_plugins: {{ .Files.Get "rabbitmq/enabled_plugins" | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+spec:
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+    - name: management
+      port: 15672
+    - name: metrics
+      port: 15692
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+      annotations:
+        # A changed topology or user restarts the broker, which imports definitions only at boot.
+        checksum/definitions: {{ print (.Files.Get "rabbitmq/definitions.json") (.Files.Get "rabbitmq/local/users.json") | sha256sum | trunc 12 }}
+    spec:
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image }}
+          ports:
+            - containerPort: 5672
+            - containerPort: 15672
+            - name: metrics
+              containerPort: 15692
+          readinessProbe:
+            exec:
+              command: [rabbitmq-diagnostics, -q, check_running]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            limits:
+              memory: {{ .Values.rabbitmq.memory }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/20-definitions.conf
+              subPath: rabbitmq.conf
+            - name: config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+            # File by file: a whole ConfigMap mount adds ..data directories, which the definitions import refuses.
+            - name: config
+              mountPath: /etc/rabbitmq/definitions/definitions.json
+              subPath: definitions.json
+            - name: config
+              mountPath: /etc/rabbitmq/definitions/users.json
+              subPath: users.json
+            - name: data
+              mountPath: /var/lib/rabbitmq
+      volumes:
+        - name: config
+          configMap:
+            name: rabbitmq
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

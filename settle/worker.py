@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import stat
-import time
-from dataclasses import dataclass, field
+import threading
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
 import psycopg
 from eth_account import Account
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
 from psycopg.rows import dict_row
 from tronpy import Tron
 from tronpy import exceptions as tron_errors
@@ -31,7 +33,9 @@ from web3.exceptions import Web3Exception
 
 from settle.alerts import Alerts
 from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, Stake, claim_hash, correction_ref, evidence_ref
+from settle.events import observe_stakes
 from settle.health import record_health
+from settle.lock import ensure_held, hold_lock
 from settle.tron import TRON_CHAIN_IDS, TRX_USD, TronEscrow
 
 POLL_SECONDS = 60
@@ -39,9 +43,15 @@ POLL_SECONDS = 60
 CHAIN_ERRORS = (ChainMismatch, Web3Exception, RuntimeError, OSError, ValueError, httpx2.HTTPError,
                 tron_errors.ApiError, tron_errors.TransactionError, tron_errors.TvmError,
                 tron_errors.ValidationError, tron_errors.UnknownError, tron_errors.BugInJavaTron)
-CONNECT_TIMEOUT_SECONDS = 5
 
 log = logging.getLogger("vaticeno.settle")
+
+# Served only when METRICS_PORT is set (the cluster); the droplet has none (contracts/http-and-cli.md).
+PASSES = Counter("vaticeno_settle_passes_total", "Settlement passes by result", ["network", "result"])
+PASS_SECONDS = Histogram("vaticeno_settle_pass_seconds", "Time of one settlement pass", ["network"],
+                         buckets=(0.1, 0.5, 1, 5, 15, 60, 300))
+ACTIONS = Counter("vaticeno_settle_actions_total", "What the passes did", ["network", "action"])
+LAST_OK = Gauge("vaticeno_settle_last_ok_timestamp_seconds", "When the last pass that succeeded ended", ["network"])
 
 
 @dataclass
@@ -54,6 +64,7 @@ class Run:
     retrying: int = 0
     finished: int = 0
     voided: int = 0
+    events: int = 0
     tx_references: list[str] = field(default_factory=list)
 
 
@@ -75,6 +86,11 @@ def run_once(conn: psycopg.Connection, escrow: Escrow, now: datetime, sign: bool
         log.exception("settle.void_step_failed network=%s", escrow.network)
         if alerts:
             alerts.raise_once("void_step_failed", escrow.network, repr(error))
+    # Chain events only record (spec 012): any failure in them leaves payouts, refunds and expiries untouched.
+    try:
+        run.events = observe_stakes(conn, escrow)
+    except Exception:  # noqa: BLE001 — logged; the next pass observes again
+        log.exception("events.step_failed network=%s", escrow.network)
     finish_stakes(conn, escrow, run)
     return run
 
@@ -463,32 +479,53 @@ def main() -> None:
     alerts = Alerts(os.environ.get("SENTRY_DSN"))
     sign = os.environ.get("SIGN_AUTHORIZATIONS", "1") == "1"
     log.info("settle.signing network=%s on=%s", escrow.network, sign)
+    if os.environ.get("METRICS_PORT"):
+        try:  # a port already taken costs the metrics, never the worker
+            start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST") or "127.0.0.1")
+        except OSError:
+            log.exception("settle.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
+    # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).
+    conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network)
+    # Kubernetes runs this as PID 1, which ignores SIGTERM without a handler: stop after the pass in hand.
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     registered = False
-    while True:
+    while not stopping.is_set():
+        ensure_held(conn, escrow.network)
         started = datetime.now(UTC)
         try:
-            with psycopg.connect(os.environ["DATABASE_URL_SETTLE"], connect_timeout=CONNECT_TIMEOUT_SECONDS,
-                                 autocommit=True) as conn:
-                if not registered:
-                    register(conn, escrow)
-                    registered = True
-                try:
-                    run_once(conn, escrow, started, sign, alerts)
-                    heartbeat(conn, escrow, started, None)
-                except Exception as error:
-                    heartbeat(conn, escrow, started, error)
-                    log.exception("settle.run_failed")
-                if isinstance(escrow, TronEscrow):
-                    spent = escrow.drain_costs()
-                    try:  # bookkeeping: a refused row never marks the pass that settled as failed
-                        record_tron_costs(conn, spent)
-                    except psycopg.Error:
-                        log.exception("settle.costs_unrecorded sun=%s", spent)
-                # After settling, never before: a slow read here never delays a verdict reaching the chain.
-                record_health(conn, escrow, datetime.now(UTC), alerts)
+            if not registered:
+                register(conn, escrow)
+                registered = True
+            try:
+                with PASS_SECONDS.labels(escrow.network).time():
+                    run = run_once(conn, escrow, started, sign, alerts)
+                count_actions(escrow.network, run)
+                heartbeat(conn, escrow, started, None)
+                PASSES.labels(escrow.network, "ok").inc()
+                LAST_OK.labels(escrow.network).set_to_current_time()  # ok passes only: a failing worker goes stale
+            except Exception as error:
+                PASSES.labels(escrow.network, "failed").inc()
+                heartbeat(conn, escrow, started, error)
+                log.exception("settle.run_failed")
+            if isinstance(escrow, TronEscrow):
+                spent = escrow.drain_costs()
+                try:  # bookkeeping: a refused row never marks the pass that settled as failed
+                    record_tron_costs(conn, spent)
+                except psycopg.Error:
+                    log.exception("settle.costs_unrecorded sun=%s", spent)
+            # After settling, never before: a slow read here never delays a verdict reaching the chain.
+            record_health(conn, escrow, datetime.now(UTC), alerts)
         except psycopg.Error:
-            log.exception("settle.database_unreachable")  # no heartbeat possible: the page shows it late
-        time.sleep(POLL_SECONDS)
+            log.exception("settle.database_unreachable")  # the next pass's ensure_held exits if the lock is gone
+        stopping.wait(POLL_SECONDS)
+    log.info("settle.stopped network=%s", escrow.network)
+
+
+def count_actions(network: str, run: Run) -> None:
+    for action, n in asdict(run).items():
+        if isinstance(n, int) and n:
+            ACTIONS.labels(network, action).inc(n)
 
 
 def _rows(conn: psycopg.Connection, sql: str, params: tuple = ()) -> list[dict]:

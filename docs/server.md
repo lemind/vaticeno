@@ -13,6 +13,15 @@ Everything the server runs is in this repo, except the secrets. Moving to a new 
 | The feed: reposts, queued post, digest, record, event, race and verdict posts | `vaticeno-content-<job>.timer` → `vaticeno-content@<job>` | see the table below |
 | HTTPS in front: `vaticeno.n30sk.cc`, `/status` | `caddy`, `deploy/Caddyfile` | always |
 
+Public pages are limited per visitor to `RATE_LIMIT_PER_MINUTE` (120) requests a minute, counted in the bot's own
+memory: there is no Redis here. The visitor is the address Caddy forwards, believed because Caddy connects from
+127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database.
+
+`/verdicts.csv` streams the whole verdict history, one download at a time (`EXPORT_MAX_CONCURRENT`), on a database
+connection of its own that opens with a download and closes 20 seconds after it: one more connection to
+Supabase, only around a download. A download ends after 10 minutes, or after 30 seconds in which the client takes
+nothing; a restart ends running downloads first.
+
 ## Every scheduled job
 
 All times UTC. The bot's jobs run inside `vaticeno` (node-cron); the feed jobs run from systemd timers, so a stopped
@@ -53,10 +62,36 @@ Not on the server: the database (Supabase), the verifier (Cloud Run, `verifier/s
 |------|------|
 | `/opt/vaticeno/.env` | the bot's keys: X, models, database, Sentry, wager networks |
 | `/opt/vaticeno/.env.status` | the status page's read-only database login (`deploy/status-role.md`) |
-| `/opt/vaticeno/.state/` | the X login, rotated on every refresh; the verifier's account key; the mention cursor |
+| `/opt/vaticeno/.state/` | the verifier's account key; a copy of the bot's memory and X login, kept for a rollback |
 | `/etc/vaticeno-settle/` | each settlement worker's env file and oracle key |
 
 `deploy/move.sh` copies all four from the old server to the new one.
+
+## The bot's memory in the database (spec 012)
+
+The mention cursor, the mentions answered, failing or waiting, who said STOP, and the X login live in Postgres. The
+login is encrypted with `X_TOKEN_KEY`, which is kept only in `.env`. Without that key the database holds no usable
+login, so keep the key out of database backups. The files in `.state/` are still written after every change, so a
+rollback to an older release needs no step.
+
+The backup files never stop the bot: a failed write raises a `state.mirror_failed` or `x_token.mirror_failed`
+alert and the bot carries on from the database.
+
+The first deploy of this release, once:
+
+1. Add `X_TOKEN_KEY` to `/opt/vaticeno/.env`, as 32 random bytes in base64 (`openssl rand -base64 32`).
+2. Apply migration 0034 (`0034_bot_state.sql`) with the usual migration command, before the deploy.
+3. Deploy. Until step 4 the bot answers nothing and logs "run `npm run state:import`". No mention is lost: the
+   cursor does not move.
+4. `sudo -u vaticeno npm run state:import` in `/opt/vaticeno`. It copies each file into empty tables; a second
+   run keeps what the tables hold and says `kept`. The next poll picks up where the files left off.
+
+Going forward again after a rollback: the older release wrote only the files, so the bot finds them newer than
+the database and answers nothing, logging "run `npm run state:import -- --replace`". Run exactly that, as
+`sudo -u vaticeno`; a missing file leaves its part of the database as it is.
+
+Signing in again (`npm run poc:auth`) writes the database row, so it needs `X_TOKEN_KEY` and the database; a
+token written by hand into `.state/x-oauth.json` reaches the bot only through `state:import -- --replace`.
 
 ## Moving to a new server
 

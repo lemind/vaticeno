@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import time
 
-from eth_abi import encode
+from eth_abi import decode, encode
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 from tronpy import Tron
@@ -21,14 +21,17 @@ from tronpy.keys import PrivateKey, to_base58check_address, to_hex_address
 from settle.chain import (
     BALANCE_OF_ABI,
     ESCROW_ABI,
-    OUTCOME_NAMES,
     OUTCOMES,
-    STATES,
     ChainMismatch,
     Escrow,
     Holdings,
+    Observation,
     Stake,
+    _stake,
 )
+
+# `stakes(uint256)`'s outputs, in ESCROW_ABI's order.
+STAKE_TYPES = ["bytes32", "address", "address", "uint128", "uint64", "uint64", "uint64", "bool", "uint8", "uint8"]
 
 TRON_MAINNET = 728126428
 TRON_CHAIN_IDS = {3448148188, TRON_MAINNET}  # Nile and mainnet: their chain id picks this adapter
@@ -108,9 +111,31 @@ class TronEscrow:
         return [self.stake(int(i)) for i in self.contract.functions.stakesOf(hash_)]
 
     def stake(self, stake_id: int) -> Stake:
-        row = self.contract.functions.stakes(stake_id)
-        return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+        return _stake(stake_id, self.contract.functions.stakes(stake_id))
+
+    def observe(self, stake_ids: list[int], hashes: list[bytes]):
+        """Through the solidity node, which serves only solidified (final) state; its block is fetched after the
+        reads, so the recorded block is never older than the state it describes (spec 012 data-model)."""
+        listed = {h: [int(i) for i in self._solid("stakesOf(bytes32)", encode(["bytes32"], [h]), ["uint256[]"])[0]]
+                  for h in hashes}
+        stakes = {i: _stake(i, self._solid("stakes(uint256)", encode(["uint256"], [i]), STAKE_TYPES))
+                  for i in stake_ids}
+        block = self.client.provider.make_request("walletsolidity/getnowblock", {})
+        header = block["block_header"]["raw_data"]
+        return Observation(int(header["number"]), "0x" + block["blockID"], int(header["timestamp"]) // 1000,
+                           stakes, listed)
+
+    def _solid(self, signature: str, parameter: bytes, types: list[str]) -> tuple:
+        reply = self.client.provider.make_request("walletsolidity/triggerconstantcontract", {
+            "owner_address": self.owner,
+            "contract_address": self.address,
+            "function_selector": signature,
+            "parameter": parameter.hex(),
+            "visible": True,
+        })
+        if not reply.get("result", {}).get("result") or not reply.get("constant_result"):
+            raise RuntimeError(f"solidity node refused {signature}: {reply}")
+        return decode(types, bytes.fromhex(reply["constant_result"][0]))
 
     def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
         """As on EVM (spec 011): asked first, since a refused call costs no TRX; None when the contract would refuse."""

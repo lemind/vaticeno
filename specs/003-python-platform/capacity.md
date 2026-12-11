@@ -3,6 +3,11 @@
 Measured numbers only, each with its date and the machine (003 SC-003, FR-009). Nothing is estimated: a
 number nobody measured is absent rather than guessed.
 
+Two machines: the laptop, alone and as a local cluster (spec 012, from 2026-12-09), and the droplet, measured
+for memory only. Spec 012 measures scaling in the cluster because the droplet cannot hold one; decision 011 was
+matched to that design on 2026-12-07. A cluster number says what the design does with more machines, not what
+the droplet serves.
+
 ## How these were produced
 
 ```bash
@@ -42,6 +47,49 @@ traffic ever matters. It is 5 because the Supabase pooler is the real constraint
 **The mention path has about sixty times the headroom it needs** at today's volume: ten times the live
 rate drains in a second, inside the one-minute poll window. Caps shape a flood, not throughput.
 
+## Local cluster — 2026-12-09 (spec 012 SC-1203)
+
+Same laptop (i7-12700H, 20 threads, 38 GB) · k3d 5.8.3, k3s 1.31.5, one node, Docker 29.6.2 · Node and Python
+images from this branch · Postgres 17 at `max_connections` 60 (production's, read 2026-12-06) · PgBouncer in
+transaction mode, pool 10 (UNRECONCILED: production's pool sizes not read yet) · X and the model are the stub;
+nothing left the machine. Locust with 8 processes and 800 users, 3 minutes a run (`load/locustfile.py`).
+
+| Run | Replicas | Pool per pod | req/s | p95 | Notes |
+|---|---|---|---|---|---|
+| Pages, ~200 claims | 1 | 5 | 899 | 1.3 s | no failures |
+| Pages, ~200 claims | 2 | 5 | 1,093 | 1.1 s | no failures |
+| Pages, ~200 claims | 4 | 5 | 1,217 | 1.0 s | no failures |
+| Pages, ~200 claims, autoscaled | 1→4 | 5 | 1,163 | 1.2 s | HPA reached 3 replicas after ~45 s, 4 after ~60 s |
+| Pages, 2,000 of ~16,000 claims | 4 | 5 | 449 | 4.9 s | each web pod near one core, Postgres ~1.1 cores |
+| Pages, 2,000 of ~16,000 claims | 4 | 20 | 454 | 5.1 s | same as pool 5: **the pool is not the limit here** |
+| Pages, same, PgBouncer pool 40 | 4 | 20 | 538 | 4.0 s | 10 failures in 97,160 |
+| Event burst: 10,000 claims, 15,000 events | — | 5 | 195 events/s written | — | both brokers and the page-cache reader drained **20 s after the writes ended** (none was a repost task: RabbitMQ only marked them delivered); undelivered never above ~300; the reader scaled 1→6 in ~20 s |
+| Repost tasks: 1,000 verdicts of listed authors (`seeds:judge`, 2026-12-10) | consumer 1→2→1 | 5 | 1,000 judged in 39 s | — | every task finished in 43 min, **none dead-lettered**; 100 reposted, 900 skipped after 5 tries as "reply not posted"; the last wave of 940 retries cleared on one consumer in ~50 s (~19 tasks/s) |
+| Mention bursts: 5 × 100 at 50/s, 30 s apart | bot 1 | 5 | ~9 mentions/s per poll | — | **500 of 500 answered, once each**; 100–200 per one-minute poll |
+
+**Peak memory over the runs**: Kafka 444 MiB, Prometheus 512 MiB, Postgres 240 MiB, RabbitMQ 221 MiB, Redis 35
+MiB.
+
+**What limits pages here is CPU per Node process**, not the database pool: with a realistic table, four pods
+each sit near the one core a Node process can use, and a pool of 20 changes nothing. Replicas raise throughput
+sub-linearly on a single machine, which also runs the load generator. A 4→1 replica change answered 18 requests
+502 at the instant the extra pods went away (first run, discarded for a saturated load generator). With the
+web pods' 10-second `preStop` wait, the same 4→1 cut under 400 users answered **no 5xx in 85,978 requests**
+(the run's only failures were author pages, 404 because the run named no authors).
+
+**Repost tasks wait on the verdict replies, not on RabbitMQ**: the bot posts at most 20 verdict replies a run,
+every 5 minutes, and at most **100 in any 24 hours** (fixed in code); past 100 each run raises a
+`verdict.cap_reached` alert. A task retries through the four delays (30 s, 2 min, 10 min, 30 min) for its reply,
+then is skipped, never dead-lettered. So in this run 100 verdicts were replied to and reposted within 23 minutes,
+and the other 900 waited for a later day. The queue never held more than 1,000, and the consumer scaled to 2 for
+the first wave only.
+
+**Kafka down for an hour (SC-1202)**, 19:56–20:57: 100 claims written every ~53 s (16,450 events in all) while
+Kafka was scaled to zero. RabbitMQ carried them throughout (its undelivered count never above 150), no write
+failed, and Kafka's undelivered rows grew to 16,450 in Postgres. With Kafka back, the publisher delivered all of
+them in **120 s**, and the page-cache reader had read every event after **161 s**: **0 rejected, 0 out of order**
+per claim.
+
 ## Droplet — memory measured, throughput not
 
 458 MB RAM total, 212 MB available, plus a 1 GB swapfile · the bot's own peak is **149 MB** (systemd
@@ -61,6 +109,13 @@ Read 2026-10-25 from systemd on the droplet, one CPU. A load run there drives th
 to X and spends money, so peaks come from real traffic rather than a burst (FR-008). The peaks are each
 process's own and need not coincide; the sum is the worst case. Previous read: 2026-10-20, two processes,
 about 128 MiB of worst-case headroom.
+
+**Read 2026-12-11** (`free -m`, systemd `MemoryCurrent`/`MemoryPeak`, read only): **139 MB available** of 458,
+**417 MB of the 1 GB swap in use**, swapping out under a burst. Since the last read the droplet also serves the
+other site, and the settlement worker runs once per network. Peaks: bot 145 MiB; status 48 MiB; three settlement
+workers 49, 51 and 55 MiB; Caddy 61 MiB; the other site 24 MiB; together about 384 MiB before the system's own.
+The local cluster takes **4.3 GB** on the laptop (the k3d node, 3.0 GB of it in pods, 2026-12-11): none of its
+readers or brokers fits here (spec 012).
 
 ## Still UNRECONCILED, and not by omission
 

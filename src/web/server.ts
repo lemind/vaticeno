@@ -4,9 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Fastify, { type FastifyReply } from 'fastify';
-import { type CoreConfig, loadCoreConfig } from '../config.js';
+import { loadCoreConfig } from '../config.js';
 import { buildBotDeps } from '../bot/wire.js';
 import { buildDeps } from '../deps.js';
+import { authorPageKey, cachedPage, claimPageKey } from '../cache/page-cache.js';
+import { addRateLimit } from '../cache/rate-limit.js';
+import { type Cache, noCache, sharedCache } from '../cache/redis.js';
 import { closeDb, type Db, getDb, getLockSql } from '../db/client.js';
 import { startScheduler } from '../jobs/scheduler.js';
 import { createFileSourceReader } from '../lifecycle/source-reader.js';
@@ -19,6 +22,8 @@ import { claimPage } from './claim-page.js';
 import { html, layout } from './html.js';
 import { type WagerNetwork, wagerNetworks } from '../wager/networks.js';
 import { wagerPage } from './wager-page.js';
+import { httpDuration, startMetricsServer } from './metrics.js';
+import { createVerdictExport, type VerdictExport } from './export.js';
 
 // The wager page's one script and the encoder it imports, read once at start (003 FR-045).
 const SCRIPTS = {
@@ -46,9 +51,30 @@ export function buildServer(deps: {
   botHandle?: string;
   wager?: WagerNetwork[];
   analyticsToken?: string;
+  cache?: Cache; // pages cached 30 s; none → every page from the database
+  rateLimitPerMinute?: number; // none → no limit (tests)
+  trustedProxies?: string[]; // sockets whose forwarded address is believed; never blanket trust
+  verdictExport?: VerdictExport; // none → no /verdicts.csv (tests that do not need it)
 }) {
   const now = deps.now ?? (() => new Date());
-  const app = Fastify({ logger: false });
+  const cache = deps.cache ?? noCache;
+  const proxies = deps.trustedProxies ?? [];
+  const app = Fastify({
+    logger: false,
+    trustProxy: proxies.length > 0 ? proxies : false,
+  });
+  if (deps.rateLimitPerMinute) addRateLimit(app, cache, deps.rateLimitPerMinute);
+  // By route pattern, never the raw URL: one series per route, whatever slugs are asked for.
+  app.addHook('onResponse', async (request, reply) => {
+    httpDuration.observe(
+      {
+        route: request.routeOptions.url ?? 'unmatched',
+        method: request.method,
+        status: String(reply.statusCode),
+      },
+      reply.elapsedTime / 1000,
+    );
+  });
 
   // Aggregate, cookie-free traffic counts on every public page, and a line saying so (spec 005 FR-001, FR-002a).
   // The status page is another service and never carries it.
@@ -73,10 +99,18 @@ export function buildServer(deps: {
       .send(await homePage(deps.db, now(), deps.botHandle)),
   );
 
+  // Cached under the claim row's version: a write to the claim row is fresh on the next request (spec 012 FR-1212).
   app.get<{ Params: { slug: string } }>('/claim/:slug', async (request, reply) => {
-    const page = await claimPage(deps.db, request.params.slug, now());
+    const { slug } = request.params;
+    const key = cache.enabled
+      ? await claimPageKey(deps.db, slug)
+      : `page:claim:${slug}`;
+    if (key === null) return notFound(reply); // no such claim: one query, not two
+    const { page, cache: from } = await cachedPage(cache, key, () =>
+      claimPage(deps.db, slug, now()),
+    );
     return page
-      ? reply.type('text/html; charset=utf-8').send(page)
+      ? reply.header('x-cache', from).type('text/html; charset=utf-8').send(page)
       : notFound(reply);
   });
 
@@ -121,13 +155,25 @@ export function buildServer(deps: {
   }
 
   app.get<{ Params: { id: string } }>('/u/:id', async (request, reply) => {
-    const page = /^\d{1,20}$/.test(request.params.id)
-      ? await authorPage(deps.db, request.params.id)
-      : null;
+    const { id } = request.params;
+    if (!/^\d{1,20}$/.test(id)) return notFound(reply);
+    const { page, cache: from } = await cachedPage(cache, authorPageKey(id), () =>
+      authorPage(deps.db, id),
+    );
     return page
-      ? reply.type('text/html; charset=utf-8').send(page)
+      ? reply.header('x-cache', from).type('text/html; charset=utf-8').send(page)
       : notFound(reply);
   });
+
+  // The whole verdict history as one file, streamed at the client's pace (spec 012 FR-1216).
+  const verdictExport = deps.verdictExport;
+  if (verdictExport) {
+    app.get('/verdicts.csv', async (request, reply) =>
+      verdictExport.send(request, reply),
+    );
+    // After Fastify stops routing (a new request gets 503) and before it waits for open connections.
+    app.addHook('preClose', async () => verdictExport.close());
+  }
 
   app.get('/healthz', async (_request, reply) => {
     try {
@@ -180,14 +226,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     (error) => void die(error, 'process.uncaught_exception'),
   );
 
+  const cache = sharedCache(config.REDIS_URL); // the evidence cache in buildDeps is this client too
+  const verdictExport = createVerdictExport({
+    url: config.DATABASE_URL,
+    maxConcurrent: config.EXPORT_MAX_CONCURRENT,
+  });
   const app = buildServer({
     db: getDb(),
     botHandle: config.X_BOT_HANDLE,
     wager: wagerNetworks(config),
     analyticsToken: config.CF_ANALYTICS_TOKEN,
+    cache,
+    rateLimitPerMinute: config.RATE_LIMIT_PER_MINUTE,
+    trustedProxies: config.TRUSTED_PROXIES,
+    verdictExport,
   });
-  // Caddy in front terminates HTTPS; the app is never reachable directly from outside.
-  await app.listen({ port: config.PORT, host: '127.0.0.1' });
+  // Caddy (or a cluster's ingress) in front terminates HTTPS; the app is never reachable directly from outside.
+  await app.listen({ port: config.PORT, host: config.LISTEN_HOST });
+  const metrics = startMetricsServer(config.METRICS_PORT, config.LISTEN_HOST);
   const deps = buildDeps(config);
   const bot = config.ENABLE_X ? buildBotDeps(deps) : null;
   // On X the lock job re-reads the real post; without X, the Stage 0 simulation file.
@@ -211,7 +267,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stop = async () => {
     try {
       await scheduler?.stop();
-      await app.close();
+      await app.close(); // ends running exports first (preClose)
+      metrics?.close();
+      await cache.close();
       await flush();
       await closeDb();
     } finally {

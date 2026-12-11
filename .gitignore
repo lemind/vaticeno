@@ -29,3 +29,5 @@ verifier/models/
 # Training data and environment for the practice model (003 T343)
 verifier/train/data/
 .venv-train/
+# The local cluster's secrets, written by deploy/k3d/up.sh (spec 012)
+deploy/k3d/local.env

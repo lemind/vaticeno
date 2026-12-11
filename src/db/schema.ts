@@ -2,8 +2,10 @@
 // migrations (drizzle/0001_triggers.sql, drizzle/0002_rls.sql); the database is the authority.
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -11,6 +13,7 @@ import {
   numeric,
   pgTable,
   pgView,
+  primaryKey,
   real,
   smallint,
   text,
@@ -147,6 +150,10 @@ export const claims = pgTable(
     // Set with verdictReplyAt when the verdict is deliberately not posted (ADR 014): the audit does not count it owed.
     verdictWithheld: text('verdict_withheld', { enum: ['stopped'] }),
     createdAt: utc('created_at').notNull().defaultNow(),
+    // Spec 012 (drizzle/0033): raised with each event written for the claim, under the row lock that orders them.
+    eventSeq: integer('event_seq').notNull().default(0),
+    // Raised on every update by the `claims_row_version` trigger, whoever writes: the claim page's cache key.
+    rowVersion: bigint('row_version', { mode: 'number' }).notNull().default(0),
   },
   (t) => [
     check('claims_status_check', oneOf(t.status, CLAIM_STATUSES)),
@@ -304,6 +311,9 @@ export const publishedVerdicts = pgView('published_verdicts', {
   correctionId: uuid('correction_id'),
   chainReason: smallint('chain_reason'),
   correctedBy: text('corrected_by', { enum: DECIDED_BY }),
+  // Who decided the published outcome, and when: the correction's when there is one (0035).
+  finalDecidedBy: text('final_decided_by', { enum: DECIDED_BY }).notNull(),
+  finalDecidedAt: utc('final_decided_at').notNull(),
 }).existing();
 
 // A verdict that was wrong is corrected by a new row, never by editing the frozen one (001 FR-035).
@@ -544,6 +554,8 @@ export const settlementOutbox = pgTable(
     // Any stake on the claim matched, read from the chain by the worker once the deadline passed (0026):
     // null until then. Node pays for a second read of the verdict only when it is true.
     matched: boolean('matched'),
+    // The claim's stake list read in full at a finalized block past its deadline (spec 012, drizzle/0033).
+    stakesListedAt: utc('stakes_listed_at'),
   },
   (t) => [
     check(
@@ -705,4 +717,252 @@ export const stakeVoids = pgTable(
     finishedAt: utc('finished_at'),
   },
   (t) => [unique('stake_voids_stake_unique').on(t.network, t.escrow, t.stakeId)],
+);
+
+// Spec 012 (drizzle/0033, data-model.md): every fact once, in Postgres first; the publisher sends it on.
+export const EVENT_TYPES = [
+  'claim.recorded',
+  'claim.locked',
+  'claim.judged',
+  'claim.corrected',
+  'stake.matched',
+  'stake.settled',
+  'stake.paid',
+  'stake.voided',
+  'stake.refunded',
+  'stake.expired',
+] as const;
+export const BROKERS = ['kafka', 'rabbitmq'] as const;
+
+// The origin CHECK (db events carry no chain columns, chain events all of them) lives in the migration.
+export const events = pgTable(
+  'events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => claims.id),
+    seq: integer('seq').notNull(),
+    type: text('type', { enum: EVENT_TYPES }).notNull(),
+    origin: text('origin', { enum: ['db', 'chain'] }).notNull(),
+    schemaVersion: smallint('schema_version').notNull().default(1),
+    facts: jsonb('facts').notNull(),
+    occurredAt: utc('occurred_at'),
+    observedAt: utc('observed_at').notNull().defaultNow(),
+    network: text('network'),
+    contract: text('contract'),
+    stakeId: numeric('stake_id', { precision: 78, scale: 0 }),
+    observedBlockNumber: bigint('observed_block_number', { mode: 'number' }),
+    observedBlockHash: text('observed_block_hash'),
+  },
+  (t) => [
+    unique('events_pos_unique').on(t.pos),
+    unique('events_claim_seq_unique').on(t.claimId, t.seq),
+    check('events_seq_check', sql`${t.seq} >= 1`),
+    check('events_type_check', oneOf(t.type, EVENT_TYPES)),
+    uniqueIndex('events_chain_state_unique')
+      .on(t.network, t.contract, t.stakeId, t.type)
+      .where(sql`${t.origin} = 'chain'`),
+  ],
+);
+
+export const eventDeliveries = pgTable(
+  'event_deliveries',
+  {
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id),
+    broker: text('broker', { enum: BROKERS }).notNull(),
+    status: text('status', { enum: ['delivered', 'not_applicable'] }).notNull(),
+    deliveredAt: utc('delivered_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'event_deliveries_pkey', columns: [t.eventId, t.broker] }),
+    check('event_deliveries_broker_check', oneOf(t.broker, BROKERS)),
+    check(
+      'event_deliveries_status_check',
+      sql`${t.status} in ('delivered', 'not_applicable')`,
+    ),
+  ],
+);
+
+// What each broker has not been sent yet; `pos` copied so the publisher reads this table alone, in order.
+export const eventPending = pgTable(
+  'event_pending',
+  {
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id),
+    broker: text('broker', { enum: BROKERS }).notNull(),
+    pos: bigint('pos', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'event_pending_pkey', columns: [t.broker, t.pos] }),
+    unique('event_pending_event_broker_unique').on(t.eventId, t.broker),
+    check('event_pending_broker_check', oneOf(t.broker, BROKERS)),
+  ],
+);
+
+// Each reader's ledger, written in the transaction of its effect.
+export const processedEvents = pgTable(
+  'processed_events',
+  {
+    reader: text('reader').notNull(),
+    eventId: uuid('event_id').notNull(),
+    claimId: uuid('claim_id').notNull(),
+    seq: integer('seq').notNull(),
+    outcome: text('outcome', { enum: ['applied', 'rejected'] })
+      .notNull()
+      .default('applied'),
+    processedAt: utc('processed_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'processed_events_pkey', columns: [t.reader, t.eventId] }),
+    check(
+      'processed_events_outcome_check',
+      sql`${t.outcome} in ('applied', 'rejected')`,
+    ),
+    index('processed_events_claim_seq_idx').on(t.reader, t.claimId, t.seq.desc()),
+  ],
+);
+
+// A queue task's attempts and dead letter, counted here, never by the broker (research R12).
+export const taskAttempts = pgTable(
+  'task_attempts',
+  {
+    taskId: uuid('task_id').primaryKey(),
+    queue: text('queue', { enum: ['feed.post'] }).notNull(),
+    attempts: smallint('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    deadAt: utc('dead_at'),
+  },
+  (t) => [
+    check('task_attempts_queue_check', sql`${t.queue} in ('feed.post')`),
+    check('task_attempts_attempts_check', sql`${t.attempts} >= 0`),
+  ],
+);
+
+export const statsV1Author = pgTable('stats_v1_author', {
+  authorXUserId: text('author_x_user_id').primaryKey(),
+  hits: integer('hits').notNull().default(0),
+  misses: integer('misses').notNull().default(0),
+  voids: integer('voids').notNull().default(0),
+  corrected: integer('corrected').notNull().default(0),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+});
+
+export const statsV1Daily = pgTable('stats_v1_daily', {
+  day: date('day').primaryKey(),
+  recorded: integer('recorded').notNull().default(0),
+  judged: integer('judged').notNull().default(0),
+  corrected: integer('corrected').notNull().default(0),
+  stakesMatched: integer('stakes_matched').notNull().default(0),
+  stakesSettled: integer('stakes_settled').notNull().default(0),
+  stakesPaid: integer('stakes_paid').notNull().default(0),
+  stakesVoided: integer('stakes_voided').notNull().default(0),
+  stakesRefunded: integer('stakes_refunded').notNull().default(0),
+  stakesExpired: integer('stakes_expired').notNull().default(0),
+});
+
+// The settlement worker's watch list: bounded, fair batches, least recently read first (FR-1203).
+export const stakeWatch = pgTable(
+  'stake_watch',
+  {
+    network: text('network').notNull(),
+    contract: text('contract').notNull(),
+    stakeId: numeric('stake_id', { precision: 78, scale: 0 }).notNull(),
+    claimId: uuid('claim_id')
+      .notNull()
+      .references(() => claims.id),
+    lastReadAt: utc('last_read_at'),
+    doneAt: utc('done_at'),
+  },
+  (t) => [
+    primaryKey({
+      name: 'stake_watch_pkey',
+      columns: [t.network, t.contract, t.stakeId],
+    }),
+    check('stake_watch_contract_check', sql`${t.contract} = lower(${t.contract})`),
+    index('stake_watch_due_idx')
+      .on(t.lastReadAt.asc().nullsFirst())
+      .where(sql`${t.doneAt} is null`),
+  ],
+);
+
+// The bot's memory (spec 012 FR-1224, data-model.md): the `.state/` files' fields, one for one. RLS on, no policies.
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+export const ingestState = pgTable(
+  'ingest_state',
+  {
+    id: smallint('id').primaryKey().default(1),
+    mentionsSinceId: text('mentions_since_id'),
+    lastSuccessfulPollAt: utc('last_successful_poll_at'),
+    failingTweetId: text('failing_tweet_id'),
+    failingAttempts: smallint('failing_attempts'),
+    failingNextAt: utc('failing_next_at'),
+    updatedAt: utc('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('ingest_state_one_row_check', sql`${t.id} = 1`),
+    check(
+      'ingest_state_failing_check',
+      sql`(${t.failingTweetId} is null) = (${t.failingAttempts} is null) and (${t.failingTweetId} is not null or ${t.failingNextAt} is null) and (${t.failingAttempts} is null or ${t.failingAttempts} >= 1)`,
+    ),
+  ],
+);
+
+export const repliedMentions = pgTable(
+  'replied_mentions',
+  {
+    tweetId: text('tweet_id').primaryKey(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+    repliedAt: utc('replied_at').notNull().defaultNow(),
+  },
+  (t) => [index('replied_mentions_pos_idx').on(t.pos)],
+);
+
+export const replyLog = pgTable('reply_log', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  authorXUserId: text('author_x_user_id').notNull(),
+  at: utc('at').notNull(),
+});
+
+export const mentionStops = pgTable('mention_stops', {
+  authorXUserId: text('author_x_user_id').primaryKey(),
+  conversationId: text('conversation_id').notNull(),
+  stoppedAt: utc('stopped_at').notNull().defaultNow(),
+});
+
+export const pendingQuotes = pgTable(
+  'pending_quotes',
+  {
+    tweetId: text('tweet_id').primaryKey(),
+    pos: bigint('pos', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+    authorXUserId: text('author_x_user_id').notNull(),
+    attempts: smallint('attempts').notNull(),
+    nextAt: utc('next_at').notNull(),
+    quoteTopic: text('quote_topic'),
+    conversationId: text('conversation_id'),
+  },
+  (t) => [check('pending_quotes_attempts_check', sql`${t.attempts} >= 0`)],
+);
+
+export const xToken = pgTable(
+  'x_token',
+  {
+    id: smallint('id').primaryKey().default(1),
+    ciphertext: bytea('ciphertext').notNull(),
+    iv: bytea('iv').notNull(),
+    authTag: bytea('auth_tag').notNull(),
+    keyId: smallint('key_id').notNull(),
+    expiresAt: utc('expires_at').notNull(),
+    updatedAt: utc('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('x_token_one_row_check', sql`${t.id} = 1`),
+    check('x_token_iv_check', sql`octet_length(${t.iv}) = 12`),
+    check('x_token_auth_tag_check', sql`octet_length(${t.authTag}) = 16`),
+  ],
 );

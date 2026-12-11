@@ -2,6 +2,7 @@
 // on the bot's user token. Separate from src/bot/wire.ts so feed posting stays out of the reply path.
 import { loadConfig, type CoreConfig } from '../config.js';
 import { log } from '../log.js';
+import { captureError } from '../observe.js';
 import {
   createXClient,
   postStandalone,
@@ -124,11 +125,21 @@ export function buildContentDeps(
   };
 }
 
+// An unreadable login (database, key) means no poster, never a failed post: the post goes out as text.
+async function loginAllowsMedia(): Promise<boolean> {
+  try {
+    return (await tokenScopes()).includes('media.write');
+  } catch (error) {
+    captureError(error, { event: 'feed.poster_scope_unread' });
+    return false;
+  }
+}
+
 // The event and race posters: one image call, its cost recorded whether or not an image came back. Nothing is
 // generated (or paid for) until the bot's saved login can upload media.
 function posterMakers(deps: QuoteDeps, apiKey: string, hasOAuth1: boolean) {
   const drawPoster = async (prompt: string): Promise<Buffer | null> => {
-    if (!hasOAuth1 && !(await tokenScopes()).includes('media.write')) {
+    if (!hasOAuth1 && !(await loginAllowsMedia())) {
       log('info', 'no poster: no 1.0a keys and the bot login lacks media.write', {
         event: 'feed.poster_no_scope',
       });

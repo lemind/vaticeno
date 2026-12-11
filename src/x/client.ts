@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { xApiBase } from '../config.js';
 
-const X_API_BASE = 'https://api.x.com/2';
+const X_API_BASE = `${xApiBase()}/2`;
 
 // Field names are the long-standing v2 ones. The current docs page shows `post.fields` /
 // `referenced_posts`; if X rejects these, the 400 body names the valid values.
@@ -260,7 +261,7 @@ async function sendUserRequest(
       Authorization: `Bearer ${accessToken}`,
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: payload ? JSON.stringify(payload) : undefined,
+    ...(payload ? { body: JSON.stringify(payload) } : {}), // a GET never carries a payload
   });
   const body = await res.text();
   if (!res.ok) {

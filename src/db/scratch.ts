@@ -12,6 +12,7 @@ export async function createScratchDb(adminUrl: string, prefix: string) {
   await runMigrations(url.toString());
   const { db, sql, locks } = createDb(url.toString());
   return {
+    url: url.toString(), // for a pool of its own (the verdict export's test)
     db,
     sql,
     locks,
