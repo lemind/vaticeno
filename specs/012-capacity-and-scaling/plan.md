@@ -178,7 +178,8 @@ empty. The bot no longer reads the token file, so a root-run command can no long
 reply, which honours `drain`. The request's `close` aborts the pipeline, which closes the cursor and ends the
 transaction; a 10-minute timer does the same. A per-process counter allows `EXPORT_MAX_CONCURRENT` exports
 (default 1), answering `429` beyond it; the export's pool is its own, one connection, so pages and jobs never
-wait for it.
+wait for it. As built: a `PassThrough` sits between the cursor and the reply; the abort ends the wait for `drain`,
+which rolls the transaction back. SC-1207 counts the heap and the buffers outside it (`external`).
 
 ### Metrics
 

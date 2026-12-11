@@ -8,6 +8,7 @@ import type { ClaimStatus } from '../../src/lifecycle/transitions.js';
 import { randomSlug } from '../../src/contract/slug.js';
 
 export type TestDb = {
+  url: string;
   db: Db;
   sql: Sql;
   locks: Sql;
@@ -21,8 +22,12 @@ export async function setupTestDb(): Promise<TestDb> {
     throw new Error(
       'DATABASE_URL is required for integration tests (docker compose up -d)',
     );
-  const { db, sql, locks, close } = await createScratchDb(adminUrl, 'vaticeno_test');
+  const { url, db, sql, locks, close } = await createScratchDb(
+    adminUrl,
+    'vaticeno_test',
+  );
   return {
+    url,
     db,
     sql,
     locks,

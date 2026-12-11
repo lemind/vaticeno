@@ -23,6 +23,7 @@ import { html, layout } from './html.js';
 import { type WagerNetwork, wagerNetworks } from '../wager/networks.js';
 import { wagerPage } from './wager-page.js';
 import { httpDuration, startMetricsServer } from './metrics.js';
+import { createVerdictExport, type VerdictExport } from './export.js';
 
 // The wager page's one script and the encoder it imports, read once at start (003 FR-045).
 const SCRIPTS = {
@@ -53,6 +54,7 @@ export function buildServer(deps: {
   cache?: Cache; // pages cached 30 s; none → every page from the database
   rateLimitPerMinute?: number; // none → no limit (tests)
   trustedProxies?: string[]; // sockets whose forwarded address is believed; never blanket trust
+  verdictExport?: VerdictExport; // none → no /verdicts.csv (tests that do not need it)
 }) {
   const now = deps.now ?? (() => new Date());
   const cache = deps.cache ?? noCache;
@@ -163,6 +165,13 @@ export function buildServer(deps: {
       : notFound(reply);
   });
 
+  // The whole verdict history as one file, streamed at the client's pace (spec 012 FR-1216).
+  const verdictExport = deps.verdictExport;
+  if (verdictExport)
+    app.get('/verdicts.csv', async (request, reply) =>
+      verdictExport.send(request, reply),
+    );
+
   app.get('/healthz', async (_request, reply) => {
     try {
       return { ok: true, db: 'up', ...(await resolverHealth(deps.db, now())) };
@@ -215,6 +224,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   );
 
   const cache = sharedCache(config.REDIS_URL); // the evidence cache in buildDeps is this client too
+  const verdictExport = createVerdictExport({
+    url: config.DATABASE_URL,
+    maxConcurrent: config.EXPORT_MAX_CONCURRENT,
+  });
   const app = buildServer({
     db: getDb(),
     botHandle: config.X_BOT_HANDLE,
@@ -223,6 +236,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     cache,
     rateLimitPerMinute: config.RATE_LIMIT_PER_MINUTE,
     trustedProxies: config.TRUSTED_PROXIES,
+    verdictExport,
   });
   // Caddy (or a cluster's ingress) in front terminates HTTPS; the app is never reachable directly from outside.
   await app.listen({ port: config.PORT, host: config.LISTEN_HOST });
@@ -251,6 +265,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await scheduler?.stop();
       await app.close();
+      await verdictExport.close();
       metrics?.close();
       await cache.close();
       await flush();

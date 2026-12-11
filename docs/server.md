@@ -17,6 +17,10 @@ Public pages are limited per visitor to `RATE_LIMIT_PER_MINUTE` (120) requests a
 memory: there is no Redis here. The visitor is the address Caddy forwards, believed because Caddy connects from
 127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database.
 
+`/verdicts.csv` streams the whole verdict history, one download at a time (`EXPORT_MAX_CONCURRENT`), on a database
+connection of its own that opens with the first download: one more connection to Supabase, only while it runs.
+An export ends after 10 minutes.
+
 ## Every scheduled job
 
 All times UTC. The bot's jobs run inside `vaticeno` (node-cron); the feed jobs run from systemd timers, so a stopped
