@@ -110,6 +110,13 @@ to X and spends money, so peaks come from real traffic rather than a burst (FR-0
 process's own and need not coincide; the sum is the worst case. Previous read: 2026-10-20, two processes,
 about 128 MiB of worst-case headroom.
 
+**Read 2026-12-11** (`free -m`, systemd `MemoryCurrent`/`MemoryPeak`, read only): **139 MB available** of 458,
+**417 MB of the 1 GB swap in use**, swapping out under a burst. Since the last read the droplet also serves the
+other site, and the settlement worker runs once per network. Peaks: bot 145 MiB; status 48 MiB; three settlement
+workers 49, 51 and 55 MiB; Caddy 61 MiB; the other site 24 MiB; together about 384 MiB before the system's own.
+The local cluster takes **4.3 GB** on the laptop (the k3d node, 3.0 GB of it in pods, 2026-12-11): none of its
+readers or brokers fits here (spec 012).
+
 ## Still UNRECONCILED, and not by omission
 
 Load runs stub X, the paid model and the price feed — that is what makes them safe to run (FR-008). So no

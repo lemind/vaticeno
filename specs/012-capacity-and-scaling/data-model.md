@@ -232,6 +232,16 @@ could fill it. Each field therefore keeps a table of its own (decided while buil
   `settle_rw` and `stats_rw` read nothing here.
 - Ids, states and times only: no post text (constitution V).
 
+## `published_verdicts` (existing view, ADR 013): two columns appended (`drizzle/0035_final_decision.sql`)
+
+| Column | From | Meaning |
+|---|---|---|
+| `final_decided_by` | `coalesce(corrections.decided_by, resolutions.decided_by)` | who decided the published outcome |
+| `final_decided_at` | `coalesce(corrections.created_at, resolutions.decided_at)` | when it was decided |
+
+Read by the verdict history download and the settlement confirmation (a person's decision or correction is
+already the second look), so neither works it out from `corrected_by` itself.
+
 ## Load results
 
 Recorded as a table in `specs/003-python-platform/capacity.md` (the existing capacity document), one row per run:

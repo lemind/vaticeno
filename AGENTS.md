@@ -24,7 +24,7 @@
 
 ## Code Style & Consistency
 
-- Follow project linter/formatter rules (ESLint, Prettier, etc.).
+- Follow project linter/formatter rules (oxlint, Prettier, ruff).
 - TypeScript is 85 columns, by Prettier. `npm run format` formats only the files a branch touches; an
   untouched file reflows the first time it is edited, never in one repo-wide pass.
 - Do not disable linters or skip formatting to "fix" a bug.

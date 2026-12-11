@@ -311,6 +311,9 @@ export const publishedVerdicts = pgView('published_verdicts', {
   correctionId: uuid('correction_id'),
   chainReason: smallint('chain_reason'),
   correctedBy: text('corrected_by', { enum: DECIDED_BY }),
+  // Who decided the published outcome, and when: the correction's when there is one (0035).
+  finalDecidedBy: text('final_decided_by', { enum: DECIDED_BY }).notNull(),
+  finalDecidedAt: utc('final_decided_at').notNull(),
 }).existing();
 
 // A verdict that was wrong is corrected by a new row, never by editing the frozen one (001 FR-035).

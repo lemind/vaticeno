@@ -306,7 +306,8 @@ tests/        database tests against real Postgres
 deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts;
               docker/ (images), helm/ (the charts), k3d/ (the local cluster)
 specs/        what we build and why (spec, plan, tasks)
-docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010)
+docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010);
+                    claim history and the local cluster (spec 012)
 ```
 
 Code follows a light "pure core, I/O at the edges" structure — see
@@ -321,6 +322,7 @@ Python 3.12 · FastAPI + Jinja2 (the status page) · ONNX Runtime on Cloud Run (
 with PyTorch and Transformers on Colab). Solidity + Foundry on Base and Arbitrum One, Tron's solc and tronpy for Tron (the escrows,
 [settlement policy](docs/settlement-policy.md)). In the local cluster only (spec 012): Kafka (each claim's
 history, read by the page cache, the statistics and the status page's WebSocket), RabbitMQ (repost tasks with
-retries), Redis (page cache, rate limit), k3d, Helm, KEDA, Prometheus and Grafana; oxlint and Prettier in CI.
+retries), Redis (page cache, rate limit), k3d, Helm, KEDA, Prometheus and Grafana.
 Production runs none of them: it writes each claim's history to Postgres and nothing reads it there yet
 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md), [decision 011](docs/decisions/011-capacity-and-scaling.md)).
+CI runs oxlint and Prettier beside the tests.

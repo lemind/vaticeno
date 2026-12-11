@@ -29,6 +29,10 @@ before(async () => {
   await t.sql`
     insert into resolutions (claim_id, outcome, void_reason, decided_by, review_status, decided_at)
     select id, 'void', 'unresolvable', 'human', 'final', deadline_at + interval '1 hour' from claims`;
+  // The first verdict corrected a year later: its line names the correction's decider and time, so it comes last.
+  await t.sql`
+    insert into corrections (claim_id, from_outcome, to_outcome, reason, decided_by, chain_reason, created_at)
+    select id, 'void', 'hit', 'test', 'arbiter', 1, timestamptz '2027-01-01' from claims where slug = 'v000001'`;
 });
 after(async () => {
   await t.close();
@@ -48,10 +52,7 @@ async function serve(opts: { maxMs?: number; stallMs?: number } = {}) {
     app,
     base,
     verdictExport,
-    close: async () => {
-      await app.close();
-      await verdictExport.close();
-    },
+    close: () => app.close(), // ends the export first, as in production (preClose)
   };
 }
 
@@ -114,7 +115,7 @@ describe('GET /verdicts.csv', () => {
       assert.equal(lines, VERDICTS + 1, 'a header and one line per verdict');
       assert.equal(
         tail.trim(),
-        `v100000,${minutes(VERDICTS).toISOString()},void,human,${new Date(minutes(VERDICTS).getTime() + 3_600_000).toISOString()},false`,
+        `v000001,${minutes(1).toISOString()},hit,arbiter,2027-01-01T00:00:00.000Z,true`,
       );
       assert.ok(
         peak <= idle * 1.1,
@@ -184,6 +185,26 @@ describe('GET /verdicts.csv', () => {
     }
   });
 
+  test('a slow but steady client is never taken for a stalled one', async () => {
+    // 1.5 s, not 300 ms: on loopback the TCP window opens in steps of about 64 KB, not per read, and this process
+    // is also the server, so a busy event loop delays both.
+    const server = await serve({ stallMs: 1_500 });
+    let res: http.IncomingMessage | undefined;
+    try {
+      res = await get(`${server.base}/verdicts.csv`);
+      res.pause();
+      await sleep(200); // the socket's buffers fill
+      for (let i = 0; i < 30; i++) {
+        res.read(8_192); // 80 KB a second, for two stall limits: never the whole file
+        await sleep(100);
+      }
+      assert.equal(server.verdictExport.running(), 1, 'still downloading');
+    } finally {
+      res?.destroy();
+      await server.close();
+    }
+  });
+
   test('HEAD runs no export, and a shutdown ends a running one at once', async () => {
     const server = await serve();
     let res: http.IncomingMessage | undefined;
@@ -191,15 +212,18 @@ describe('GET /verdicts.csv', () => {
       const head = await server.app.inject({ method: 'HEAD', url: '/verdicts.csv' });
       assert.equal(head.statusCode, 200);
       assert.equal(head.headers['content-type'], 'text/csv; charset=utf-8');
+      assert.equal(
+        head.headers['content-disposition'],
+        'attachment; filename="vaticeno-verdicts.csv"',
+      );
       assert.equal(server.verdictExport.running(), 0);
       res = await get(`${server.base}/verdicts.csv`);
       res.pause();
       await sleep(200);
       const started = Date.now();
-      await server.verdictExport.close();
-      await server.app.close(); // held by the download unless the export ended first
+      await server.app.close(); // held by the download unless preClose ends it first
       assert.ok(
-        Date.now() - started < 5_000,
+        Date.now() - started < 2_000,
         'the server closed without waiting for the client',
       );
       assert.ok(
