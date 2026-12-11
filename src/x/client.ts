@@ -261,7 +261,7 @@ async function sendUserRequest(
       Authorization: `Bearer ${accessToken}`,
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: payload ? JSON.stringify(payload) : undefined,
+    ...(payload ? { body: JSON.stringify(payload) } : {}), // a GET never carries a payload
   });
   const body = await res.text();
   if (!res.ok) {

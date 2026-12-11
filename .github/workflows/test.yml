@@ -30,12 +30,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0 # format:check compares the branch with origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # oxlint, not ESLint: typescript-eslint does not run on TypeScript 7 (012 T1252, owner 2026-12-11).
+      - run: npm run lint
+      # Prettier on the TypeScript this branch touches; untouched files reflow when first edited (AGENTS.md).
+      - run: npm run format:check
       # Coverage is reported, never enforced: ~55% is a cap, not a floor.
       - run: npm run test:coverage
       - run: npm run db:migrate

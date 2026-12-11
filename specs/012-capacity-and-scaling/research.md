@@ -35,7 +35,7 @@ Decisions behind `plan.md`. Decision 011 settles *what*; this settles *how*, wit
 | Task queue | `amqplib` | — | publisher confirms and `mandatory` returns; only Node touches the queue | owner, 2026-12-08 |
 | Cache | `redis` (node-redis) | — | only Node reads or writes the cache | owner, 2026-12-08 |
 | Metrics | `prom-client` | `prometheus-client` | the standard exposition format Prometheus scrapes | owner, 2026-12-08 |
-| Lint | `eslint`, `typescript-eslint` | ruff (exists) | ESLint beside Prettier (decision 011) | owner, 2026-12-08 |
+| Lint | `oxlint` | ruff (exists) | a linter beside Prettier (decision 011); ESLint planned, but typescript-eslint does not run on TypeScript 7 | owner, 2026-12-08; oxlint 2026-12-11 |
 | Live push | — | `websockets` (already installed with web3), FastAPI's WebSocket | no new server | owner, 2026-12-08 |
 | Load | k6 (binary, not a package) | Locust (exists) | k6 drives bursts; Locust ramps pages | owner, 2026-12-08 |
 

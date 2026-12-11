@@ -24,7 +24,7 @@ the droplet, unchanged in behaviour: with no broker configured, every path works
 (`@confluentinc/kafka-javascript` 1.6) ships prebuilt binaries only for released Node ABIs, and its source build
 fails on Node 26 (measured 2026-12-09). CI, the droplet (`deploy/setup.sh`) and the images run Node 22. `.nvmrc` pins it for local work.
 **Primary Dependencies** (new, each to be approved, research R3): Node `@confluentinc/kafka-javascript`,
-`amqplib`, `redis`, `prom-client`, `eslint`, `typescript-eslint`; Python `confluent-kafka`, `prometheus-client`.
+`amqplib`, `redis`, `prom-client`, `oxlint` (not ESLint: typescript-eslint does not run on TypeScript 7, owner 2026-12-11); Python `confluent-kafka`, `prometheus-client`.
 Tools, not packages: k3d, Helm, k6. Chart dependencies: `kube-prometheus-stack`, `keda`.
 **Storage**: Postgres (Supabase in production; Postgres 17 in the cluster) with two migrations, `0033_events.sql`
 and `0034_bot_state.sql` (the bot's memory, today in `.state/` files);
@@ -286,7 +286,7 @@ deploy/docker/     node.Dockerfile, python.Dockerfile
 deploy/helm/vaticeno/, deploy/helm/vaticeno-infra/
 deploy/k3d/        up.sh, down.sh
 .github/workflows/ images.yml, test.yml
-eslint.config.js, compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
+compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
 ```
 
 ## Delivery order

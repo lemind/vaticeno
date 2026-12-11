@@ -3,6 +3,7 @@
   "version": "1.18.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
     "format": "scripts/format-changed.sh",
     "format:check": "scripts/format-changed.sh --check",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
@@ -73,6 +74,7 @@
     "@types/amqplib": "^0.10.7",
     "@types/node": "^22.20.4",
     "drizzle-kit": "0.31.11",
+    "oxlint": "^1.97.0",
     "prettier": "^3.9.10",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

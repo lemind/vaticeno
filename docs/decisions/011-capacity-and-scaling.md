@@ -38,7 +38,7 @@ Each piece does a real job in the product, none as a demo beside it.
 | Helm | one chart for the whole system; `values-local.yaml` for k3d, `values-prod.yaml` for production |
 | Prometheus, Grafana | metrics from every service (req/s, p95, queue depth, consumer lag, dead letters); the load runs are read off Grafana |
 | Load tests | Locust for pages (exists), k6 for bursts of mentions through the stubbed X, a burst command for events through the brokers; numbers per replica count, with the machine named |
-| ESLint, Prettier | ESLint joins Prettier, both in CI |
+| A linter, Prettier | a linter joins Prettier, both in CI: oxlint, as typescript-eslint does not run on TypeScript 7 (owner, 2026-12-11) |
 
 ## Events: where they come from
 

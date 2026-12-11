@@ -209,7 +209,7 @@ memory stays flat and the file is complete.
 
 ### User Story 9 — Lint joins formatting in CI (Priority: P3)
 
-ESLint runs beside Prettier in CI; a pull request that breaks either fails.
+A linter runs beside Prettier in CI; a pull request that breaks either fails.
 
 ### Edge Cases
 
@@ -303,7 +303,7 @@ ESLint runs beside Prettier in CI; a pull request that breaks either fails.
 
 ### Running and scaling
 
-- **FR-1217**: CI builds and pushes one Node image and one Python image per commit on main; ESLint and Prettier
+- **FR-1217**: CI builds and pushes one Node image and one Python image per commit on main; a linter and Prettier
   both run in CI.
 - **FR-1218**: The repository's charts describe the whole system, each with a local values file and a production
   values file (written, not applied), installed in an order that works on an empty cluster: the operators, then

@@ -22,7 +22,6 @@ const LADDER = [1, 3, 5, 7, 9]; // new pages read per step; a step only while th
 const CROSS_CHECK_STEPS = 3; // a primary result stops looking for a second site after this step (official-only events)
 const MAX_SEARCHES = 4; // search passes per run, each run only when the ladder has no link left to read
 const MAX_DOCUMENTS = 2; // the issuer's linked reports per run, read before the next search result (009 FR-902)
-const TRUST_ORDER = { primary: 0, established: 1, weak: 2 } as const;
 
 export type WebDeps = {
   llm: LlmClient;

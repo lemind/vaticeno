@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Db, Tx } from '../db/client.js';
+import type { Tx } from '../db/client.js';
 import {
   BROKERS,
   claims,

@@ -121,8 +121,9 @@ tests (SC-1201, SC-1204, SC-1205, SC-1207, SC-1208); elsewhere, none by default.
 
 ## Phase 11: User Story 9 — lint in CI (P3)
 
-- [ ] T1252 [P] [US9] `eslint.config.js` (`typescript-eslint` recommended, Prettier-compatible), `npm run lint`; fix or narrowly configure existing findings without behaviour change
-- [ ] T1253 [US9] `.github/workflows/test.yml`: `npm run lint` and `npm run format:check` (the broker services joined CI in T1203b)
+- [x] T1252 [P] [US9] `eslint.config.js` (`typescript-eslint` recommended, Prettier-compatible), `npm run lint`; fix or narrowly configure existing findings without behaviour change
+- [x] T1253 [US9] `.github/workflows/test.yml`: `npm run lint` and `npm run format:check` (the broker services joined CI in T1203b)
+- [x] T1253a [US9] As built (2026-12-11): oxlint, not ESLint (owner): no typescript-eslint release runs on TypeScript 7.0, which has no JavaScript API (it asks for TypeScript below 6.1). `npm run lint` is `oxlint --deny-warnings` with its default rules (correctness), no config file. Its 13 warnings fixed with no behaviour change: 8 unused names, two `new Array(n)`, a caret regex, a fetch body spread only when there is a payload; one was a real test weakness: the two token refreshes in `bot-state.test.ts` did not race, an `await` sat between their starts. CI checks out the full history for `format:check`
 
 ## Phase 12: Polish
 

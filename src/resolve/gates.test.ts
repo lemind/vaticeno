@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type EvidenceDraft, runGates } from './gates.js';
-import { quoteInText, simhash } from './similarity.js';
+import { quoteInText } from './similarity.js';
 
 const window = {
   lockAt: new Date('2026-10-01T12:00:00Z'),
@@ -290,11 +290,6 @@ test('quote check is whitespace, case and quote-mark insensitive, and refuses ti
   );
   assert.equal(quoteInText(null, 'anything'), false);
 });
-
-const STORY =
-  'Arsenal clinched the Premier League title on Sunday with a two nil win at the Emirates, ending a long wait for the north London club as supporters celebrated late into the night across the city and beyond';
-const OTHER =
-  'The Federal Reserve left interest rates unchanged on Wednesday, citing persistent inflation in services and a labour market that remains tighter than policymakers had expected at the start of the year';
 
 // 004 FR-003. A page about another event, or one that will not say which event it shows, decides nothing —
 // what it said is still stored, so the claim page shows why it was not counted.

@@ -435,14 +435,10 @@ describe('the X login in Postgres', () => {
     }) as unknown as typeof fetch;
     const lock = <T>(refresh: () => Promise<T>) =>
       withBlockingLock(t.locks, 'x-oauth-refresh', refresh);
+    const otherPath = join(await emptyDir(), 'x.json'); // before both start, so they truly race
     const both = await Promise.all([
       getValidAccessToken(creds, { db: t.db, key, path, lock }),
-      getValidAccessToken(creds, {
-        db: t.db,
-        key,
-        path: join(await emptyDir(), 'x.json'),
-        lock,
-      }),
+      getValidAccessToken(creds, { db: t.db, key, path: otherPath, lock }),
     ]);
     assert.deepEqual(both, ['new', 'new']);
     assert.deepEqual(spent, ['r0'], 'the old refresh token is spent once');

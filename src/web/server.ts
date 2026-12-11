@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Fastify, { type FastifyReply } from 'fastify';
-import { type CoreConfig, loadCoreConfig } from '../config.js';
+import { loadCoreConfig } from '../config.js';
 import { buildBotDeps } from '../bot/wire.js';
 import { buildDeps } from '../deps.js';
 import { authorPageKey, cachedPage, claimPageKey } from '../cache/page-cache.js';

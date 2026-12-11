@@ -8,7 +8,7 @@ import {
   writeIngestState,
   type IngestState,
 } from '../ingest/state.js';
-import { amendClaim, type ClaimDeps, submitClaim } from '../lifecycle/claims.js';
+import { amendClaim, submitClaim } from '../lifecycle/claims.js';
 import type { SourceReader } from '../lifecycle/source-reader.js';
 import { log } from '../log.js';
 import { type Command, commandWordIn, resolveCommand } from './commands.js';
