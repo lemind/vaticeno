@@ -12,6 +12,7 @@ Everything the server runs is in this repo, except the secrets. Moving to a new 
 | One settlement worker per market (`8453`, `42161`, `42161-usdt`) | `vaticeno-settle@<market>` | always, if `/etc/vaticeno-settle/<market>/env` exists |
 | The feed: reposts, queued post, digest, record, event, race and verdict posts | `vaticeno-content-<job>.timer` → `vaticeno-content@<job>` | see the table below |
 | HTTPS in front: `vaticeno.n30sk.cc`, `/status` | `caddy`, `deploy/Caddyfile` | always |
+| Other projects' sites (Print Lab, `printer.n30sk.cc`), imported by `deploy/Caddyfile` | `caddy`, `/etc/caddy/sites/*.caddy`, installed by each project's own deploy | always |
 
 ## Every scheduled job
 

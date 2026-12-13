@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.17.7 — 2026-12-07
+
+Updating Vaticeno no longer takes down the other site on the same server.
+
+- Smaller fixes: the server's web configuration now takes in other projects' sites from their own files, so a
+  Vaticeno update no longer removes printer.n30sk.cc, which happened twice today.
+
 ## 1.17.6 — 2026-12-07
 
 The weekly "Coming due this week" post is gone.
