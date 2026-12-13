@@ -273,6 +273,17 @@ Pages at `http://localhost:8088`, the status page at `http://status.localhost:80
 [capacity.md](specs/003-python-platform/capacity.md). The whole verdict history downloads as one file at
 `/verdicts.csv`, here and in production.
 
+**Measured there** (2026-12-09 to 12-11, one laptop; [capacity.md](specs/003-python-platform/capacity.md)):
+
+- Pages: about 900 requests a second on one web copy, 1,200 on four; the limit is CPU per Node process, not
+  the database pool. Scaling down from four copies to one dropped no request.
+- Mentions: 500 of 500 answered, once each. Events: 15,000 written at 195 a second, all read 20 s later.
+- Kafka down for an hour: nothing lost; it caught up in about 3 minutes.
+- Crash tests: publisher, settlement worker and the Kafka container killed mid-run; every event once, in order.
+- Statistics rebuilt from the history equal the live ones row for row; 100,000 verdicts download with memory
+  flat.
+- The cluster needs 4.3 GB; the droplet has 139 MB free.
+
 ## Layout
 
 ```
