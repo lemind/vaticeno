@@ -147,6 +147,8 @@ exactly once and is never posted twice.
 3a. **Given** a judged claim whose verdict reply is not posted yet, **Then** the task waits through the delays;
    still unposted after the last, it ends as skipped, never as a dead letter.
 4. **Given** three consumers and ten due tasks, **Then** no more posts are made than the daily cap allows.
+4a. **Given** tasks for two claims, **Then** each reposts its own claim's verdict reply or is skipped with the
+   reason (the daily cap, the author no longer listed, older than 7 days, corrected, STOP), never another claim's.
 5. **Given** a consumer that crashes after posting but before acknowledging, **Then** the repeat delivery finds the
    post already recorded and does not post again.
 6. **Given** production with no broker configured, **Then** reposts run exactly as they do today.

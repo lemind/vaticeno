@@ -94,10 +94,11 @@ afterEach(async () => {
 
 // A listed author's verdict whose reply is out (unless told otherwise), and its task in the queue.
 async function verdictTask(claim: Record<string, unknown> = {}) {
+  const replyId = String(Math.floor(Math.random() * 1e12));
   const row = await insertClaim(t.sql, 'resolved', {
     author_x_user_id: LISTED,
     verdict_reply_at: new Date(NOW.getTime() - 3_600_000).toISOString(),
-    verdict_reply_tweet_id: String(Math.floor(Math.random() * 1e12)),
+    verdict_reply_tweet_id: replyId,
     ...claim,
   });
   const { id } = await t.db.transaction((tx) =>
@@ -122,7 +123,7 @@ async function verdictTask(claim: Record<string, unknown> = {}) {
     { persistent: true, messageId: id, contentType: 'application/json' },
   );
   await rabbit.channel.waitForConfirms();
-  return { taskId: id, claimId: row.id };
+  return { taskId: id, claimId: row.id, replyId };
 }
 
 // `refused`: X refuses the repost (the feed records it, never retried). `broken`: the feed step itself throws,
@@ -341,6 +342,49 @@ describe('the repost consumer', () => {
       return done.every(Boolean);
     }, 'all ten done');
     assert.equal(feed.reposts.length, 1, 'one verdict repost a day');
+  });
+
+  test('tasks for claims A and B repost A, then B meets the cap; a newer listed verdict with no task is never taken', async () => {
+    const a = await verdictTask();
+    const b = await verdictTask({
+      verdict_reply_at: new Date(NOW.getTime() - 7_200_000).toISOString(),
+    });
+    await insertClaim(t.sql, 'resolved', {
+      author_x_user_id: LISTED,
+      verdict_reply_at: new Date(NOW.getTime() - 60_000).toISOString(),
+      verdict_reply_tweet_id: 'r-newest',
+    });
+    const feed = { reposts: [] };
+    await consumer(feed);
+    await until(
+      async () => (await ledgered(a.taskId)) && (await ledgered(b.taskId)),
+      'both done',
+    );
+    assert.deepEqual(feed.reposts, [a.replyId], 'its own claim, and one a day');
+  });
+
+  test('a task whose author was delisted, or whose reply is older than 7 days, is skipped with the reason', async () => {
+    const delisted = await verdictTask({ author_x_user_id: '999' });
+    const stale = await verdictTask({
+      verdict_reply_at: new Date(NOW.getTime() - 8 * 86_400_000).toISOString(),
+    });
+    const feed = { reposts: [] };
+    await consumer(feed);
+    await until(
+      async () =>
+        (await ledgered(delisted.taskId)) && (await ledgered(stale.taskId)),
+      'both done',
+    );
+    assert.match(
+      (await attempt(delisted.taskId))!.last_error!,
+      /skipped: author not listed/,
+    );
+    assert.match(
+      (await attempt(stale.taskId))!.last_error!,
+      /skipped: older than 7 days/,
+    );
+    assert.equal(feed.reposts.length, 0);
+    assert.equal(await deadCount(), 0);
   });
 
   test('a crash after posting and before the ack does not post twice', async () => {

@@ -63,18 +63,22 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
 - Published by the publisher only for a live (not `backfilled`) `claim.judged` event whose author is on the owner's list
   (`FEED_SHOW_AUTHOR_IDS`, decision 011), with `message-id` = the event id (the task's stable id). Every other
   event, an unlisted author's verdict included, gets `event_deliveries (id, 'rabbitmq', 'not_applicable')`: the
-  queue carries tasks, not the history. The task is a trigger: the consumer runs the existing verdict-repost step
-  (`src/content/verdict-run.ts`), which keeps its own selection (listed authors, never a corrected verdict, newest
-  first, one a day, spec 005 FR-014b), its reservation and its caps.
+  queue carries tasks, not the history. The task reposts its own claim: the consumer runs the verdict-repost step
+  (`src/content/verdict-run.ts`) for that claim alone, under every condition of the daily run, re-checked when the
+  task is consumed: the author still listed, a reply id, inside the 7-day window, no correction, no STOP, not
+  reposted before, then the spend cap, the one-a-day reservation and dry run (spec 005 FR-014b, T1256i). It never
+  reposts another claim; the daily timer alone takes the newest.
 - **What each result does**:
-  - posted, cap reached, nothing new, not listed, corrected: final, recorded and acked.
+  - posted, logged (dry run), cap reached, spend cap: final, recorded and acked.
+  - the claim fails a condition (author not listed, older than 7 days, corrected, author opted out, already
+    reposted): final `skipped: <the first condition failed>`.
   - a reply withheld by STOP (`verdict_withheld`): final `skipped`.
   - the verdict reply not posted yet (`verdict_reply_at` not set, not withheld), or marked with no post id (being
     sent right now, or an uncertain send, INIT_SPEC §6.7): **waiting**, retried through the delays; still so after
     the last one → final `skipped: reply not posted` or `skipped: reply uncertain`, never a dead letter (the daily
     verdict run picks the claim up later).
-  - the repost failed at X: one try, as the daily run: final `skipped: repost failed`. X may have seen the post,
-    and a retry would take the next verdict.
+  - the repost failed at X: one try, as the daily run: final `skipped: repost failed`. X may have seen the post
+    (INIT_SPEC §6.7).
   - an error (the database fails, a crash): retried through the delays; after the fifth attempt, a dead letter.
 - Published persistent, `mandatory`, on a confirm channel. Delivered = confirmed → `event_deliveries (id,
   'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, the pass fails and the publisher backs off,

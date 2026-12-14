@@ -1,5 +1,5 @@
-// The repost consumer (spec 012 US5, contracts/events.md "Task queue"): one task per listed author's verdict, run
-// through the existing daily verdict repost. Attempts are counted in Postgres, never in the broker (research R12).
+// The repost consumer (spec 012 US5, contracts/events.md "Task queue"): one task per listed author's verdict,
+// reposting that verdict under the daily verdict repost's conditions and caps. Attempts are counted in Postgres, never in the broker (research R12).
 import { and, eq, sql } from 'drizzle-orm';
 import type { ConfirmChannel, ConsumeMessage, Message } from 'amqplib';
 import { z } from 'zod';
@@ -195,7 +195,7 @@ async function raiseAttempts(db: Db, taskId: string): Promise<number> {
   return row!.attempts;
 }
 
-// The task's own claim decides whether there is anything to do; the daily step keeps its own selection and caps.
+// The task reposts its own claim, under every condition and cap of the daily run, re-checked now (T1256i).
 async function runTask(deps: RepostConsumerDeps, task: Envelope): Promise<Outcome> {
   const [claim] = await deps.db
     .select({
@@ -211,8 +211,14 @@ async function runTask(deps: RepostConsumerDeps, task: Envelope): Promise<Outcom
   // Marked with no post id: the reply is being sent now, or its send was uncertain (INIT_SPEC §6.7). Waited on;
   // still so after the last delay, it was uncertain.
   if (!claim.replyId) return { kind: 'waiting', reason: 'reply uncertain' };
-  const result = await runVerdictRepost(deps.content, deps.now?.() ?? new Date());
-  // One try, as the daily run: X may have seen the post, and a retry would take the next verdict (INIT_SPEC §6.7).
+  const result = await runVerdictRepost(
+    deps.content,
+    deps.now?.() ?? new Date(),
+    task.claimId,
+  );
+  if (result.done === 'not_eligible')
+    return { kind: 'skipped', reason: result.reason };
+  // One try, as the daily run: X may have seen the post (INIT_SPEC §6.7).
   if (result.done === 'failed')
     return {
       kind: 'skipped',
