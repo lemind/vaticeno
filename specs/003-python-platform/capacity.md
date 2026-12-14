@@ -120,6 +120,36 @@ workers 49, 51 and 55 MiB; Caddy 61 MiB; the other site 24 MiB; together about 3
 The local cluster takes **4.3 GB** on the laptop (the k3d node, 3.0 GB of it in pods, 2026-12-11): none of its
 readers or brokers fits here (spec 012).
 
+## Claim history storage — 2026-12-14 (spec 012 T1256m)
+
+Measured locally: a throwaway database, migrated, seeded with 20,000 claims and 92,000 events (three claim events
+each, a correction on one in ten, three chain events on one stake for half of them), then `vacuum analyze` and
+`pg_total_relation_size`, indexes and TOAST included. In the cluster, each event also leaves two delivery rows
+(Kafka delivered, RabbitMQ `not_applicable`) and two reader ledger rows (`statistics:v1`, `page-cache:v1`). On
+the droplet, with no broker named, it leaves none.
+
+| Table | Rows | Bytes per row | Per event, droplet | Per event, cluster |
+|---|---|---|---|---|
+| `events` | 92,000 | **462** (a chain event's facts 233 B, a claim event's 96 B) | 462 | 462 |
+| `event_deliveries` | 184,000 | **131** | — | 262 |
+| `processed_events` | 184,000 | **241** | — | 482 |
+| Total | | | **462 B** | **1,206 B** |
+
+At the seed's 4.6 events a claim, that is about **2.1 kB a claim on the droplet** and **5.5 kB in the cluster**.
+Production's claims per day were not read: a read-only count against the production database needs the owner's
+go-ahead, and the public verdict download is not deployed yet. So the projection is per rate:
+
+| Claims a day | Droplet, 1 year | Droplet, 3 years | Cluster, 1 year | Cluster, 3 years |
+|---|---|---|---|---|
+| 100 | 78 MB | 233 MB | 203 MB | 608 MB |
+| 1,000 | 776 MB | 2.3 GB | 2.0 GB | 6.1 GB |
+
+What it means: nothing deletes history rows (no task or job prunes them), so they grow with claims and nothing
+else; at 100 claims a day the droplet's history stays in the hundreds of MB for years. A backup grows by the same
+amount, less after compression, since much of each row is repeated JSON keys (not measured). In the cluster, more
+than half of the bytes are delivery and ledger rows: bookkeeping for delivery and for each reader's "applied
+once", not history; pruning it is not planned. The hosted database's size limit is UNRECONCILED (not read).
+
 ## Still UNRECONCILED, and not by omission
 
 Load runs stub X, the paid model and the price feed — that is what makes them safe to run (FR-008). So no
