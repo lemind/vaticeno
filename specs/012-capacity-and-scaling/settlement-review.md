@@ -3,8 +3,22 @@
 A fresh agent with only `settle/worker.py`, `settle/chain.py`, `settle/tron.py` and the escrow contracts
 (`contracts/src/Escrow.sol`, `EscrowV2.sol`); it also read `hold_lock` in `settle/lock.py` to confirm autocommit.
 Read only, nothing run; what web3 and tronpy raise is inferred. Reported as written (ADR 016), lightly formatted.
-The author checked F1 and F2 against the code afterwards (notes in *italics*). Nothing here is fixed yet; this code
-predates spec 012, which did not change the send path.
+The author checked F1 and F2 against the code afterwards (notes in *italics*). This code predates spec 012.
+
+**Fixed the same day (T1256p)**, each with a test that fails on the old code:
+
+| # | What changed |
+|---|---|
+| F1 | A send whose nonce the node no longer knows frees it: the next send reuses it (one nonce mines once, so never twice). A void still unconfirmed with under 24 hours of its hold left alerts once (`void_stuck`, migration 0036). |
+| F2 | Each settlement row fails on its own, logged and alerted (`settle_row_failed`); the matched and settle steps are isolated like the void step. The missing-deadline row is unreachable: a claim with no deadline is expired, never locked (`src/lifecycle/lock.ts`), the wager path requires one, and 0001's trigger freezes the field once locked. |
+| F5 | Only a revert counts as a refusal; a node error raises and is retried. A void refused because the hold ended during the pass is recorded late, with no call to the guardian. |
+| F6 | Not a defect on EVM: the gas estimate already refuses a settle that would revert. On Tron the settle is now asked first. |
+| F7 | The hash (Tron: the id) is stored before the broadcast, for settles and voids. |
+| F8 | A Tron transaction failed only at the top level now fails. |
+
+Not fixed: F3 (a settle undone by a reorg after its receipt; re-reading sent rows would add a state, and these
+chains' sequencers make it unlikely), F4 (a comment in the deployed, verified contract source; editing it would
+break the match), F9 (v1 is deployed and immutable).
 
 **Summary.** The contract is the double-spend guard: settle and void only act on a Matched or Settled stake, payout
 only on Settled; void only before `settledAt + window`, payout only at or after it (EscrowV2.sol:259-315). No two

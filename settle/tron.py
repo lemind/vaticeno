@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 
 from eth_abi import decode, encode
 from eth_account import Account
@@ -137,22 +138,27 @@ class TronEscrow:
             raise RuntimeError(f"solidity node refused {signature}: {reply}")
         return decode(types, bytes.fromhex(reply["constant_result"][0]))
 
-    def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
+    def send_void(self, stake: Stake, code: int, evidence: bytes,
+                  record: Callable[[str], None] | None = None) -> str | None:
         """As on EVM (spec 011): asked first, since a refused call costs no TRX; None when the contract would refuse."""
         parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, code, evidence])
         if not self._would_succeed("voidStake(uint256,uint8,bytes32)", parameter):
             return None
-        return self._send(self.contract.functions.voidStake(stake.id, code, evidence))
+        return self._send(self.contract.functions.voidStake(stake.id, code, evidence), record)
 
     @property
     def ledger_address(self) -> str:
         return self.hex_address.lower()
 
-    def send_settle(self, stake: Stake, outcome: str, evidence: bytes) -> str:
+    def send_settle(self, stake: Stake, outcome: str, evidence: bytes,
+                    record: Callable[[str], None] | None = None) -> str:
         current = self.stake(stake.id)
         if current.state != "Matched" or current.claim_hash != stake.claim_hash:
             raise ChainMismatch(f"stake {stake.id} is {current.state}, not the matched stake that was read")
-        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence))
+        parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, OUTCOMES[outcome], evidence])
+        if not self._would_succeed("settle(uint256,uint8,bytes32)", parameter):
+            raise RuntimeError(f"the contract refuses to settle stake {stake.id} now")  # retried, no TRX burned
+        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence), record)
 
     def chain_time(self) -> int:
         block = self.client.get_latest_block()
@@ -182,8 +188,9 @@ class TronEscrow:
             time.sleep(3)
         self._spent_sun.append(int(info.get("fee", 0)))  # energy and bandwidth, burned even when the call failed
         result = info.get("receipt", {}).get("result", "SUCCESS")
-        if result != "SUCCESS":
-            raise RuntimeError(f"{tx_hash} failed on chain: {result}")
+        # A failed transaction may say so only at the top level (T1256p): either one fails it.
+        if result != "SUCCESS" or info.get("result") == "FAILED":
+            raise RuntimeError(f"{tx_hash} failed on chain: {result} {info.get('result', '')}".strip())
 
     def drain_costs(self) -> list[int]:
         spent, self._spent_sun = self._spent_sun, []
@@ -215,10 +222,15 @@ class TronEscrow:
             owed_usdc=int(self.contract.functions.lockedTotal()) + int(self.contract.functions.creditTotal()),
         )
 
-    def _send(self, call) -> str:
+    def _send(self, call, record: Callable[[str], None] | None = None) -> str:
         # The call comes from `self.contract`, bound to the escrow's address at start: it can be sent nowhere else.
-        sent = call.with_owner(self.owner).fee_limit(FEE_LIMIT_SUN).build().sign(self.key).broadcast()
-        return "0x" + sent.txid
+        # `record` stores the id before the broadcast, as on EVM.
+        signed = call.with_owner(self.owner).fee_limit(FEE_LIMIT_SUN).build().sign(self.key)
+        txid = "0x" + signed.txid
+        if record:
+            record(txid)
+        signed.broadcast()
+        return txid
 
     def _would_succeed(self, signature: str, parameter: bytes) -> bool:
         reply = self.client.provider.make_request("wallet/triggerconstantcontract", {

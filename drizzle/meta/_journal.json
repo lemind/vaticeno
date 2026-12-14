@@ -253,6 +253,13 @@
       "when": 1793080800000,
       "tag": "0035_final_decision",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1793167200000,
+      "tag": "0036_void_stuck_alert",
+      "breakpoints": true
     }
   ]
 }

@@ -331,6 +331,9 @@ of it settled these changes. Each is a task, T1256f–T1256o.
   verdict. Delivery rows for RabbitMQ stay one per event where it runs: filtering them by the feed's author list would
   couple recording to the feed. The consumer section above, contracts/events.md "Task queue" and the changelog
   entry are rewritten with it.
+- **Settlement review fixes** (T1256p, `settlement-review.md`): a dropped transaction's nonce is reused, a void
+  stuck near its hold's end alerts, each settlement row fails alone, hashes are stored before the broadcast, Tron
+  settles are asked first and a top-level failure counts. No change to what is sent or when.
 - **Tests that guard a lock assert on the lock**: the publisher test pauses the first holder and checks `pg_locks`
   and that the second sink is never called (mutation M5); two connections recording one stake's chain events at
   once write one set (M10).

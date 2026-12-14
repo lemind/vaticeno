@@ -19,6 +19,7 @@ from eth_account import Account
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
+from settle import worker as worker_module
 from settle.chain import ChainMismatch, Escrow, claim_hash
 from settle.worker import heartbeat, read_key, record_tron_costs, register, run_once
 
@@ -330,11 +331,11 @@ def test_a_chain_error_on_one_claim_never_stops_the_others(chain, db, monkeypatc
 
     real_send = chain["client"].send_settle
     calls = {"n": 0}
-    def fails_once(stake, outcome, evidence):
+    def fails_once(stake, outcome, evidence, record=None):
         calls["n"] += 1
         if calls["n"] == 1:
             raise ContractLogicError("execution reverted: TooLate()")
-        return real_send(stake, outcome, evidence)
+        return real_send(stake, outcome, evidence, record)
     monkeypatch.setattr(chain["client"], "send_settle", fails_once)
 
     run = run_once(db["worker"], chain["client"], _now(w3))
@@ -859,3 +860,146 @@ def test_an_error_in_the_void_step_never_stops_payouts(chain_v2, db, monkeypatch
     monkeypatch.setattr("settle.worker.void_corrected", broken)
     assert run_once(db["worker"], chain_v2["client"], _now(w3)).finished == 1
     assert _stake_state(escrow, stake_id) == STATE_PAID
+
+
+# ---- independent settlement review (spec 012 T1256p, settlement-review.md) ----
+
+
+class _Recorder:
+    """The alerts a pass raises, by name; the real class sends them to Sentry."""
+
+    def __init__(self):
+        self.raised: list[str] = []
+
+    def raise_once(self, name, network, detail):
+        self.raised.append(name)
+
+    def clear(self, name, network):
+        pass
+
+    def raise_alert(self, event, network, detail, key=None):
+        self.raised.append(event)
+
+
+def test_a_dropped_settle_frees_its_nonce_and_the_resend_mines(chain, db, monkeypatch):
+    """Review F1: before, the resend took the next nonce and waited behind the gap until a restart."""
+    w3, client = chain["w3"], chain["client"]
+    claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY)
+    stake_id = _matched_stake(chain, db, claim)
+    _warp_to(w3, claim["deadline"] + 3600)
+    _final_verdict(db["owner"], claim, "hit")
+
+    def never_mined(tx):
+        raise RuntimeError(f"{tx} not mined after 120s")
+    monkeypatch.setattr(client, "wait_mined", never_mined)
+    w3.provider.make_request("evm_setAutomine", [False])
+    try:
+        assert run_once(db["worker"], client, _now(w3)).retrying == 1
+        [first] = _row(db["owner"], claim)["tx_references"]
+        w3.provider.make_request("anvil_dropTransaction", [first])
+        assert run_once(db["worker"], client, _now(w3)).retrying == 1, "dropped, so sent again"
+        w3.provider.make_request("evm_mine", [])
+    finally:
+        w3.provider.make_request("evm_setAutomine", [True])
+        w3.provider.make_request("evm_mine", [])
+    assert len(_row(db["owner"], claim)["tx_references"]) == 2
+    assert _stake_state(chain["escrow"], stake_id) == STATE_SETTLED
+
+
+def test_one_bad_settlement_row_never_stops_the_others_or_the_voids(chain_v2, db, monkeypatch):
+    """Review F2: before, a row that raised anything but a chain error ended the pass before the void step. A
+    claim with no deadline cannot be the cause (locking expires it; 0001's trigger freezes the field), so the
+    row raises a plain bug instead."""
+    w3, client, owner = chain_v2["w3"], chain_v2["client"], db["owner"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(owner, claim, "miss")
+    broken = _locked_claim(owner, _chain_now(w3) + 3 * DAY, networks=(str(w3.eth.chain_id),))
+    _final_verdict(owner, broken, "hit")
+    real = worker_module._settle_claim
+
+    def buggy(conn, escrow, row, run):
+        if row["slug"] == broken["slug"]:
+            raise AttributeError("'NoneType' object has no attribute 'timestamp'")
+        return real(conn, escrow, row, run)
+    monkeypatch.setattr(worker_module, "_settle_claim", buggy)
+    alerts = _Recorder()
+    run = run_once(db["worker"], client, _now(w3), alerts=alerts)
+    assert (run.row_errors, run.voided) == (1, 1)
+    assert _stake_state(chain_v2["escrow"], stake_id) == STATE_VOIDED
+    assert "settle_row_failed" in alerts.raised
+
+
+def test_a_void_still_unconfirmed_near_the_end_of_its_hold_alerts_once(chain_v2, db, monkeypatch):
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    correction = _correct(db["owner"], claim, "miss")
+    db["owner"].execute("""
+        insert into stake_voids
+          (network, escrow, stake_id, claim_id, correction_id, chain_reason, tx_references, attempts)
+        values (%s, %s, %s, %s, %s, 2, array['0x' || repeat('ef', 32)], 1)
+    """, (client.network, client.ledger_address, str(stake_id), claim["id"], correction))
+    monkeypatch.setattr(client, "in_flight", lambda tx: True)
+    run_once(db["worker"], client, _now(w3))
+    assert _alerts(db["owner"], "void_stuck") == 0, "a whole day of the hold left: not yet"
+    _warp_to(w3, _hold_end(escrow, stake_id) - 3600)
+    for _ in range(2):
+        run_once(db["worker"], client, _now(w3))
+    assert _alerts(db["owner"], "void_stuck") == 1
+
+
+def test_a_void_refused_because_the_hold_ended_mid_pass_is_late_not_a_call_to_the_guardian(chain_v2, db, monkeypatch):
+    """Review F5: the pass reads the chain's time once; the refusal re-reads it before telling anyone to act."""
+    w3, escrow, client = chain_v2["w3"], chain_v2["escrow"], chain_v2["client"]
+    claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+    _correct(db["owner"], claim, "miss")
+    hold_end = _hold_end(escrow, stake_id)
+
+    def hold_ends_meanwhile(*_args):
+        _warp_to(w3, hold_end)
+        return None
+    monkeypatch.setattr(client, "send_void", hold_ends_meanwhile)
+    run_once(db["worker"], client, _now(w3))
+    assert (_alerts(db["owner"], "void_failed"), _alerts(db["owner"], "void_late")) == (0, 1)
+    assert _voids(db["owner"], claim)[0]["state"] == "late"
+
+
+def test_a_node_error_while_asking_is_an_error_not_a_refusal(chain_v2, db, monkeypatch):
+    """Review F5: only a revert means the contract refuses; a node that fails must not read as one."""
+    client = chain_v2["client"]
+    _claim, stake_id = _settled(chain_v2, db, amount=100 * USDC)
+
+    class Down:
+        def call(self, *_args, **_kwargs):
+            raise ConnectionError("node down")
+    monkeypatch.setattr(client.contract.functions, "voidStake", lambda *_args: Down())
+    with pytest.raises(ConnectionError):
+        client.send_void(client.stake(stake_id), 2, b"\0" * 32)
+
+
+def test_a_settle_the_contract_refuses_now_is_never_sent(chain, db):
+    """Review F6, not a defect on EVM: the gas estimate already refuses a settle that would revert (Tron's is fixed)."""
+    w3, client = chain["w3"], chain["client"]
+    claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY)
+    stake_id = _matched_stake(chain, db, claim)
+    nonce = w3.eth.get_transaction_count(ORACLE.address)
+    with pytest.raises(ContractLogicError):
+        client.send_settle(client.stake(stake_id), "hit", b"\0" * 32)  # before the deadline: TooEarly
+    assert w3.eth.get_transaction_count(ORACLE.address, "pending") == nonce
+
+
+def test_a_settle_hash_is_recorded_before_its_broadcast(chain, db, monkeypatch):
+    """Review F7: a broadcast that fails or a crash after it leaves a hash to look for, never an unknown send."""
+    w3, client = chain["w3"], chain["client"]
+    claim = _locked_claim(db["owner"], _chain_now(w3) + 3 * DAY)
+    stake_id = _matched_stake(chain, db, claim)
+    _warp_to(w3, claim["deadline"] + 3600)
+    _final_verdict(db["owner"], claim, "hit")
+
+    def lost(_raw):
+        raise ConnectionError("connection reset during the broadcast")
+    monkeypatch.setattr(client.w3.eth, "send_raw_transaction", lost)
+    assert run_once(db["worker"], client, _now(w3)).retrying == 1
+    assert len(_row(db["owner"], claim)["tx_references"]) == 1
+    monkeypatch.undo()
+    assert run_once(db["worker"], client, _now(w3)).sent == 1, "never broadcast, so not in flight: sent again"
+    assert _stake_state(chain["escrow"], stake_id) == STATE_SETTLED

@@ -15,6 +15,9 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
 - The settlement worker holds its lock for as long as it runs, one per network, so a second copy can never send a
   settlement twice. It refuses to start on a database connection shared between sessions, where that lock would
   hold nothing, and stops when it finds its lock gone.
+- Settlement fixes from an independent review: a transaction the network dropped no longer holds up every later
+  one until a restart; a correction's refund still unconfirmed a day before its deadline alerts the owner; one
+  broken settlement no longer stops the others; a failed Tron transaction is no longer taken for a success.
 - The owner's status page updates by itself about a second after something changes, no reload needed.
 - Verdicts are also counted per author and per day in tables that can be rebuilt from scratch and checked against
   the live ones, groundwork for statistics pages.

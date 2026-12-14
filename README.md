@@ -288,7 +288,7 @@ Pages at `http://localhost:8088`, the status page at `http://status.localhost:80
 **How the work was judged** ([ADR 016](docs/decisions/016-judging-the-work.md)): pass/fail targets before the code,
 real crashes, 14 deliberate breakages of critical lines (all caught by the tests after the fixes), a complexity
 scan, and five review rounds, the last an independent read of the settlement worker
-([findings](specs/012-capacity-and-scaling/settlement-review.md)). T1256o is a later audit.
+([findings and fixes](specs/012-capacity-and-scaling/settlement-review.md)). T1256o is a later audit.
 
 ## Layout
 
