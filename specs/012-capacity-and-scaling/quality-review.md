@@ -12,6 +12,9 @@
 > - F7: the client's documentation says a message whose handler throws is delivered again, and the handlers do not
 >   swallow errors; it becomes a test (T1256k), not a suspected defect.
 > - "70 Python tests" counts settle and stats only; status was not run.
+> - Since fixed (2026-12-14): F1 (T1256h), F2 (T1256j; M5 now fails a test), F3 (T1256i), F4 (T1256f: production
+>   uses the session pooler; T1256g: the worker refuses a transaction pooler), F6 (T1256l; M10 now fails a test),
+>   F7 (T1256k, a test). The money-path review is `settlement-review.md`.
 
 # Engineering quality assessment: Capacity and Scaling (spec 012)
 

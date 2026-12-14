@@ -1,6 +1,6 @@
 # 016 — How a feature is judged beyond green tests
 
-**Date**: 2026-12-14 · **Decided by**: the owner, after four review rounds on spec 012 · **Status**: accepted ·
+**Date**: 2026-12-14 · **Decided by**: the owner, after four review rounds on spec 012 (a fifth, on the money path, followed) · **Status**: accepted ·
 **Relates to**: spec 012 (`specs/012-capacity-and-scaling/`, its `quality-review.md` and tasks T1256f–T1256o),
 ADR 011
 
@@ -45,6 +45,7 @@ Rules that come with it:
 | 2026-12-13 (fixed 12-14) | Outside LLM, given a summary of 12 decisions | Production would write delivery rows for brokers it never runs, a queue growing forever. The scaling claim ("more machines") overstated a one-laptop result. Settlement tests ran on the developer's database. | Fixed (T1256d): `EVENT_BROKERS`, a throwaway test database, precise wording |
 | 2026-12-14 | The author, a structured assessment (`quality-review.md`): mutations, complexity, change test, re-read code | 12 of 14 mutations caught. One test passed with the publisher lock removed. The test-database fix made earlier that day had made one test depend on test order. A repost "task" reposts whichever verdict the daily run picks, not its own claim. The settlement lock's production connection mode was unverified. | Plan T1256f–T1256o |
 | 2026-12-14 | Outside LLM, reviewing that assessment | Raised the settlement connection to a blocker, with a startup check. Preferred making the repost task do its own claim. Showed from the Kafka client's documentation that a throwing handler is retried. Asked for an independent money-path review and a storage-growth estimate. | Adopted, as below |
+| 2026-12-14 | A fresh agent given only the settlement worker and the escrow contracts (T1256n, `settlement-review.md`) | No way to send money twice: the contract guards it. A dropped transaction leaves a nonce gap that stalls every later send until a restart, so a corrected verdict's void can miss its hold; one bad outbox row stops a network's whole pass | Recorded, not fixed: the code predates spec 012 |
 
 Decisions on the findings:
 
@@ -84,8 +85,8 @@ Decisions on the findings:
 
 ## Accepted limitations
 
-- Every reviewer so far is an LLM, and two of the four rounds were the author reviewing itself. An independent money-path
-  review narrows this; a human review would close it.
+- Every reviewer so far is an LLM, and two of the five rounds were the author reviewing itself. The fresh-agent money-path
+  review narrowed this; a human review would close it.
 - The mutations were chosen by the author of the code. A high kill rate is evidence about those 14 lines, not a
   score for the system.
 - Performance evidence comes from one laptop, with one run per configuration. It shows relative behaviour, not

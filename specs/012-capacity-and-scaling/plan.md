@@ -306,7 +306,7 @@ compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
 
 Each step keeps the existing suite green, and each is deployable to the droplet with no broker configured.
 
-8. Quality review fixes (below), the settlement lock first: the deploy waits for T1256f and T1256g.
+8. Quality review fixes (below), the settlement lock first: the deploy waited for T1256f and T1256g (done 2026-12-14).
 
 ## Quality review (2026-12-14, ADR 016)
 

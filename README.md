@@ -286,8 +286,9 @@ Pages at `http://localhost:8088`, the status page at `http://status.localhost:80
 - The cluster needs 4.3 GB; the droplet has 139 MB free.
 
 **How the work was judged** ([ADR 016](docs/decisions/016-judging-the-work.md)): pass/fail targets before the code,
-real crashes, 14 deliberate breakages of critical lines (12 caught by the tests), a complexity scan, and four
-review rounds; the open fixes are tasks T1256f–T1256n (T1256o is a later audit).
+real crashes, 14 deliberate breakages of critical lines (all caught by the tests after the fixes), a complexity
+scan, and five review rounds, the last an independent read of the settlement worker
+([findings](specs/012-capacity-and-scaling/settlement-review.md)). T1256o is a later audit.
 
 ## Layout
 
