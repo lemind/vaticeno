@@ -305,6 +305,35 @@ compose.yaml (test profile: kafka, rabbitmq, redis, pgbouncer)
 
 Each step keeps the existing suite green, and each is deployable to the droplet with no broker configured.
 
+8. Quality review fixes (below), the settlement lock first: the deploy waits for T1256f and T1256g.
+
+## Quality review (2026-12-14, ADR 016)
+
+The author's assessment (`quality-review.md`: 14 mutations, a complexity scan, a change test) and an outside review
+of it settled these changes. Each is a task, T1256f–T1256o.
+
+- **Settlement lock, fail closed** (`settle/lock.py`, `settle/worker.py`): at start the worker refuses a
+  `DATABASE_URL_SETTLE` on port 6543 (a transaction pooler, where a session advisory lock means nothing); every
+  pass checks `pg_locks` for an advisory lock granted to `pg_backend_pid()` and exits otherwise, so a pooler that
+  moves the session stops the worker instead of letting it send. The droplet's URL is read (host and port only)
+  before the deploy.
+- **Tests own their data** (`stats/tests/test_rebuild.py`): the rebuild test empties the event tables inside its
+  own rolled-back transaction, so the order of the run cannot change its result.
+- **A repost task reposts its own claim** (`src/content/verdict-run.ts`, `src/content/repost-consumer.ts`): the
+  daily run's checks (no correction, no STOP, not reposted before, daily cap, spend cap) are applied to the task's
+  claim alone; it reposts that claim or is skipped with the reason. The daily timer keeps choosing the newest
+  verdict. Delivery rows for RabbitMQ stay one per event: filtering them by the feed's author list would couple
+  recording to the feed.
+- **Tests that guard a lock assert on the lock**: the publisher test pauses the first holder and checks `pg_locks`
+  and that the second sink is never called (mutation M5); two connections recording one stake's chain events at
+  once write one set (M10).
+- **A throwing Kafka handler**: one integration test that an effect throwing once is applied on the redelivery.
+- **Storage growth**: bytes per event with its indexes, measured locally, and production's claims per day, read
+  only, projected over one and three years, into `capacity.md`.
+- **Money path, independent review**: a fresh agent given only the settlement worker and escrow client, none of
+  this feature's reasoning: send, unclear RPC result, resend, a transaction already on chain, correction in the
+  hold, void racing payout, crash between send and record.
+
 ## Complexity Tracking
 
 | Violation | Why needed | Simpler alternative rejected because |
