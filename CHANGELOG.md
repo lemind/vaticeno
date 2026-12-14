@@ -24,6 +24,13 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
   minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
   setup runs the whole service with stand-ins for X and the model.
 
+## 1.17.7 — 2026-12-07
+
+Updating Vaticeno no longer takes down the other site on the same server.
+
+- Smaller fixes: the server's web configuration now takes in other projects' sites from their own files, so a
+  Vaticeno update no longer removes printer.n30sk.cc, which happened twice today.
+
 ## 1.17.6 — 2026-12-07
 
 The weekly "Coming due this week" post is gone.
