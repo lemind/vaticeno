@@ -13,7 +13,8 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
 - The bot keeps its place in the mentions and its X login in the database instead of files on the server, so a
   second server could take over. The files stay as a copy, for going back.
 - The settlement worker holds its lock for as long as it runs, one per network, so a second copy can never send a
-  settlement twice.
+  settlement twice. It refuses to start on a database connection shared between sessions, where that lock would
+  hold nothing, and stops when it finds its lock gone.
 - The owner's status page updates by itself about a second after something changes, no reload needed.
 - Verdicts are also counted per author and per day in tables that can be rebuilt from scratch and checked against
   the live ones, groundwork for statistics pages.

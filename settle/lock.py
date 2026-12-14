@@ -1,12 +1,14 @@
 """One sending worker per market, whatever runs (spec 012 research R9).
 
 One session holds an advisory lock on the network for the worker's life, and every pass runs on it; lost, the
-worker exits for its supervisor to restart. Session pooler only (research R9).
+worker exits for its supervisor to restart. Session pooler only: the lock cannot tell it is behind a transaction
+pooler, so the deploy declares which in `DATABASE_POOLER` (research R9, ADR 016).
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 import psycopg
@@ -25,6 +27,13 @@ def lock_name(network: str) -> str:
     return f"settle:{network}"
 
 
+def assert_session_pooler(env: dict[str, str] | None = None) -> None:
+    """Refuses to start behind a transaction pooler, as `src/jobs/lock.ts` does: there the lock holds nothing."""
+    pooler = (env if env is not None else os.environ).get("DATABASE_POOLER") or "session"
+    if pooler != "session":
+        raise SystemExit(f"session advisory lock refused: DATABASE_POOLER={pooler} (the settle worker needs session)")
+
+
 def try_lock(url: str, network: str) -> psycopg.Connection | None:
     """The connection holding the lock, or None when another worker holds it."""
     conn = psycopg.connect(url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_SECONDS, **KEEPALIVE)
@@ -37,6 +46,7 @@ def try_lock(url: str, network: str) -> psycopg.Connection | None:
 
 def hold_lock(url: str, network: str) -> psycopg.Connection:
     """Waits until this worker holds the network's lock; the connection must stay open for the worker's life."""
+    assert_session_pooler()
     while True:
         try:
             conn = try_lock(url, network)
@@ -51,9 +61,20 @@ def hold_lock(url: str, network: str) -> psycopg.Connection:
 
 
 def ensure_held(conn: psycopg.Connection, network: str) -> None:
-    """Exits non-zero when the lock's connection is gone: another worker may already hold the lock."""
+    """Exits non-zero unless this session still holds the network's lock: another worker may hold it now.
+
+    A backstop for a session that moved or dropped, not a pooler test: a pooler that kept the server session would
+    still show the lock here (ADR 016)."""
     try:
-        conn.execute("select 1")
+        row = conn.execute(
+            "select exists (select 1 from pg_locks where locktype = 'advisory' and granted"
+            " and pid = pg_backend_pid() and objsubid = 1"
+            " and ((classid::bigint << 32) | objid::bigint) = hashtext(%s)::bigint)",
+            (lock_name(network),),
+        ).fetchone()
     except psycopg.Error:
         log.exception("settle.lock_lost network=%s", network)
         raise SystemExit(1) from None
+    if not (row and row[0]):
+        log.error("settle.lock_lost network=%s: the session no longer holds it", network)
+        raise SystemExit(1)

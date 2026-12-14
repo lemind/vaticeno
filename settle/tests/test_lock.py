@@ -3,7 +3,7 @@
 import psycopg
 import pytest
 
-from settle.lock import ensure_held, try_lock
+from settle.lock import assert_session_pooler, ensure_held, hold_lock, try_lock
 
 NETWORK = "84532"
 
@@ -38,3 +38,30 @@ def test_a_dropped_lock_connection_exits_non_zero(url):
         ensure_held(held, NETWORK)
     assert stopped.value.code == 1
     held.close()
+
+
+def test_behind_a_transaction_pooler_the_worker_refuses_to_start(url, monkeypatch):
+    monkeypatch.setenv("DATABASE_POOLER", "transaction")
+    with pytest.raises(SystemExit, match="DATABASE_POOLER=transaction"):
+        hold_lock(url, NETWORK)
+    assert_session_pooler({})  # unset is the session default
+    assert_session_pooler({"DATABASE_POOLER": "session"})
+
+
+def test_a_live_connection_without_the_lock_exits_non_zero(url):
+    with psycopg.connect(url, autocommit=True) as plain:
+        with pytest.raises(SystemExit) as stopped:
+            ensure_held(plain, NETWORK)
+        assert stopped.value.code == 1
+
+
+@pytest.mark.parametrize("network", [NETWORK, "8453", "42161-usdt", "728126428"])
+def test_the_holder_passes_the_check_whatever_the_sign_of_the_lock_key(url, network):
+    held = try_lock(url, network)
+    assert held is not None
+    try:
+        ensure_held(held, network)
+        with pytest.raises(SystemExit):
+            ensure_held(held, "another-network")
+    finally:
+        held.close()

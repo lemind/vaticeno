@@ -66,6 +66,9 @@ spec:
               value: /keys/oracle.key
             - name: EVENT_BROKERS
               value: {{ $.Values.env.EVENT_BROKERS | quote }}
+            # The worker refuses anything else; DATABASE_URL_SETTLE must be a direct or session-pooled connection.
+            - name: DATABASE_POOLER
+              value: session
             - name: DATABASE_URL_SETTLE
               valueFrom:
                 secretKeyRef:

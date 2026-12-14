@@ -124,7 +124,11 @@ every row on 2026-12-08 (T1202).
   is lost the next statement fails, so at most the send in flight completes. No lock: the worker logs, waits and
   retries without sending. A dropped lock connection: the worker exits non-zero, and Kubernetes restarts it. TCP
   keepalives notice a dead peer in about a minute (UNRECONCILED). SIGTERM stops it after the pass in hand. The
-  workers reach Postgres through the session pooler.
+  workers reach Postgres directly or through a session pooler, never a transaction pooler: there each statement
+  can land on another server session, so the lock holds nothing, and advisory locks are re-entrant per session, so
+  the worker cannot see this from inside. The deploy declares it instead: `DATABASE_POOLER` (default `session`),
+  and the worker refuses to start under `transaction`, as the Node jobs do. Each pass also checks `pg_locks` for
+  its own lock, a backstop for a session that moved, not a pooler test (ADR 016, T1256g).
 
 ## R10. Releases and migrations
 
