@@ -82,7 +82,7 @@ Already fixed and re-verified today: production writing undelivered pending rows
 | Reliability | Partial | Kafka stopped for an hour with nothing lost; crash tests with real SIGKILL; real Kafka container restart | F7; RabbitMQ restart only simulated |
 | Data integrity | Strong evidence | DB constraints (seq, chain-state uniqueness, type CHECK, one correction per claim); M1, M11 caught | — |
 | Concurrency correctness | Partial | Row-lock sequence test, reader advisory lock, M2 and M3 caught | F2 and F6: two lock paths untested |
-| Security | Partial | X token AES-256-GCM with AAD and a key id; WebSocket re-checks the session per message and requires an exact origin; metrics on a separate port | No dependency audit run; Kubernetes RBAC not reviewed |
+| Security | Partial | X token AES-256-GCM with AAD and a key id; WebSocket re-checks the session per message and requires an exact origin; metrics on a separate port | Dependency audit and Kubernetes access review done 2026-12-14 (`audit.md`): a critical `tar` at install time through the Kafka client; every Node pod loads every secret; no security context or NetworkPolicy |
 | Financial integrity | Partial | Settlement change is semantically identical (M9 caught); worker lock tested (M12 caught); chain events never block payouts (own `try`) | F4 unverified in production; the settlement code itself not re-audited here |
 | Performance | Partial | Measured, with method stated | F8; production capacity unmeasured |
 | Maintainability | Partial | No new function above complexity 20 (repo-wide 13 flagged, 0 in new files); Python 1 new over 10 (`main`, 11) | 12 new functions over 50 lines (largest: `createVerdictExport` 111, `src/cache/redis.ts` 101); F10 |
@@ -203,8 +203,8 @@ but they are isolated from production, and removing them would remove the featur
 
   Supported: Node page serving is CPU-bound per process, and copies on one host give 1.35× from one to four.
   Not supported: scaling across machines, or production capacity.
-- Not assessed: a full re-audit of the settlement code from earlier specs, Kubernetes RBAC, a dependency
-  vulnerability audit, and a human code review.
+- Not assessed: a full re-audit of the settlement code from earlier specs, and a human code review. Kubernetes
+  access and the dependency audit were done later the same day (`audit.md`).
 
 ## I. Recommended next actions
 
