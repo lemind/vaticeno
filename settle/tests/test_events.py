@@ -3,6 +3,9 @@ On anvil started by the tests themselves, as test_worker.py does; anvil finalize
 
 from __future__ import annotations
 
+import threading
+import time
+
 import psycopg
 import pytest
 
@@ -273,3 +276,52 @@ def test_a_busy_claim_ends_only_that_stakes_write(db, monkeypatch):
         holder.rollback()
         holder.close()
     assert observe_stakes(db["worker"], _AllMatched()) == 1
+
+
+def test_two_workers_recording_one_stake_at_once_write_one_set_and_the_other_nothing(chain_v2, db, scratch_db):
+    """Both read "missing" while a third session holds the claim; the re-check under the lock stops the second."""
+    fx, owner = chain_v2, db["owner"]
+    w3, escrow = fx["w3"], fx["escrow"]
+    claim = _locked_claim(owner, _chain_now(w3) + 3 * DAY)
+    run_once(db["worker"], fx["client"], _now(w3))
+    stake = _open(fx, db, claim)
+    _send(w3, TAKER, escrow.functions.accept(stake))
+    _observe(fx, db)  # lists the claim's stakes; the match is not final yet
+    w3.provider.make_request("evm_mine", [])
+
+    second = psycopg.connect(scratch_db, autocommit=True, connect_timeout=3)
+    second.execute("set role settle_rw")
+    # No key update: it blocks the step's `for update` and nothing else (a stake_watch row's key share passes).
+    blocker = psycopg.connect(scratch_db, connect_timeout=3)
+    blocker.execute("select 1 from claims where id = %s for no key update", (claim["id"],))
+    results: dict[str, object] = {}
+
+    def record(name: str, conn) -> None:
+        try:
+            results[name] = observe_stakes(conn, fx["client"])
+        except Exception as error:  # kept for the assertion below to name
+            results[name] = error
+
+    threads = [threading.Thread(target=record, args=(name, conn)) for name, conn in
+               (("first", db["worker"]), ("second", second))]
+    try:
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + 1.5  # inside the step's 2 s lock_timeout
+        waiting = 0
+        while waiting < 2 and time.monotonic() < deadline:
+            waiting = owner.execute("""select count(*) from pg_stat_activity
+                where wait_event_type = 'Lock' and query like 'select 1 from claims where id = %% for update'"""
+                                    ).fetchone()[0]
+            time.sleep(0.02)
+        assert waiting == 2, "both workers read the stake as missing and wait on the claim"
+    finally:
+        blocker.rollback()
+        blocker.close()
+        for thread in threads:
+            thread.join(timeout=30)
+        second.close()
+    assert all(isinstance(n, int) for n in results.values()), results
+    assert sorted(results.values()) == [0, 1], results
+    assert [e[1] for e in _events(owner, claim["id"])] == ["stake.matched"]
+    assert _seq(owner, claim["id"]) == 1

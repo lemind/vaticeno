@@ -150,6 +150,39 @@ describe('the publisher', () => {
       assert.deepEqual(seqs, [1, 2]);
   });
 
+  test('a reader effect that throws once is applied on the redelivery: the offset is committed after it', async () => {
+    const { verdictId } = await judged('611');
+    const sink = await kafkaSink(kafka, topic);
+    try {
+      await publishBatch(t.db, sink);
+    } finally {
+      await sink.close();
+    }
+    let tries = 0;
+    let applied!: () => void;
+    const effect = new Promise<void>((resolve) => (applied = resolve));
+    const consumer = await consumeLog(
+      kafka,
+      { groupId: `test-${randomUUID()}`, topic },
+      async (message) => {
+        if (message.eventId !== verdictId) return;
+        if (++tries === 1) throw new Error('the effect failed once');
+        applied();
+      },
+    );
+    try {
+      await Promise.race([
+        effect,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('never redelivered')), 60_000),
+        ),
+      ]);
+    } finally {
+      await consumer.disconnect();
+    }
+    assert.equal(tries, 2, 'read again after the throw, then applied once');
+  });
+
   test("only a listed author's verdict goes to RabbitMQ; every other event is not applicable there", async () => {
     const listed = await judged(LISTED);
     const other = await judged('502');
@@ -284,28 +317,47 @@ describe('the publisher', () => {
     assert.deepEqual(sent, [second.id, first.id], 'A is not skipped');
   });
 
-  test('a second publisher beside the first publishes nothing while the first holds its lock', async () => {
+  test('a second publisher beside the first waits on the lock while the first is mid-send', async () => {
     await judged('601');
     const calls = { first: 0, second: 0 };
-    const counting = (name: 'first' | 'second'): BrokerSink => ({
+    let entered!: () => void;
+    const midSend = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const sink = (name: 'first' | 'second'): BrokerSink => ({
       broker: 'kafka',
       send: async (batch) => {
         calls[name] += batch.length;
+        if (name === 'first' && calls.first === batch.length) {
+          entered();
+          await gate; // the first holder pauses with its batch still pending
+        }
         return new Map(batch.map((e) => [e.id, 'delivered' as const]));
       },
     });
     const stop = new AbortController();
-    const firstRun = runPublisher(t.db, t.locks, counting('first'), {
+    const firstRun = runPublisher(t.db, t.locks, sink('first'), {
       signal: stop.signal,
       idleMs: 50,
     });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const secondRun = runPublisher(t.db, t.locks, counting('second'), {
+    await midSend;
+    const secondRun = runPublisher(t.db, t.locks, sink('second'), {
       signal: stop.signal,
       idleMs: 50,
     });
     await judged('602');
     await new Promise((resolve) => setTimeout(resolve, 500));
+    const holders = await t.sql<{ n: number }[]>`
+      select count(*)::int as n from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+        and ((classid::bigint << 32) | objid::bigint) = hashtext('events:publish:kafka')::bigint`;
+    assert.equal(holders[0]!.n, 1, 'one holder of the lock');
+    assert.equal(
+      calls.second,
+      0,
+      'the second sink is never called, pending rows or not',
+    );
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 300));
     stop.abort();
     await Promise.all([firstRun, secondRun]);
     assert.equal(calls.first, 4);
