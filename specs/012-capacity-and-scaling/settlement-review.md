@@ -10,7 +10,7 @@ The author checked F1 and F2 against the code afterwards (notes in *italics*). T
 | # | What changed |
 |---|---|
 | F1 | A send whose nonce the node no longer knows frees it: the next send reuses it (one nonce mines once, so never twice). A void still unconfirmed with under 24 hours of its hold left alerts once (`void_stuck`, migration 0036). |
-| F2 | Each settlement row fails on its own, logged and alerted (`settle_row_failed`); the matched and settle steps are isolated like the void step. The missing-deadline row is unreachable: a claim with no deadline is expired, never locked (`src/lifecycle/lock.ts`), the wager path requires one, and 0001's trigger freezes the field once locked. |
+| F2 | Each settlement row fails on its own, logged and alerted (`settle_row_failed`); the matched and settle steps are isolated like the void step. The missing-deadline row is unreachable: a claim with no deadline is expired, never locked (`src/lifecycle/lock.ts`), the wager path requires one, and 0001's trigger freezes the field once locked. Production, read only on 2026-12-14: 0 of 207 settlement rows. |
 | F5 | Only a revert counts as a refusal; a node error raises and is retried. A void refused because the hold ended during the pass is recorded late, with no call to the guardian. |
 | F6 | Not a defect on EVM: the gas estimate already refuses a settle that would revert. On Tron the settle is now asked first. |
 | F7 | The hash (Tron: the id) is stored before the broadcast, for settles and voids. |

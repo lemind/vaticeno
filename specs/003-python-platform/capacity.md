@@ -136,16 +136,18 @@ the droplet, with no broker named, it leaves none.
 | Total | | | **462 B** | **1,206 B** |
 
 At the seed's 4.6 events a claim, that is about **2.1 kB a claim on the droplet** and **5.5 kB in the cluster**.
-Production's claims per day were not read: a read-only count against the production database needs the owner's
-go-ahead, and the public verdict download is not deployed yet. So the projection is per rate:
+Production, read only on 2026-12-14 (owner's go-ahead): 149 claims since the first on 2026-09-30, about **2 a
+day** (43 in the last 30 days, 9 in the last 7); the whole database is 14.5 MB, the claims table 0.3 MB. No
+settlement row belongs to a claim without a deadline (0 of 207), as `settlement-review.md` F2 argued.
 
 | Claims a day | Droplet, 1 year | Droplet, 3 years | Cluster, 1 year | Cluster, 3 years |
 |---|---|---|---|---|
+| 2 (production today) | 1.6 MB | 4.7 MB | 4.0 MB | 12 MB |
 | 100 | 78 MB | 233 MB | 203 MB | 608 MB |
 | 1,000 | 776 MB | 2.3 GB | 2.0 GB | 6.1 GB |
 
 What it means: nothing deletes history rows (no task or job prunes them), so they grow with claims and nothing
-else; at 100 claims a day the droplet's history stays in the hundreds of MB for years. A backup grows by the same
+else; at today's rate history is a rounding error next to the 14.5 MB database, and at 100 claims a day the droplet's history stays in the hundreds of MB for years. A backup grows by the same
 amount, less after compression, since much of each row is repeated JSON keys (not measured). In the cluster, more
 than half of the bytes are delivery and ledger rows: bookkeeping for delivery and for each reader's "applied
 once", not history; pruning it is not planned. The hosted database's size limit is UNRECONCILED (not read).
