@@ -25,6 +25,7 @@ spec:
       labels:
         app: pgbouncer
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       containers:
         - name: pgbouncer
           image: {{ .Values.pgbouncer.image }}

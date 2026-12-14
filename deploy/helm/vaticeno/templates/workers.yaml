@@ -1,9 +1,10 @@
 # The event pipeline's processes (contracts/events.md). The publisher is one replica, never two at once; the readers
 # and the consumer may scale (KEDA, T1240). The consumer runs the feed in dry run unless values say otherwise.
 {{- $workers := list
-  (dict "name" "publisher" "script" "src/cli/events-publish.ts" "recreate" true)
+  (dict "name" "publisher" "script" "src/cli/events-publish.ts" "recreate" true "secrets" (list "RABBITMQ_URL"))
   (dict "name" "invalidator" "script" "src/cli/events-invalidate.ts" "scaled" true)
-  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "scaled" true "env" (dict "ENABLE_FEED" "true")) }}
+  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "scaled" true "env" (dict "ENABLE_FEED" "true")
+    "x" true "secrets" (list "RABBITMQ_URL")) }}
 {{- range $workers }}
 ---
 apiVersion: apps/v1
@@ -26,6 +27,10 @@ spec:
       labels:
         app: {{ .name }}
     spec:
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
-        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env) | nindent 8 }}
+        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env "x" .x "secrets" .secrets) | nindent 8 }}
 {{- end }}

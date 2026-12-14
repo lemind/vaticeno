@@ -4,8 +4,8 @@ FROM node:22.22-bookworm-slim
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-# tsx runs the code, so the dev dependencies come too, as on the droplet (deploy/deploy.sh runs npm ci).
-RUN npm ci --no-audit --no-fund && npm cache clean --force
+# Run-time packages only (tsx among them): linters, formatters and the type checker stay out (audit.md D3).
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY tsconfig.json ./
 COPY drizzle ./drizzle
 COPY fixtures ./fixtures

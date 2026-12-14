@@ -1,0 +1,43 @@
+# Who may open a connection to each store (audit.md K4). The public web pods read Postgres through PgBouncer and
+# the cache in Redis, nothing else; KEDA reads queue depth and lag, Prometheus the brokers' metrics.
+{{- if .Values.networkPolicy.enabled }}
+{{- $stores := list
+  (dict "app" "postgres" "on" .Values.postgres.enabled "web" false)
+  (dict "app" "pgbouncer" "on" .Values.pgbouncer.enabled "web" true)
+  (dict "app" "redis" "on" true "web" true)
+  (dict "app" "kafka" "on" true "web" false "from" (list "keda"))
+  (dict "app" "rabbitmq" "on" true "web" false "from" (list "keda" "monitoring"))
+  (dict "app" "anvil" "on" .Values.anvil.enabled "web" false) }}
+{{- range $stores }}
+{{- if .on }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .app }}-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .app }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            {{- if .web }}
+            {}
+            {{- else }}
+            matchExpressions:
+              - key: app
+                operator: NotIn
+                values: [web]
+            {{- end }}
+        {{- with .from }}
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ toJson . }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

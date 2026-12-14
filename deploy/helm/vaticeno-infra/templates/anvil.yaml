@@ -36,6 +36,7 @@ spec:
       labels:
         app: anvil
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       securityContext:
         fsGroup: 1000
       containers:
@@ -82,6 +83,7 @@ spec:
   backoffLimit: 10
   template:
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       restartPolicy: OnFailure
       containers:
         - name: deploy

@@ -334,6 +334,10 @@ of it settled these changes. Each is a task, T1256f–T1256o.
 - **Settlement review fixes** (T1256p, `settlement-review.md`): a dropped transaction's nonce is reused, a void
   stuck near its hold's end alerts, each settlement row fails alone, hashes are stored before the broadcast, Tron
   settles are asked first and a top-level failure counts. No change to what is sent or when.
+- **Audit fixes** (T1256q, `audit.md`): package updates; the Node image without development packages; in the
+  charts, each process names its secrets, no pod carries a service account token, containers run non-root and
+  read-only with no capabilities, NetworkPolicies close the stores to the web pods and the settlement workers to
+  all but Prometheus, infrastructure images are pinned by digest.
 - **Tests that guard a lock assert on the lock**: the publisher test pauses the first holder and checks `pg_locks`
   and that the second sink is never called (mutation M5); two connections recording one stake's chain events at
   once write one set (M10).

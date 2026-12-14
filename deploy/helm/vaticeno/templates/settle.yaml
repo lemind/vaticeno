@@ -20,13 +20,21 @@ spec:
     spec:
       # A SIGTERM stops the worker after the pass in hand; a pass with chain sends can take a minute or two.
       terminationGracePeriodSeconds: 180
+      {{- include "vaticeno.podSecurity" (dict "uid" 10001) | nindent 6 }}
       # The worker refuses a key file others can read: a copy of mode 600, owned by the worker's user.
       initContainers:
         - name: key
           image: {{ $.Values.images.python }}
           imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          # Root for the copy's owner alone: no capability beyond changing it, nothing else this pod runs is root.
           securityContext:
             runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
           command: [install, -m, "600", -o, "10001", -g, "10001", /secret/oracle.key, /keys/oracle.key]
           volumeMounts:
             - name: secret
@@ -38,6 +46,7 @@ spec:
           image: {{ $.Values.images.python }}
           imagePullPolicy: {{ $.Values.images.pullPolicy }}
           command: [python, -m, settle.worker]
+          {{- include "vaticeno.containerSecurity" $ | nindent 10 }}
           {{- with $.Values.metricsPort }}
           ports:
             - name: metrics
@@ -78,7 +87,11 @@ spec:
             - name: keys
               mountPath: /keys
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: secret
           secret:
             secretName: vaticeno-oracle-{{ .key }}
@@ -86,4 +99,24 @@ spec:
         - name: keys
           emptyDir:
             medium: Memory
+{{- end }}
+{{- if .Values.markets }}
+---
+# The settlement workers hold the oracle keys and serve nothing but metrics: only Prometheus may connect (audit.md K4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: settle-ingress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [{{ range $i, $m := .Values.markets }}{{ if $i }}, {{ end }}settle-{{ $m.key }}{{ end }}]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
 {{- end }}

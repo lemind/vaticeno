@@ -23,6 +23,7 @@ spec:
       labels:
         app: redis
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       containers:
         - name: redis
           image: {{ .Values.redis.image }}

@@ -47,6 +47,7 @@ spec:
       labels:
         app: kafka
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       containers:
         - name: kafka
           image: {{ $k.image }}
@@ -126,6 +127,7 @@ spec:
   backoffLimit: 20
   template:
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       restartPolicy: OnFailure
       containers:
         - name: topic

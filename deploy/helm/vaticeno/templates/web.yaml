@@ -26,9 +26,14 @@ spec:
         app: web
     spec:
       terminationGracePeriodSeconds: 30
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
-        {{- $env := merge (dict "ENABLE_JOBS" "false") .Values.web.env }}
-        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "web" "script" "src/web/server.ts" "pooler" "transaction" "httpPort" 3000 "env" $env) | nindent 8 }}
+        {{- /* The pages post nothing: no X login, so a web pod holds no X key (audit.md K1). */}}
+        {{- $env := merge (dict "ENABLE_JOBS" "false" "ENABLE_X" "false") .Values.web.env }}
+        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "web" "script" "src/web/server.ts" "pooler" "transaction" "httpPort" 3000 "env" $env "secrets" (list "CF_ANALYTICS_TOKEN")) | nindent 8 }}
           # Out of the ingress's endpoints before the server closes, so a scale-in answers no request with 502.
           lifecycle:
             preStop:

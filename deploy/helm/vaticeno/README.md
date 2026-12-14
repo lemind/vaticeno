@@ -15,4 +15,5 @@ takes two releases: the first stops every use of it, the second removes it.
 
 `up.sh` creates `vaticeno-secrets` (database addresses, the RabbitMQ address, stub X and model credentials,
 `X_TOKEN_KEY`, the status page's sign-in) and one `vaticeno-oracle-<market>` per market from the uncommitted
-`deploy/k3d/local.env`. No secret is in a values file or an image.
+`deploy/k3d/local.env`. No secret is in a values file or an image. Each process reads only the keys it names
+(`templates/_helpers.tpl`): the web pods hold no X key and no settlement address (`specs/012-capacity-and-scaling/audit.md`).

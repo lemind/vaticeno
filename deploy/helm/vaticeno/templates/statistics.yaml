@@ -21,10 +21,18 @@ spec:
       labels:
         app: statistics
     spec:
+      {{- include "vaticeno.podSecurity" (dict "uid" 10001) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: statistics
           image: {{ .Values.images.python }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- include "vaticeno.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           command: [python, -m, stats.consumer]
           env:
             {{- include "vaticeno.statsEnv" . | nindent 12 }}
@@ -44,10 +52,18 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      {{- include "vaticeno.podSecurity" (dict "uid" 10001) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: rebuild
           image: {{ $.Values.images.python }}
           imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          {{- include "vaticeno.containerSecurity" $ | nindent 10 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           command: [python, -m, stats.rebuild, --version, {{ . | quote }}]
           env:
             {{- include "vaticeno.statsEnv" $ | nindent 12 }}

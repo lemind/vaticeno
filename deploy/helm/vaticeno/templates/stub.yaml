@@ -26,10 +26,18 @@ spec:
       labels:
         app: stub
     spec:
+      {{- include "vaticeno.podSecurity" (dict "uid" 10001) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: stub
           image: {{ .Values.images.python }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- include "vaticeno.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           command: [python, -m, load.stub]
           env:
             - name: X_BOT_USER_ID

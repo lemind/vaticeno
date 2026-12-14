@@ -1,6 +1,6 @@
 # Dependency and Kubernetes access audit — 2026-12-14 (T1256o)
 
-Read only, nothing changed: a version change and the chart's settings need the owner's go-ahead (AGENTS.md).
+Read only at first; the owner then asked for fixes, recorded at the end (T1256q).
 Tools: `npm audit --omit=dev` on this branch and on `main`, the OSV database for each new package at its locked
 version, the lockfile, both Dockerfiles, and every template in both charts.
 
@@ -40,3 +40,19 @@ secret keys they name. The gaps:
 
 `values-prod.yaml` in both charts says it is "never applied": production stays on the droplet. These gaps are
 the chart's, not production's.
+
+## Fixed the same day (T1256q, owner: "fix what you can")
+
+| Finding | Done | Checked |
+|---|---|---|
+| D1 | Kafka client 1.11.1: `tar` 7.5.24 in place of 6.2.1, the critical advisories gone. One high remains, fixed only in `tar` 8, which breaks the client's binary download ("dest.on is not a function"); install time only | The binary re-downloaded and loads (librdkafka 2.16.0) |
+| D2 | `zod` 4.6.7, `fastify` 5.12.9, `@sentry/node` 11.27.0 (its `glob` fixed), `ws` 8.23.2 and `fast-uri` through the lockfile. `npm audit --omit=dev`: 1 high (`tar`, above) | Types, lint, unit and integration suites |
+| D3 | The Node image installs run-time packages only; `tsx` moved there, since it runs the code. `websockets` gets an upper bound (`<18`) | Python lockfile not made: building the image or resolving with pip was refused in this session |
+| K1 | Each Node process names its keys: every one reads the database, model and error-report keys; the bot, content jobs and repost consumer the X keys; the publisher and consumer RabbitMQ; the web pods neither, and run with X off (the pages post nothing) | Rendered per container; the bot answered 5 stub mentions once each |
+| K2 | `automountServiceAccountToken: false` on every pod, both charts | Rendered |
+| K3 | App pods run as their image's user, `runAsNonRoot`, seccomp `RuntimeDefault`, read-only root with a `/tmp` volume, no capabilities, no privilege escalation. The key copy stays root with `CHOWN` and `FOWNER` only | Every pod ready on k3d; the settlement worker read its key and holds its lock |
+| K4 | NetworkPolicies: Postgres, Kafka, RabbitMQ and the chain refuse the web pods; Kafka and RabbitMQ admit KEDA, RabbitMQ Prometheus; the settlement worker admits only Prometheus | From the web pod those four refuse and PgBouncer and Redis answer; from the bot all six answer; the settlement metrics port refuses the bot; every Prometheus target up; KEDA scalers ready, no errors |
+| K5 | Infrastructure images pinned by tag and digest, as the cluster ran them | Rendered |
+
+Not done: resource limits (they need a load run to size), TLS on the ingress (it needs a certificate issuer, and
+production stays on the droplet), a Redis password and Kafka authentication (the network rules stand in for them).

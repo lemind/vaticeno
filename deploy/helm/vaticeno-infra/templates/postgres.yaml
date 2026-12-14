@@ -25,6 +25,7 @@ spec:
       labels:
         app: postgres
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}

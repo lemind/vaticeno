@@ -13,6 +13,10 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: migrate
           image: {{ .Values.images.node }}
@@ -21,10 +25,16 @@ spec:
             - sh
             - -c
             - node --import tsx src/cli/db-migrate.ts && node --import tsx src/cli/events-backfill.ts
-          envFrom:
-            - secretRef:
-                name: vaticeno-secrets
+          {{- include "vaticeno.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: DATABASE_URL
             - name: DATABASE_POOLER
               value: session
             - name: LLM_MODE

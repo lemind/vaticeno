@@ -15,6 +15,10 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 10 }}
+          volumes:
+            - name: tmp
+              emptyDir: {}
           containers:
-            {{- include "vaticeno.nodeContainer" (dict "root" $ "name" "content" "script" "src/cli/content-job.ts" "args" (list $job)) | nindent 12 }}
+            {{- include "vaticeno.nodeContainer" (dict "root" $ "name" "content" "script" "src/cli/content-job.ts" "args" (list $job) "x" true) | nindent 12 }}
 {{- end }}

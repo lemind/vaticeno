@@ -24,6 +24,8 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
 - The whole verdict history can be downloaded as one spreadsheet file at https://vaticeno.n30sk.cc/verdicts.csv,
   one download at a time. A corrected verdict shows who corrected it and when; a download that takes nothing for
   30 seconds is cut off.
+- Security updates for the web server, input checking and error reporting libraries. In the local test setup, each
+  part now holds only the passwords it uses, runs without administrator rights, and can reach only what it needs.
 - Smaller changes: each visitor can load at most 120 pages a minute; a web page read as evidence is reused for 10
   minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
   setup runs the whole service with stand-ins for X and the model.

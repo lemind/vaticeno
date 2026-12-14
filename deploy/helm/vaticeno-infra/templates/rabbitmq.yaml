@@ -43,6 +43,7 @@ spec:
         # A changed topology or user restarts the broker, which imports definitions only at boot.
         checksum/definitions: {{ print (.Files.Get "rabbitmq/definitions.json") (.Files.Get "rabbitmq/local/users.json") | sha256sum | trunc 12 }}
     spec:
+      automountServiceAccountToken: false # nothing here talks to the Kubernetes API
       containers:
         - name: rabbitmq
           image: {{ .Values.rabbitmq.image }}
