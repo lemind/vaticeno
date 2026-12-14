@@ -1,6 +1,6 @@
 # 016 — How a feature is judged beyond green tests
 
-**Date**: 2026-12-14 · **Decided by**: the owner, after three review rounds on spec 012 · **Status**: accepted ·
+**Date**: 2026-12-14 · **Decided by**: the owner, after four review rounds on spec 012 · **Status**: accepted ·
 **Relates to**: spec 012 (`specs/012-capacity-and-scaling/`, its `quality-review.md` and tasks T1256f–T1256o),
 ADR 011
 
@@ -30,7 +30,9 @@ Rules that come with it:
 - **Money paths get their own independent review.** A fresh agent gets only the code, with none of the author's
   reasoning and none of the earlier reports.
 - **A finding is classified before it is acted on**: confirmed defect, high-confidence risk, design concern,
-  unknown, or preference. Only the first two block a deploy, and only on code that reaches production.
+  unknown, or preference. The first two block a deploy, and only on code that reaches production. So does an
+  unknown on a money path: an assumption that decides whether funds can move twice is checked before the deploy,
+  not after.
 - **The author's own assessment is labelled as such.** It must rest on things re-run, not on earlier claims.
 - **Outside reviews are weighed, not obeyed.** Each point is checked against the code, then accepted, reworded or
   rejected with a reason.
@@ -40,16 +42,22 @@ Rules that come with it:
 | Round | Reviewer | Found | Outcome |
 |---|---|---|---|
 | 2026-12-11 | The author, `/code-review high` (diff review from several angles, then a verify pass) | 10 bugs: an export shutdown race, a download that showed a corrected verdict with the original decision's time, stall handling, docs | All fixed (T1256b) |
-| 2026-12-13 | Outside LLM, given a summary of 12 decisions | Production would write delivery rows for brokers it never runs, a queue growing forever. The scaling claim ("more machines") overstated a one-laptop result. Settlement tests ran on the developer's database. | Fixed (T1256d): `EVENT_BROKERS`, a throwaway test database, precise wording |
-| 2026-12-14 | The author, a structured assessment (`quality-review.md`): mutations, complexity, change test, re-read code | 12 of 14 mutations caught. One test passed with the publisher lock removed. The test-database fix of the day before had made one test depend on test order. A repost "task" reposts whichever verdict the daily run picks, not its own claim. The settlement lock's production connection mode was unverified. | Plan T1256f–T1256o |
+| 2026-12-13 (fixed 12-14) | Outside LLM, given a summary of 12 decisions | Production would write delivery rows for brokers it never runs, a queue growing forever. The scaling claim ("more machines") overstated a one-laptop result. Settlement tests ran on the developer's database. | Fixed (T1256d): `EVENT_BROKERS`, a throwaway test database, precise wording |
+| 2026-12-14 | The author, a structured assessment (`quality-review.md`): mutations, complexity, change test, re-read code | 12 of 14 mutations caught. One test passed with the publisher lock removed. The test-database fix made earlier that day had made one test depend on test order. A repost "task" reposts whichever verdict the daily run picks, not its own claim. The settlement lock's production connection mode was unverified. | Plan T1256f–T1256o |
 | 2026-12-14 | Outside LLM, reviewing that assessment | Raised the settlement connection to a blocker, with a startup check. Preferred making the repost task do its own claim. Showed from the Kafka client's documentation that a throwing handler is retried. Asked for an independent money-path review and a storage-growth estimate. | Adopted, as below |
 
 Decisions on the findings:
 
-- **The settlement lock fails closed.**
-  - The worker refuses a connection on a transaction pooler's port.
-  - Every pass checks in `pg_locks` that its own session holds the lock, and exits otherwise.
-  - The deploy waits for the droplet's connection mode to be read.
+- **The settlement lock is never trusted to a transaction pooler.** That cannot be detected from inside a
+  connection: a pooler can keep routing a worker to the backend that holds the lock, and a second worker routed
+  there gets the same lock too, since advisory locks are re-entrant per backend. So:
+  - The connection mode is declared, as the Node side already does (`DATABASE_POOLER`), and the worker refuses to
+    start under `transaction`. A port number is not evidence: this repository's own PgBouncer runs in transaction
+    mode on 5432.
+  - The deploy waits until the droplet's connection is read (host and port, never the password) and is direct or
+    a session pooler.
+  - Each pass also checks in `pg_locks` that its session holds the lock. This only catches a session that moved to
+    another backend. It is a backstop, not detection.
 - **A repost task reposts its own claim**, under the same checks and caps as the daily run, or is skipped with a
   reason. A queue's retries and dead letters must describe the work the message names.
 - **Tests own their data.** A test either inserts what it compares, or starts from empty inside its own rolled-back
@@ -59,7 +67,8 @@ Decisions on the findings:
 - **The Kafka handler finding becomes a test instead of a fix.** The client re-delivers a message whose handler
   throws, and our handlers do not swallow errors; one integration test pins it.
 - **Rejected:** writing RabbitMQ delivery rows only for repost tasks. It would make recording an event depend on the
-  feed's author list, coupling two unrelated parts to save rows that are deleted on delivery.
+  feed's author list. The cost is kept and counted (T1256m): where RabbitMQ runs, each event leaves one permanent
+  `not_applicable` delivery row for it. On the droplet, which names no broker, there are none.
 
 ## Alternatives considered
 
