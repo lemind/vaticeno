@@ -1,6 +1,7 @@
 """Chain events (spec 012 FR-1203, data-model "Chain observation"): what each known stake's state says happened,
-written once into `events` with both brokers' pending rows. Reads are pinned to one finalized block per pass, so an
-event is never written from a state a reorganisation could take back. The worker still decides nothing: it records.
+written once into `events` with a pending row for each broker the deployment runs. Reads are pinned to one
+finalized block per pass, so an event is never written from a state a reorganisation could take back. The worker
+still decides nothing: it records.
 
 Each pass reads at most `EVENTS_STAKES_PER_PASS` unfinished stakes from `stake_watch`, never-read first, then the
 longest unread, so the list may grow without bound and no stake starves. A stake in an end state is never read again.
@@ -29,6 +30,14 @@ STATE_UNAVAILABLE = ("missing trie node", "historical state", "state is not avai
                      "state not available", "pruned")
 
 log = logging.getLogger("vaticeno.settle.events")
+
+
+def delivering_brokers() -> tuple[str, ...]:
+    """The brokers this deployment runs (EVENT_BROKERS); unset on the droplet, so its events leave no pending rows."""
+    named = {name.strip() for name in os.environ.get("EVENT_BROKERS", "").split(",") if name.strip()}
+    if unknown := named - set(BROKERS):
+        raise ValueError(f"EVENT_BROKERS names no broker: {sorted(unknown)}")
+    return tuple(broker for broker in BROKERS if broker in named)
 
 
 @dataclass(frozen=True)
@@ -140,7 +149,7 @@ def _record(conn: psycopg.Connection, escrow, claim_id: str, stake: Stake, seen:
             """, (claim_id, seq, event.type, Jsonb(facts),
                   datetime.fromtimestamp(event.occurred_at, UTC) if event.occurred_at else None,
                   escrow.network, contract, stake.id, seen.block_number, seen.block_hash)).fetchone()
-            for broker in BROKERS:
+            for broker in delivering_brokers():
                 conn.execute("insert into event_pending (event_id, broker, pos) values (%s, %s, %s)",
                              (event_id, broker, pos))
             log.info("events.recorded network=%s stake=%s type=%s seq=%s block=%s", escrow.network, stake.id,

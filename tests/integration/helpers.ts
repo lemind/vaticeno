@@ -17,6 +17,8 @@ export type TestDb = {
 };
 
 export async function setupTestDb(): Promise<TestDb> {
+  // Events queue for both brokers, as in the cluster; unset, as on the droplet, they queue for none (record.ts).
+  process.env.EVENT_BROKERS ??= 'kafka,rabbitmq';
   const adminUrl = process.env.DATABASE_URL;
   if (!adminUrl)
     throw new Error(

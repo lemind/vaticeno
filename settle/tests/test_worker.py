@@ -46,15 +46,9 @@ def _require(reason: str) -> None:
     pytest.skip(reason)
 
 
-def _database_url() -> str | None:
-    if os.environ.get("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            if line.startswith("DATABASE_URL="):
-                return line.split("=", 1)[1].strip()
-    return None
+def _database_url() -> str:
+    """The run's throwaway database (scratch_db in the root conftest.py), once a fixture has asked for it."""
+    return os.environ["DATABASE_URL"]
 
 
 def _tool(name: str) -> str | None:
@@ -157,20 +151,15 @@ def chain_v2(w3, artifacts):
 
 
 @pytest.fixture
-def db():
-    url = _database_url()
-    if not url:
-        _require("no DATABASE_URL")
-    try:
-        owner = psycopg.connect(url, autocommit=True, connect_timeout=3)
-    except psycopg.Error:
-        _require("the local database is not running")
+def db(scratch_db):
+    owner = psycopg.connect(scratch_db, autocommit=True, connect_timeout=3)
+    name = owner.execute("select current_database()").fetchone()[0]
+    assert name.startswith("vaticeno_pytest_"), f"truncates and kills mid-transaction: never on {name}"
     _empty(owner)
-    worker = psycopg.connect(url, autocommit=True, connect_timeout=3)
+    worker = psycopg.connect(scratch_db, autocommit=True, connect_timeout=3)
     worker.execute("set role settle_rw")  # the worker's own rights, nothing more
     yield {"owner": owner, "worker": worker}
     worker.close()
-    _empty(owner)  # a test's claims carry stub contracts, which the local site's pages cannot render
     owner.close()
 
 

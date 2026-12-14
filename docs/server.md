@@ -15,7 +15,8 @@ Everything the server runs is in this repo, except the secrets. Moving to a new 
 
 Public pages are limited per visitor to `RATE_LIMIT_PER_MINUTE` (120) requests a minute, counted in the bot's own
 memory: there is no Redis here. The visitor is the address Caddy forwards, believed because Caddy connects from
-127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database.
+127.0.0.1 (`TRUSTED_PROXIES`, loopback when unset). No page cache runs here; pages come from the database. No broker runs either: `EVENT_BROKERS` stays unset, so the
+claim history is written but queued for no one.
 
 `/verdicts.csv` streams the whole verdict history, one download at a time (`EXPORT_MAX_CONCURRENT`), on a database
 connection of its own that opens with a download and closes 20 seconds after it: one more connection to

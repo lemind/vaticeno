@@ -16,6 +16,7 @@ env:
   X_BOT_HANDLE: vaticeno
   X_API_BASE: http://stub:8080 # never the real X: the stub (T1241)
   GEMINI_BASE_URL: http://stub:8080 # never a paid model: the stub (T1241)
+  EVENT_BROKERS: kafka,rabbitmq # each event's pending rows, for the publishers that run here
   KAFKA_BROKERS: kafka:9092
   REDIS_URL: redis://redis:6379
   # The local chain's escrow v2 and test USDC (vaticeno-infra files/deploy-escrow.sh): chain:version:escrow:token.

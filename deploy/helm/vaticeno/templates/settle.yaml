@@ -64,6 +64,8 @@ spec:
             {{- end }}
             - name: ORACLE_KEY_FILE
               value: /keys/oracle.key
+            - name: EVENT_BROKERS
+              value: {{ $.Values.env.EVENT_BROKERS | quote }}
             - name: DATABASE_URL_SETTLE
               valueFrom:
                 secretKeyRef:

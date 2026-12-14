@@ -171,6 +171,35 @@ test('a rolled-back change leaves no event, no pending row and no sequence', asy
   assert.deepEqual(row, { seq: 0, events: 0, pending: 0 });
 });
 
+test('a deployment with no broker keeps its events and queues none; one broker queues for itself', async () => {
+  const claim = await insertClaim(t.sql, 'draft');
+  const facts = { slug: claim.slug, lockedAt: T0.toISOString() };
+  const named = process.env.EVENT_BROKERS;
+  try {
+    delete process.env.EVENT_BROKERS; // the droplet
+    await t.db.transaction((tx) =>
+      recordEvent(tx, claim.id, 'claim.locked', facts, T0),
+    );
+    process.env.EVENT_BROKERS = 'kafka';
+    await t.db.transaction((tx) =>
+      recordEvent(tx, claim.id, 'claim.locked', facts, T0),
+    );
+  } finally {
+    process.env.EVENT_BROKERS = named ?? 'kafka,rabbitmq';
+  }
+  const rows = await t.sql<{ seq: number; brokers: string[] }[]>`
+    select e.seq, coalesce(array_agg(p.broker) filter (where p.broker is not null), '{}') as brokers
+    from events e left join event_pending p on p.event_id = e.id
+    group by e.seq order by e.seq`;
+  assert.deepEqual(
+    [...rows],
+    [
+      { seq: 1, brokers: [] },
+      { seq: 2, brokers: ['kafka'] },
+    ],
+  );
+});
+
 test('two concurrent writers on one claim get consecutive seqs in commit order', async () => {
   const claim = await insertClaim(t.sql, 'draft');
   const facts = { slug: claim.slug, lockedAt: T0.toISOString() };

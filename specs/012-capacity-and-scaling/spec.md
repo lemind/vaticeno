@@ -352,8 +352,8 @@ A linter runs beside Prettier in CI; a pull request that breaks either fails.
 ## Success Criteria
 
 - **SC-1201**: In a crash test that kills the publisher, the settlement worker and each broker at random points
-  across 1,000 claim and stake changes, every reader ends with each observable and derived fact exactly once and in
-  per-claim order. A promise about every chain transaction is not made (FR-1203).
+  across 1,000 claim and stake changes, every reader ends with each observable and derived fact applied once and in
+  per-claim order (delivered at least once; the reader's ledger makes a repeat a no-op). A promise about every chain transaction is not made (FR-1203).
 - **SC-1202**: With one broker down for an hour, the other's delivery delay stays within its normal p95.
 - **SC-1203**: The results table exists, with page throughput and p95 at 1, 2, 3 and 4 page replicas, queue lag and
   consumer lag under a burst, each autoscaler's scale-up time, the peak memory of each broker, the cache and the

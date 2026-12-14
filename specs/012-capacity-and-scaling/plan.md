@@ -95,7 +95,8 @@ per change), nobody publishes them until production moves, and the publisher the
 ### Events (`src/events/`)
 
 - `record.ts`: `recordEvent(tx, claimId, type, facts, occurredAt)` raises `claims.event_seq` (row lock) and inserts
-  the event and its two `event_pending` rows in the caller's transaction. Called at: claim recorded (`src/lifecycle/claims.ts`), locked
+  the event and an `event_pending` row for each broker named in `EVENT_BROKERS` (none on the droplet, which runs
+  no publisher: owner 2026-12-14) in the caller's transaction. Called at: claim recorded (`src/lifecycle/claims.ts`), locked
   (`src/lifecycle/lock.ts`), judged (`src/resolve/resolver.ts` final resolution, `src/resolve/manual.ts`), corrected
   (`src/resolve/recheck.ts`, `src/cli/verdict-recheck.ts`). Zod schemas per type (contracts/events.md).
 - `publisher.ts`: a singleton (Deployment with one replica and `Recreate`). Per broker, an independent loop that
@@ -276,7 +277,7 @@ src/lifecycle/, src/resolve/   recordEvent calls
 src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, events-backfill.ts, state-import.ts,
                    load-events.ts, local-seed.ts, seeds.ts (`judge`)
 src/ingest/, src/x/  state.ts, oauth.ts (the bot's memory in Postgres)
-src/config.ts      KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
+src/config.ts      EVENT_BROKERS, KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
                    X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY,
                    DATABASE_POOL_MAX
 drizzle/           0033_events.sql, 0034_bot_state.sql

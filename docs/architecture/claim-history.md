@@ -2,7 +2,8 @@
 
 Written 2026-12-11 from the code of spec 012. Production runs only the first box's left half: the
 bot writes `events` rows in the transaction that made the change, the settlement worker in the one that records
-what it read from the chain at a finalized block, and nothing reads them there. Everything from the publisher down runs in the local cluster (`deploy/k3d/`, `deploy/helm/`).
+what it read from the chain at a finalized block, and nothing reads them there. With no `EVENT_BROKERS` it
+queues them for no broker, so nothing piles up. Everything from the publisher down runs in the local cluster (`deploy/k3d/`, `deploy/helm/`).
 
 ```mermaid
 flowchart TB
@@ -21,8 +22,10 @@ flowchart TB
 
 **Rules that hold it together.**
 - A fact is an `events` row first: a broker outage delays readers, never loses a fact. The publisher's pending
-  rows are per broker, so one broker down holds back only its own deliveries.
-- Every reader reads each event once, in claim order: a ledger row in `processed_events` in the same transaction
+  rows are per broker, so one broker down holds back only its own deliveries. They are written only for the
+  brokers in `EVENT_BROKERS`: a broker turned on later carries events from then on, and a reader gets the earlier
+  ones from its rebuild over Postgres.
+- Delivery is at least once; every reader applies each event once, in claim order: a ledger row in `processed_events` in the same transaction
   as the reader's effect, a per-claim advisory lock, and a gap filled from Postgres before a later event
   (`src/events/reader.ts`, `stats/consumer.py`). A malformed envelope is ledgered as rejected, never guessed at.
 - A reader's state is rebuildable: a new version (`page-cache:v2`, `statistics:v2`) reads Postgres and then the

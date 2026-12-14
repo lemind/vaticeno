@@ -33,7 +33,7 @@ from web3.exceptions import Web3Exception
 
 from settle.alerts import Alerts
 from settle.chain import SETTLED_STATES, ChainMismatch, Escrow, Stake, claim_hash, correction_ref, evidence_ref
-from settle.events import observe_stakes
+from settle.events import delivering_brokers, observe_stakes
 from settle.health import record_health
 from settle.lock import ensure_held, hold_lock
 from settle.tron import TRON_CHAIN_IDS, TRX_USD, TronEscrow
@@ -457,6 +457,7 @@ def read_key(path: Path) -> str:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     key = read_key(Path(os.environ["ORACLE_KEY_FILE"]))
+    log.info("settle.event_brokers %s", ",".join(delivering_brokers()) or "none")  # a misspelt name stops it here
     chain_id = int(os.environ["ESCROW_CHAIN_ID"])
     version = int(os.environ.get("ESCROW_VERSION", "1"))
     if chain_id in TRON_CHAIN_IDS and os.environ.get("ENABLE_TRON") != "true":

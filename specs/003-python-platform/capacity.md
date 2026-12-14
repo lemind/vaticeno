@@ -5,8 +5,8 @@ number nobody measured is absent rather than guessed.
 
 Two machines: the laptop, alone and as a local cluster (spec 012, from 2026-12-09), and the droplet, measured
 for memory only. Spec 012 measures scaling in the cluster because the droplet cannot hold one; decision 011 was
-matched to that design on 2026-12-07. A cluster number says what the design does with more machines, not what
-the droplet serves.
+matched to that design on 2026-12-07. A cluster number says what the design does with more copies sharing one
+laptop (20 threads, Postgres beside them): not a result for several machines, and not what the droplet serves.
 
 ## How these were produced
 
@@ -66,6 +66,9 @@ nothing left the machine. Locust with 8 processes and 800 users, 3 minutes a run
 | Event burst: 10,000 claims, 15,000 events | — | 5 | 195 events/s written | — | both brokers and the page-cache reader drained **20 s after the writes ended** (none was a repost task: RabbitMQ only marked them delivered); undelivered never above ~300; the reader scaled 1→6 in ~20 s |
 | Repost tasks: 1,000 verdicts of listed authors (`seeds:judge`, 2026-12-10) | consumer 1→2→1 | 5 | 1,000 judged in 39 s | — | every task finished in 43 min, **none dead-lettered**; 100 reposted, 900 skipped after 5 tries as "reply not posted"; the last wave of 940 retries cleared on one consumer in ~50 s (~19 tasks/s) |
 | Mention bursts: 5 × 100 at 50/s, 30 s apart | bot 1 | 5 | ~9 mentions/s per poll | — | **500 of 500 answered, once each**; 100–200 per one-minute poll |
+
+One copy to four is 1.35 times the pages, not four: the copies share the laptop's CPU with Postgres and the load
+generator. A run held to the droplet's one CPU is open (T1256e).
 
 **Peak memory over the runs**: Kafka 444 MiB, Prometheus 512 MiB, Postgres 240 MiB, RabbitMQ 221 MiB, Redis 35
 MiB.

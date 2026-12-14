@@ -4,21 +4,13 @@ import psycopg
 import pytest
 
 from settle.lock import ensure_held, try_lock
-from settle.tests.test_worker import _database_url, _require
 
 NETWORK = "84532"
 
 
 @pytest.fixture
-def url() -> str:
-    found = _database_url()
-    if not found:
-        _require("no DATABASE_URL")
-    try:
-        psycopg.connect(found, connect_timeout=3).close()
-    except psycopg.Error:
-        _require("the local database is not running")
-    return found
+def url(scratch_db) -> str:
+    return scratch_db
 
 
 def test_two_workers_on_one_network_only_one_holds_the_lock(url):

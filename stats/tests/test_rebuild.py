@@ -1,17 +1,15 @@
 """A rebuilt view equals the live one (spec 012 T1249, SC-1208), and a replay changes nothing.
 
-On the local database, in one transaction rolled back at the end. Version 1 is built as the log would feed it, as
-`stats_rw`, one claim's events out of order; version 2 from nothing by the rebuild. A real version 2 brings its own
-migration: here its tables are copies of version 1's shape.
+On the run's throwaway database (conftest.py), in one transaction rolled back at the end. Version 1 is built as the
+log would feed it, as `stats_rw`, one claim's events out of order; version 2 from nothing by the rebuild. A real
+version 2 brings its own migration: here its tables are copies of version 1's shape.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -20,30 +18,12 @@ from psycopg.rows import dict_row
 from stats import rebuild
 from stats.consumer import View, envelope_of, read
 
-ROOT = Path(__file__).resolve().parents[2]
 V1, V2 = View(1), View(2)
 
 
-def _database_url() -> str | None:
-    if os.environ.get("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            if line.startswith("DATABASE_URL="):
-                return line.split("=", 1)[1].strip()
-    return None
-
-
 @pytest.fixture
-def owner():
-    url = _database_url()
-    if not url:
-        pytest.skip("no DATABASE_URL")
-    try:
-        conn = psycopg.connect(url, connect_timeout=3)  # not autocommit: one transaction, rolled back
-    except psycopg.OperationalError as error:
-        pytest.skip(f"no database: {error}")
+def owner(scratch_db):
+    conn = psycopg.connect(scratch_db, connect_timeout=3)  # not autocommit: one transaction, rolled back
     try:
         conn.execute("delete from processed_events where reader like 'statistics:%'")
         conn.execute("delete from stats_v1_author")

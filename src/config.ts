@@ -244,6 +244,10 @@ const CoreEnvSchema = z
     NODE_ENV: optionalText,
 
     // ── Spec 012: brokers, cache, pooler, metrics. Each unset → that part is off. ──
+    // The brokers whose publisher runs here: each event gets a pending row for these only (src/events/record.ts).
+    EVENT_BROKERS: commaList(
+      z.string().regex(/^(kafka|rabbitmq)$/, 'kafka or rabbitmq'),
+    ),
     // `host:port,…` of the event log.
     KAFKA_BROKERS: commaList(z.string().regex(/^[\w.-]+:\d{1,5}$/, 'host:port')),
     RABBITMQ_URL: z.preprocess(

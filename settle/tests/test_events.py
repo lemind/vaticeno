@@ -245,6 +245,20 @@ def test_a_thousand_stakes_in_batches_of_200_are_each_read_within_five_passes_ol
     worker.close()
 
 
+def test_with_no_broker_named_the_events_are_written_and_nothing_is_queued(db, monkeypatch):
+    """The droplet runs no publisher: its history is kept, with no pending rows left to pile up."""
+    monkeypatch.delenv("EVENT_BROKERS")
+    owner = db["owner"]
+    claim = _locked_claim(owner, 2_000_000_000)
+    owner.execute("insert into stake_watch (network, contract, stake_id, claim_id) values (%s, %s, 1, %s)",
+                  ("84532", _AllMatched.ledger_address, claim["id"]))
+    assert observe_stakes(db["worker"], _AllMatched()) == 1
+    assert owner.execute("select count(*) from event_pending").fetchone()[0] == 0
+    monkeypatch.setenv("EVENT_BROKERS", "kafka,redis")
+    with pytest.raises(ValueError, match="redis"):
+        events_step.delivering_brokers()
+
+
 def test_a_busy_claim_ends_only_that_stakes_write(db, monkeypatch):
     monkeypatch.setattr(events_step, "STAKES_PER_PASS", 10)
     owner = db["owner"]

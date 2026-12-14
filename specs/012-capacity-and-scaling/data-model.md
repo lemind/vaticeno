@@ -112,8 +112,9 @@ Exact transactions need the contract's logs, not built (decision 011).
 | `broker` | `text not null` | CHECK in `kafka`, `rabbitmq` |
 | `pos` | `bigint not null` | the event's `pos`, copied so the publisher reads in order from this table alone |
 
-- Primary key `(broker, pos)`; unique `(event_id, broker)`. Whoever inserts an event inserts its two pending rows
-  in the same transaction (`recordEvent`, the worker's chain events).
+- Primary key `(broker, pos)`; unique `(event_id, broker)`. Whoever inserts an event inserts a pending row for each
+  broker in `EVENT_BROKERS`, in the same transaction (`recordEvent`, the worker's chain events); none where it is
+  unset (the droplet).
 - The publisher reads `where broker = $1 order by pos limit 500`; on an ack it deletes the pending row and inserts
   the `event_deliveries` row in one transaction. In production, with no publisher, pending rows wait; the first
   publisher sends the backlog.
