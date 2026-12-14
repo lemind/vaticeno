@@ -25,9 +25,9 @@ V1, V2 = View(1), View(2)
 def owner(scratch_db):
     conn = psycopg.connect(scratch_db, connect_timeout=3)  # not autocommit: one transaction, rolled back
     try:
-        conn.execute("delete from processed_events where reader like 'statistics:%'")
-        conn.execute("delete from stats_v1_author")
-        conn.execute("delete from stats_v1_daily")
+        # Whatever earlier test files left in the shared database goes; truncate is undone by the rollback (T1256h).
+        conn.execute("truncate events, event_pending, event_deliveries, processed_events, stats_v1_author,"
+                     " stats_v1_daily")
         yield conn
     finally:
         conn.rollback()
