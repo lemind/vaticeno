@@ -1,0 +1,7 @@
+# The application (spec 012 plan "Images, chart, cluster"): every process from the two images, on the
+# infrastructure of the vaticeno-infra release. No chart dependencies.
+apiVersion: v2
+name: vaticeno
+description: Vaticeno's processes from the Node and Python images
+type: application
+version: 0.1.0

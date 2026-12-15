@@ -5,6 +5,7 @@ Nothing here can move funds except `settle`, and the contract itself refuses a s
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from eth_account import Account
@@ -12,7 +13,7 @@ from eth_account.messages import encode_typed_data
 from eth_account.signers.local import LocalAccount
 from web3 import Web3
 from web3.contract import Contract
-from web3.exceptions import TransactionNotFound
+from web3.exceptions import ContractLogicError, TransactionNotFound
 
 # Escrow.Outcome and Escrow.State, in the contract's own order.
 OUTCOMES = {"hit": 1, "miss": 2, "void": 3}
@@ -108,6 +109,34 @@ class Stake:
     outcome: str = "none"  # the verdict the chain holds: none, hit, miss or void
 
 
+@dataclass(frozen=True)
+class Observation:
+    """The chain events step's reads (spec 012), all at one block."""
+    block_number: int
+    block_hash: str
+    block_time: int
+    stakes: dict[int, Stake]
+    listed: dict[bytes, list[int]]  # claim hash → its stake ids
+    stopped: str | None = None  # why the reads stopped early; what was read before it still counts
+
+
+def read_each(hashes: list[bytes], stake_ids: list[int], list_of, stake_of):
+    """Claims' stake lists, then stakes, one by one; a failure keeps what was read before it, so a rate limit
+    partway still moves the step on. A failure on the very first read raises, as before (spec 012 R13)."""
+    listed: dict[bytes, list[int]] = {}
+    stakes: dict[int, Stake] = {}
+    try:
+        for h in hashes:
+            listed[h] = list_of(h)
+        for i in stake_ids:
+            stakes[i] = stake_of(i)
+    except Exception as error:  # noqa: BLE001 — returned with the reads so far; the caller logs it
+        if not listed and not stakes:
+            raise
+        return listed, stakes, str(error)
+    return listed, stakes, None
+
+
 class Escrow:
     def __init__(self, w3: Web3, address: str, chain_id: int, account: LocalAccount, version: int = 1,
                  network: str | None = None):
@@ -135,6 +164,7 @@ class Escrow:
         self.timeout: int = self.contract.functions.timeout().call()
         self.settlement_window: int = self.contract.functions.settlementWindow().call()
         self._next_nonce = 0
+        self._sent: dict[int, str] = {}  # nonce → hash, this process's sends not yet counted by the node
 
     def sign_open(self, hash_: bytes, deadline: int, valid_until: int) -> str:
         """The EIP-712 authorization `Escrow.open` checks (FR-031a), bound to this contract and chain."""
@@ -167,12 +197,23 @@ class Escrow:
     def stakes_of(self, hash_: bytes) -> list[Stake]:
         return [self.stake(int(i)) for i in self.contract.functions.stakesOf(hash_).call()]
 
-    def stake(self, stake_id: int) -> Stake:
-        row = self.contract.functions.stakes(stake_id).call()
-        return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+    def stake(self, stake_id: int, block: int | str = "latest") -> Stake:
+        return _stake(stake_id, self.contract.functions.stakes(stake_id).call(block_identifier=block))
 
-    def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
+    def observe(self, stake_ids: list[int], hashes: list[bytes]):
+        """Stakes and claims' stake lists, all read at the finalized block (spec 012 R13): a state a reorganisation
+        could take back is never recorded. A node that no longer keeps that block's state raises."""
+        block = self.w3.eth.get_block("finalized")
+        number = int(block["number"])
+        listed, stakes, stopped = read_each(
+            hashes, stake_ids,
+            lambda h: [int(i) for i in self.contract.functions.stakesOf(h).call(block_identifier=number)],
+            lambda i: self.stake(i, number))
+        return Observation(number, "0x" + bytes(block["hash"]).hex(), int(block["timestamp"]), stakes, listed,
+                           stopped)
+
+    def send_void(self, stake: Stake, code: int, evidence: bytes,
+                  record: Callable[[str], None] | None = None) -> str | None:
         """Void one settled stake inside its hold, refunding both sides (spec 011). Asked first and sent only if the
         contract would accept it; None when it would not (the hold ended, someone voided first)."""
         if self.w3.eth.chain_id != self.chain_id:
@@ -181,16 +222,17 @@ class Escrow:
         fn = self.contract.functions.voidStake(stake.id, code, evidence)
         try:
             fn.call({"from": self.account.address})
-        except Exception:  # noqa: BLE001 — any refusal means: not now; the caller reads the stake again
+        except ContractLogicError:  # refused: not now; the caller reads the stake again. A node error raises.
             return None
-        return self._send(fn)
+        return self._send(fn, record)
 
     @property
     def ledger_address(self) -> str:
         """The contract as the void ledger names it: a market's contract can be replaced, and stake ids restart."""
         return self.address.lower()
 
-    def send_settle(self, stake: Stake, outcome: str, evidence: bytes) -> str:
+    def send_settle(self, stake: Stake, outcome: str, evidence: bytes,
+                    record: Callable[[str], None] | None = None) -> str:
         """Send the settlement of one stake and return its hash at once; `wait_mined` confirms it. The worker
         builds this itself from the claim and the verdict, never from a payload it was handed (FR-028a)."""
         if self.w3.eth.chain_id != self.chain_id:
@@ -198,7 +240,8 @@ class Escrow:
         current = self.stake(stake.id)
         if current.state != "Matched" or current.claim_hash != stake.claim_hash:
             raise ChainMismatch(f"stake {stake.id} is {current.state}, not the matched stake that was read")
-        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence))
+        # A settle the contract refuses now raises in `_send`'s gas estimate, before anything is signed or sent.
+        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence), record)
 
     def chain_time(self) -> int:
         """The latest block's time: the contract judges every deadline by it, not by this machine's clock."""
@@ -221,19 +264,25 @@ class Escrow:
         fn = getattr(self.contract.functions, action)(stake_id)
         try:
             fn.call({"from": self.account.address})
-        except Exception:  # noqa: BLE001 — any refusal means: not now
+        except ContractLogicError:  # refused: not now. A node error raises, and the caller moves on.
             return None
         return self._send(fn)
 
-    def _send(self, fn) -> str:
+    def _send(self, fn, record: Callable[[str], None] | None = None) -> str:
         """Build, check the target, sign and broadcast one escrow call; its hash returns at once and `wait_mined`
-        confirms it. The one send path for settle, void and finish."""
+        confirms it. The one send path for settle, void and finish. `record` stores the hash before the broadcast,
+        so a crash in between leaves a hash to wait on rather than a send nobody knows of."""
         tx = fn.build_transaction({"from": self.account.address, "nonce": self._nonce(), "chainId": self.chain_id})
         if Web3.to_checksum_address(tx["to"]) != self.address:
             raise ChainMismatch("the transaction is not addressed to the escrow")
-        tx_hash = self.w3.eth.send_raw_transaction(self.account.sign_transaction(tx).raw_transaction)
+        signed = self.account.sign_transaction(tx)
+        tx_hash = "0x" + bytes(signed.hash).hex()
+        if record:
+            record(tx_hash)
+        self.w3.eth.send_raw_transaction(signed.raw_transaction)
         self._next_nonce = tx["nonce"] + 1
-        return "0x" + tx_hash.hex().removeprefix("0x")
+        self._sent[tx["nonce"]] = tx_hash
+        return tx_hash
 
     def wait_mined(self, tx_hash: str) -> None:
         receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
@@ -258,6 +307,28 @@ class Escrow:
         )
 
     def _nonce(self) -> int:
+        pending = self.w3.eth.get_transaction_count(self.account.address, "pending")
+        for nonce in [n for n in self._sent if n < pending]:
+            del self._sent[nonce]
+        if pending >= self._next_nonce:
+            return pending
+        # Our transaction at the node's next nonce is unknown to it: dropped, so the nonce is free again and every
+        # later send would wait behind the gap (T1256p). Reusing it can never send twice: one nonce mines once.
+        dropped = pending in self._sent and not self._known(self._sent[pending])
         # HACK(base-sepolia-rpc): OBSERVED 2026-10-19 in the end-to-end run: the public RPC is several nodes and
-        # one may answer a block behind. REVISIT: if the worker moves to a single dedicated RPC node.
-        return max(self._next_nonce, self.w3.eth.get_transaction_count(self.account.address, "pending"))
+        # one may answer a block behind, so a count below ours is trusted only for a send it no longer knows.
+        # REVISIT: if the worker moves to a single dedicated RPC node.
+        return pending if dropped else self._next_nonce
+
+    def _known(self, tx_hash: str) -> bool:
+        try:
+            self.w3.eth.get_transaction(tx_hash)
+        except TransactionNotFound:
+            return False
+        return True
+
+
+def _stake(stake_id: int, row) -> Stake:
+    """The `stakes(id)` getter's tuple, the same on EVM and Tron."""
+    return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
+                 offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])

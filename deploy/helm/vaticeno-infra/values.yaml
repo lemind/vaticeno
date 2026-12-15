@@ -1,0 +1,51 @@
+# Defaults are the local cluster's; values-prod.yaml is the shape of a production cluster (never applied).
+# Images by tag and digest, as the cluster ran them on 2026-12-14: a moved tag never changes what runs (audit.md K5).
+# Broker PodMonitors and the lag exporter; they need the Prometheus operator (up.sh installs it).
+monitoring:
+  enabled: true
+
+kafka:
+  image: apache/kafka:4.1.0@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f
+  # Consumer-group lag for the dashboard (T1239). UNRECONCILED: pinned, checked only against Kafka 4.1 locally.
+  exporterImage: danielqsj/kafka-exporter:v1.9.0@sha256:4150e46b2e9697ac30e4be8de03ec1704b4bdc7037577b83b8d35a32be298c16
+  replicas: 1
+  replicationFactor: 1
+  minInsyncReplicas: 1
+  # One id for every broker of this cluster (KRaft); any 22-character base64 uuid.
+  clusterId: dmF0aWNlbm8tbG9jYWwtMQ
+  topic: claim-events
+  partitions: 6
+  retentionMs: 2592000000 # 30 days (contracts/events.md)
+  storage: 2Gi
+  memory: 1Gi
+
+rabbitmq:
+  image: rabbitmq:4.4.1-management@sha256:73dca939cbad888a3111f3db20800f1d30d6c66cae55339423bbfa4e7a425fb7 # 4.x (research R4)
+  memory: 512Mi
+
+redis:
+  image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  memory: 256Mi
+
+# Local only: production keeps its managed database and pooler.
+postgres:
+  enabled: true
+  image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+  maxConnections: 60 # production's, read 2026-12-06
+  storage: 2Gi
+
+pgbouncer:
+  enabled: true
+  image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
+  # UNRECONCILED: production's pool sizes are not read yet (T1243).
+  defaultPoolSize: 10
+  maxClientConn: 400
+
+anvil:
+  enabled: true
+  image: ghcr.io/foundry-rs/foundry:v1.8.5@sha256:32c8ea9ef052a440cb1620175987a3f49eff8b068a0c6a3d09ebf7f5f9a0e043
+  chainId: 84532 # Base Sepolia's id, so the app's known networks list it
+
+# Each store admits only the pods that use it (templates/network-policy.yaml); k3s enforces it out of the box.
+networkPolicy:
+  enabled: true

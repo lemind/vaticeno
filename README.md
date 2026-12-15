@@ -81,6 +81,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | A verdict that was wrong is corrected (spec 004): the original is never edited, the correction is a separate record posted once in the claim's thread on its own; the Monday recheck writes one when today's rules decide a HIT or MISS differently; a match nobody can place in time is refused rather than recorded | |
 | Local verifier (spec 003): our own model, published on Hugging Face, reads each web verdict's pages in shadow and records what it would conclude; person-confirmed outcomes counted on the status page | Parked: going live saves no paid call |
 | `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; an answer counts when two bookmakers price it (the search lists no pages, so none is required); a card with no fight named gets its main event; each lookup's prices logged | Cost per reply measured after a week (T609a) |
+| Capacity and scaling (spec 012): each claim's history in Postgres, also in production; in a local cluster, Kafka, RabbitMQ and Redis, autoscaling and measured numbers, the status page live, statistics rebuilt from the history; the verdict history as one download | Production stays on the droplet: moving it onto the cluster's design is not planned |
 | Error tracking, logs and alerts (Sentry, production only); an email when a scheduled job fails, with the reason, and a warning when one finds nothing to do; tests on every pull request | |
 
 ## Commands (on X)
@@ -176,8 +177,8 @@ What the server runs, where its secrets live and how to move it to another one: 
 
 Runs as systemd service `vaticeno` (`src/web/server.ts` with `ENABLE_JOBS=true ENABLE_X=true`). Logs:
 `journalctl -u vaticeno -f` on the server. Sentry (errors, logs, alerts) reports only from production:
-`SENTRY_DSN` and `NODE_ENV=production` in the server's `.env`. Production database: Supabase (Frankfurt),
-connection string in the gitignored `.env.production`; apply migrations there with
+`SENTRY_DSN` and `NODE_ENV=production` in the server's `.env`. Production database: Supabase (Frankfurt, free
+plan), connection string in the gitignored `.env.production`; apply migrations there with
 `npx tsx --env-file=.env.production src/cli/db-migrate.ts` before deploying code that needs them.
 Claim pages are public through Caddy: `https://vaticeno.n30sk.cc/claim/<slug>` and its `/wager` page, which
 needs `ESCROW_ADDRESS` and `STAKE_TOKEN_ADDRESS` in the server's `.env`, or, from Stage 4, `WAGER_NETWORKS`
@@ -203,17 +204,18 @@ account, whose JSON key sits in `/opt/vaticeno/.state/`, and needs `VERIFIER_MOD
 
 ### Hosting and capacity
 
-One DigitalOcean droplet (458 MB RAM, 1 GB swap) with Caddy in front, which gets the certificate itself:
-`vaticeno.n30sk.cc` is the front page, `/status` the owner's. Six processes share it: the bot (148 MiB
-peak), the status page (56) and four settlement workers (72 measured for one, before Stage 4), one per market.
-On 2026-11-06 they used 61, 2 and 14–17 MiB each, with 194 MiB available and 379 MiB in swap; the peak with
-all six has not been measured. The verifier runs elsewhere.
+One DigitalOcean droplet (one CPU, 458 MB RAM, 1 GB swap), shared with another site, with Caddy in front,
+which gets the certificate itself: `vaticeno.n30sk.cc` is the front page, `/status` the owner's. Six processes
+share it: the bot, the status page and four settlement workers, one per market. On 2026-12-15 the bot used 107
+MiB (120 at its peak since the deploy), with 150 MB available and swap in use. The verifier runs elsewhere. The
+database is Supabase's free plan: 500 MB, of which 14.5 MB was used on 2026-12-15.
 
-It serves **~430 requests a second** before it saturates, and past that requests queue rather than fail:
-latency rises, nothing is refused, and the first request after the load is served in 4 ms. The ceiling is
-the database pool (5 connections), not the CPU. That was measured on a laptop — the droplet's own rate is
-**not measured**, because a load run there drives the live bot
-([capacity.md](specs/003-python-platform/capacity.md)).
+Its page ceiling is **estimated at 55 to 100 requests a second**, the lower end likelier; past it requests queue
+rather than fail. One visitor gets a claim page in 30 ms. The estimate is the page server held to the droplet's
+CPU and memory, about 280 a second on a laptop core and 90 on a free Google Cloud machine behind Caddy, scaled by
+how much slower the droplet's CPU is. The CPU is the limit, then memory: a second page-server process adds
+nothing on one CPU, and four do not fit. The droplet itself is **not measured**, because a load run there drives
+the live bot ([capacity.md](specs/003-python-platform/capacity.md)).
 
 ### Status page
 
@@ -242,10 +244,11 @@ DATABASE_URL_RO=postgres://status_ro:dev@localhost:5433/vaticeno \
 Measured numbers live in [capacity.md](specs/003-python-platform/capacity.md), each with its date and the
 machine it came from. Runs drive **localhost only**: `load/guard.py` refuses a remote target, a real X or
 model credential in the environment, a production database string, or a paid model mode — a load run
-against the live bot would post to X and spend money.
+against the live bot would post to X and spend money. The droplet estimate also used throwaway free Google
+Cloud machines held to the droplet's limits (2026-12-15), deleted after the run.
 
 ```bash
-npm run dev                     # the service under test, with jobs and X off
+RATE_LIMIT_PER_MINUTE=1000000 npm run dev   # the service under test, jobs and X off, no 429s
 npm run load:burst              # ten times the live mention rate, one reply each
 
 LOAD_SLUG=<slug> LOAD_AUTHOR=<x_user_id> .venv/bin/locust -f load/locustfile.py \
@@ -254,6 +257,41 @@ LOAD_SLUG=<slug> LOAD_AUTHOR=<x_user_id> .venv/bin/locust -f load/locustfile.py 
 
 The page run needs a claim that exists **and** a position row for the author, or a quarter of the
 requests are 404s and the latency numbers come out flattering.
+
+### Local cluster (spec 012)
+
+The whole service on one machine, built from images, with every broker, a dashboard and autoscaling: how far it
+scales is measured there, never on the droplet, which cannot hold it (4.3 GB for the cluster against the
+droplet's 458 MB). X and the model are a local stub; nothing leaves the machine.
+
+```bash
+K3D_PORT=8088 deploy/k3d/up.sh   # cluster, images, brokers, monitoring, the chart, 200 seeded claims
+deploy/k3d/down.sh               # remove it
+```
+
+Pages at `http://localhost:8088`, the status page at `http://status.localhost:8088`, Grafana at
+`http://grafana.localhost:8088`. The steps, the load runs and the statistics rebuild are in the
+[quickstart](specs/012-capacity-and-scaling/quickstart.md); the numbers in
+[capacity.md](specs/003-python-platform/capacity.md). The whole verdict history downloads as one file at
+`/verdicts.csv`, here and in production.
+
+**Measured there** (2026-12-09 to 12-11, one laptop; [capacity.md](specs/003-python-platform/capacity.md)):
+
+- Pages: about 900 requests a second on one web copy, 1,200 on four copies sharing the laptop (1.35 times, not
+  four); the limit is CPU, not the database pool. Scaling down from four copies to one dropped no request.
+- Mentions: 500 of 500 answered, once each. Events: 15,000 written at 195 a second, all read 20 s later.
+- Kafka down for an hour: nothing lost; it caught up in about 3 minutes.
+- Crash tests: publisher, settlement worker and the Kafka container killed mid-run; every event delivered at least once
+  and applied once, in order.
+- Statistics rebuilt from the history equal the live ones row for row; 100,000 verdicts download with memory
+  flat.
+- The cluster needs 4.3 GB; the droplet has about 150 MB free.
+
+**How the work was judged** ([ADR 016](docs/decisions/016-judging-the-work.md)): pass/fail targets before the code,
+real crashes, 14 deliberate breakages of critical lines (all caught by the tests after the fixes), a complexity
+scan, and five review rounds, the last an independent read of the settlement worker
+([findings and fixes](specs/012-capacity-and-scaling/settlement-review.md)). A later
+[audit](specs/012-capacity-and-scaling/audit.md) checked the new packages and the cluster's permissions.
 
 ## Layout
 
@@ -270,21 +308,26 @@ src/
   replies/    reply texts
   feeds/      Coinbase
   db/         tables, connection, cost records
-  web/        claim, author and wager pages; wallet.js, the one browser script
+  web/        claim, author and wager pages; wallet.js, the one browser script; the verdict history download
+  events/     each claim's history: recorded with the change, published to Kafka and RabbitMQ, read once per reader
+  cache/      Redis page cache and the per-visitor rate limit
   wager/      when a claim can be wagered: one rule for the bot and the page
   x/          X API client and login
   cli/        command-line entry points
   commands/ ingest/ poc/   the first proof-of-concept bot (not run)
 drizzle/      SQL migrations (tables, triggers, row-level security)
-status/       the owner's status page (Python, FastAPI)
+status/       the owner's status page (Python, FastAPI), live over a WebSocket where there is a log
+stats/        statistics from the claim history (Python): a reader per version, and its rebuild
 load/         load-test harness, local targets only
 contracts/    the escrows (Solidity, Foundry): v1 on the testnet, v2 for real money, also built for Tron; tests, deploy scripts
 settle/       the settlement worker (Python): signs open authorizations, settles stakes; EVM and Tron adapters
 verifier/     the local verifier (Python): eval and training (offline), serve (the Cloud Run service)
 tests/        database tests against real Postgres
-deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts
+deploy/       systemd units and feed timers, Caddyfile, server setup, deploy and move scripts;
+              docker/ (images), helm/ (the charts), k3d/ (the local cluster)
 specs/        what we build and why (spec, plan, tasks)
-docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010)
+docs/architecture/  how the system works, why fixed bugs came back, and the one home each shared rule has (spec 010);
+                    claim history and the local cluster (spec 012)
 ```
 
 Code follows a light "pure core, I/O at the edges" structure — see
@@ -297,5 +340,9 @@ Fastify (server-rendered pages; one browser script, for the wallet) · node-cron
 the feed's on systemd timers).
 Python 3.12 · FastAPI + Jinja2 (the status page) · ONNX Runtime on Cloud Run (the verifier; trained
 with PyTorch and Transformers on Colab). Solidity + Foundry on Base and Arbitrum One, Tron's solc and tronpy for Tron (the escrows,
-[settlement policy](docs/settlement-policy.md)). Planned, not in yet: Redis, RabbitMQ and WebSocket, allowed
-without a measured trigger since 2026-12-02 ([decision 003](docs/decisions/003-redis-and-rabbitmq.md)).
+[settlement policy](docs/settlement-policy.md)). In the local cluster only (spec 012): Kafka (each claim's
+history, read by the page cache, the statistics and the status page's WebSocket), RabbitMQ (repost tasks with
+retries), Redis (page cache, rate limit), k3d, Helm, KEDA, Prometheus and Grafana.
+Production runs none of them: it writes each claim's history to Postgres and nothing reads it there yet
+([decision 003](docs/decisions/003-redis-and-rabbitmq.md), [decision 011](docs/decisions/011-capacity-and-scaling.md)).
+CI runs oxlint and Prettier beside the tests.

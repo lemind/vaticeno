@@ -1,0 +1,21 @@
+# Nothing secret, stateful or recorded ever enters an image (spec 012 T1229); deploy/docker/check-image.sh proves it.
+.env*
+.state/
+.git
+node_modules/
+.venv/
+fixtures/replay/
+.build-info.json
+# Build output and local tooling the images do not run
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+contracts/
+verifier/
+docs/
+!docs/progress.md
+specs/
+deploy/
+INIT_SPEC.md

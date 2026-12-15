@@ -1,0 +1,122 @@
+# One settlement worker per market, holding that market's oracle key alone (003 FR-028a); never two at once:
+# Recreate, and the worker's own advisory lock (research R9, settle/lock.py).
+{{- range .Values.markets }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: settle-{{ .key }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: settle-{{ .key }}
+  template:
+    metadata:
+      labels:
+        app: settle-{{ .key }}
+    spec:
+      # A SIGTERM stops the worker after the pass in hand; a pass with chain sends can take a minute or two.
+      terminationGracePeriodSeconds: 180
+      {{- include "vaticeno.podSecurity" (dict "uid" 10001) | nindent 6 }}
+      # The worker refuses a key file others can read: a copy of mode 600, owned by the worker's user.
+      initContainers:
+        - name: key
+          image: {{ $.Values.images.python }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          # Root for the copy's owner alone: no capability beyond changing it, nothing else this pod runs is root.
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          command: [install, -m, "600", -o, "10001", -g, "10001", /secret/oracle.key, /keys/oracle.key]
+          volumeMounts:
+            - name: secret
+              mountPath: /secret
+            - name: keys
+              mountPath: /keys
+      containers:
+        - name: settle
+          image: {{ $.Values.images.python }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          command: [python, -m, settle.worker]
+          {{- include "vaticeno.containerSecurity" $ | nindent 10 }}
+          {{- with $.Values.metricsPort }}
+          ports:
+            - name: metrics
+              containerPort: {{ . }}
+          {{- end }}
+          env:
+            {{- with $.Values.metricsPort }}
+            - name: METRICS_PORT
+              value: {{ . | quote }}
+            - name: LISTEN_HOST
+              value: {{ $.Values.env.LISTEN_HOST | quote }}
+            {{- end }}
+            - name: ESCROW_CHAIN_ID
+              value: {{ .chainId | quote }}
+            - name: ESCROW_VERSION
+              value: {{ .version | quote }}
+            - name: ESCROW_ADDRESS
+              value: {{ .escrow | quote }}
+            - name: RPC_URL
+              value: {{ .rpcUrl | quote }}
+            {{- with .networkKey }}
+            - name: NETWORK_KEY
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ORACLE_KEY_FILE
+              value: /keys/oracle.key
+            - name: EVENT_BROKERS
+              value: {{ $.Values.env.EVENT_BROKERS | quote }}
+            # The worker refuses anything else; DATABASE_URL_SETTLE must be a direct or session-pooled connection.
+            - name: DATABASE_POOLER
+              value: session
+            - name: DATABASE_URL_SETTLE
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: DATABASE_URL_SETTLE
+          volumeMounts:
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: secret
+          secret:
+            secretName: vaticeno-oracle-{{ .key }}
+            defaultMode: 0400
+        - name: keys
+          emptyDir:
+            medium: Memory
+{{- end }}
+{{- if .Values.markets }}
+---
+# The settlement workers hold the oracle keys and serve nothing but metrics: only Prometheus may connect (audit.md K4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: settle-ingress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [{{ range $i, $m := .Values.markets }}{{ if $i }}, {{ end }}settle-{{ $m.key }}{{ end }}]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+{{- end }}

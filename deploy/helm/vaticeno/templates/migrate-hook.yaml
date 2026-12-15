@@ -1,0 +1,44 @@
+# Before any new pod starts (research R10): migrations, then the events of claims older than the log, as
+# deploy/deploy.sh runs them. A pre-install hook runs before this chart's ConfigMap exists, so it reads the Secret
+# and its own settings only. Migrations are expand-only (README.md).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      containers:
+        - name: migrate
+          image: {{ .Values.images.node }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - node --import tsx src/cli/db-migrate.ts && node --import tsx src/cli/events-backfill.ts
+          {{- include "vaticeno.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: vaticeno-secrets
+                  key: DATABASE_URL
+            - name: DATABASE_POOLER
+              value: session
+            - name: LLM_MODE
+              value: replay
+            # The backfill's events are queued for the brokers that run here, like every other event's.
+            - name: EVENT_BROKERS
+              value: {{ .Values.env.EVENT_BROKERS | quote }}

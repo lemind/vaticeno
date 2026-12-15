@@ -1,0 +1,451 @@
+{
+  "about": "Event envelopes every reader, Node and Python, must read or reject alike (specs/012-capacity-and-scaling/contracts/events.md), and the facts both sides check. Read by src/events/envelope.test.ts and stats/tests/test_contract.py.",
+  "readable": {
+    "claim.recorded": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111101",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.recorded",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2026-12-01T10:00:00.000Z",
+      "observedAt": "2026-12-01T10:00:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "deadlineAt": "2026-12-31T23:59:59.000Z",
+        "sourceKind": "price_feed"
+      }
+    },
+    "claim.locked": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111102",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 2,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2026-12-01T10:15:00.000Z",
+      "observedAt": "2026-12-01T10:15:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2026-12-01T10:15:00.000Z"
+      }
+    },
+    "claim.judged": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111103",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 3,
+      "type": "claim.judged",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2027-01-01T00:05:00.000Z",
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "outcome": "miss",
+        "decidedBy": "evidence"
+      }
+    },
+    "claim.corrected": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111104",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 4,
+      "type": "claim.corrected",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2027-01-02T09:00:00.000Z",
+      "observedAt": "2027-01-02T09:00:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "from": "miss",
+        "to": "void",
+        "decidedBy": "human",
+        "reasonCode": 2
+      }
+    },
+    "stake.matched": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111105",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 5,
+      "type": "stake.matched",
+      "schemaVersion": 1,
+      "origin": "chain",
+      "occurredAt": null,
+      "observedAt": "2027-01-02T09:01:00.000Z",
+      "facts": {
+        "network": "base-sepolia",
+        "contract": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+        "stakeId": "7",
+        "state": "Matched",
+        "observedBlock": 1234,
+        "derived": false
+      }
+    },
+    "a type this reader does not know": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111106",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 6,
+      "type": "claim.archived",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2027-01-03T00:00:00.000Z",
+      "observedAt": "2027-01-03T00:00:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec"
+      }
+    },
+    "a field this reader does not know": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111107",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 7,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": "2027-01-03T00:00:00.000Z",
+      "observedAt": "2027-01-03T00:00:00.000Z",
+      "addedLater": true,
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-03T00:00:00.000Z"
+      }
+    },
+    "a namespace this reader does not know": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111108",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "wager.opened",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec"
+      }
+    },
+    "an id in capitals": {
+      "id": "7F1C0D2E-1111-4111-8111-111111111109",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an instant with an hour offset": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111110",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T03:05:00.5+03:00",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    }
+  },
+  "rejected": {
+    "a newer schema version": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111111",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.judged",
+      "schemaVersion": 2,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "outcome": "miss",
+        "decidedBy": "evidence"
+      }
+    },
+    "schema version zero": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111112",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 0,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "no schema version": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111113",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an id that is not a uuid": {
+      "id": "123",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an unknown origin": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111114",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "api",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "a sequence below one": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111116",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 0,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an instant with no offset": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111117",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "facts that are not an object": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111118",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": [
+        "slug"
+      ]
+    },
+    "a type with no namespace": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111115",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "judged",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "a type in capitals": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111119",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "Claim.Locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an id with no dashes": {
+      "id": "7f1c0d2e11114111811111111111110a",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an id in braces": {
+      "id": "{7f1c0d2e-1111-4111-8111-111111111121}",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an id that is not RFC 4122": {
+      "id": "7f1c0d2e-1111-4111-c111-111111111122",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an instant with a space": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111123",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01 00:05:00+00:00",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an instant without seconds": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111124",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "an offset without a colon": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111125",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00+0000",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    },
+    "a trailing newline in the type": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111126",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.locked\n",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "lockedAt": "2027-01-01T00:05:00.000Z"
+      }
+    }
+  },
+  "outcomes": [
+    "hit",
+    "miss",
+    "void"
+  ],
+  "factsRejected": {
+    "an outcome nobody declared": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111130",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.judged",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "outcome": "withdrawn",
+        "decidedBy": "evidence"
+      }
+    },
+    "a verdict with no author": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111131",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.judged",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "outcome": "miss",
+        "decidedBy": "evidence"
+      }
+    },
+    "a correction with no new outcome": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111132",
+      "claimId": "7f1c0d2e-2222-4222-8222-222222222222",
+      "seq": 1,
+      "type": "claim.corrected",
+      "schemaVersion": 1,
+      "origin": "db",
+      "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": {
+        "slug": "btc-100k-dec",
+        "authorXUserId": "200",
+        "from": "miss",
+        "decidedBy": "human",
+        "reasonCode": 2
+      }
+    }
+  }
+}

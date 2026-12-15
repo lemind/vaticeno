@@ -1,0 +1,11 @@
+# The k3d cluster (deploy/k3d/up.sh): the defaults, stated.
+kafka:
+  replicas: 1
+  replicationFactor: 1
+  minInsyncReplicas: 1
+postgres:
+  enabled: true
+pgbouncer:
+  enabled: true
+anvil:
+  enabled: true

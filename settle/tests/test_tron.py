@@ -31,6 +31,7 @@ def domain_separator(chain_id: int, address: str) -> bytes:
 class Builder:
     def __init__(self, log: list, name: str):
         self.log, self.name, self.limit = log, name, None
+        self.txid = "ab" * 32  # a signed transaction knows its id before the broadcast
 
     def with_owner(self, owner):
         self.owner = owner
@@ -48,7 +49,7 @@ class Builder:
 
     def broadcast(self):
         self.log.append((self.name, self.owner, self.limit))
-        return type("Sent", (), {"txid": "ab" * 32})()
+        return self
 
 
 class Functions:
@@ -125,6 +126,36 @@ def test_every_send_carries_the_fee_limit_and_a_refused_call_costs_nothing():
     refusing = Client(would=False)
     assert escrow(refusing).send_finish("refund", 7) is None
     assert refusing.sent == []
+
+
+def test_a_busy_node_is_not_a_refusal():
+    """A node error must be retried, never read as the contract refusing (review 2026-12-15, V18)."""
+    busy = Client()
+    busy.make_request = lambda path, body: {"result": {"code": "SERVER_BUSY", "message": "busy"}}
+    with pytest.raises(RuntimeError, match="did not run"):
+        escrow(busy).send_finish("refund", 7)
+    assert busy.sent == []
+    reverting = Client()
+    reverting.make_request = lambda path, body: {"result": {"code": "CONTRACT_EXE_ERROR", "message": "REVERT"}}
+    assert escrow(reverting).send_finish("refund", 7) is None
+
+
+def test_a_settle_the_contract_refuses_is_never_broadcast_and_an_id_is_recorded_before_one_is():
+    refusing = Client(would=False)
+    stake = escrow(refusing).stake(7)
+    with pytest.raises(RuntimeError, match="refuses to settle"):
+        escrow(refusing).send_settle(stake, "hit", b"\0" * 32)
+    assert refusing.sent == [], "no TRX burned on a settle that would revert"
+    client = Client()
+    recorded = []
+    tx = escrow(client).send_settle(stake, "hit", b"\0" * 32, lambda txid: recorded.append((txid, len(client.sent))))
+    assert recorded == [(tx, 0)], "the id is stored while nothing is broadcast yet"
+    assert client.sent == [("settle", ORACLE, FEE_LIMIT_SUN)]
+
+
+def test_a_transaction_failed_only_at_the_top_level_is_a_failure():
+    with pytest.raises(RuntimeError, match="FAILED"):
+        escrow(Client(info={"blockNumber": 5, "result": "FAILED", "receipt": {}})).wait_mined("0x01")
 
 
 def test_out_of_energy_is_a_failure_to_retry_and_success_is_mined():

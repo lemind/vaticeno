@@ -1,4 +1,8 @@
 # Local Postgres for dev and integration tests: docker compose up -d
+# The brokers, the cache and the pooler for spec 012's tests: docker compose --profile test up -d --wait
+# One local stack whichever worktree starts it (they share the ports).
+name: vaticeno
+
 services:
   postgres:
     image: postgres:16
@@ -11,6 +15,107 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # KRaft, one node. Containers reach it as kafka:19092, the host as localhost:9092.
+  kafka:
+    image: apache/kafka:4.1.0
+    profiles: [test]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:19092 --list"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # The log topic as contracts/events.md declares it: 6 partitions, 30 days.
+  kafka-topics:
+    image: apache/kafka:4.1.0
+    profiles: [test]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    command:
+      - /opt/kafka/bin/kafka-topics.sh
+      - --bootstrap-server=kafka:19092
+      - --create
+      - --if-not-exists
+      - --topic=claim-events
+      - --partitions=6
+      - --replication-factor=1
+      - --config=retention.ms=2592000000
+
+  # Pinned to 4.x (research R4): the consumer counts attempts itself, since 4.x ignores x-death on republished copies.
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    profiles: [test]
+    volumes:
+      - ./deploy/rabbitmq/local/rabbitmq.conf:/etc/rabbitmq/conf.d/20-definitions.conf:ro
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./deploy/rabbitmq/definitions.json:/etc/rabbitmq/definitions/definitions.json:ro
+      - ./deploy/rabbitmq/local/users.json:/etc/rabbitmq/definitions/users.json:ro
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # management UI, user vaticeno / dev
+      - "15692:15692"   # Prometheus
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # A cache only: nothing on disk (research R6).
+  redis:
+    image: redis:7.4-alpine
+    profiles: [test]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Transaction mode in front of the Postgres above, standing in for Supabase's transaction pooler (research R5).
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    profiles: [test]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: dev
+      DB_NAME: vaticeno
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      MAX_CLIENT_CONN: "200"
+      DEFAULT_POOL_SIZE: "10"
+    ports:
+      - "6432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres"]
       interval: 2s
       timeout: 3s
       retries: 15

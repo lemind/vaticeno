@@ -1,0 +1,159 @@
+{
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "vaticeno.tasks",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "vaticeno.retry",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "feed.post",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "vaticeno.retry",
+        "x-dead-letter-routing-key": "delay.1",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feed.post.delay.1",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "vaticeno.tasks",
+        "x-dead-letter-routing-key": "feed.post",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feed.post.delay.2",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 120000,
+        "x-dead-letter-exchange": "vaticeno.tasks",
+        "x-dead-letter-routing-key": "feed.post",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feed.post.delay.3",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 600000,
+        "x-dead-letter-exchange": "vaticeno.tasks",
+        "x-dead-letter-routing-key": "feed.post",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feed.post.delay.4",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 1800000,
+        "x-dead-letter-exchange": "vaticeno.tasks",
+        "x-dead-letter-routing-key": "feed.post",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feed.post.dead",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-delivery-limit": -1,
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "vaticeno.tasks",
+      "vhost": "/",
+      "destination": "feed.post",
+      "destination_type": "queue",
+      "routing_key": "feed.post",
+      "arguments": {}
+    },
+    {
+      "source": "vaticeno.retry",
+      "vhost": "/",
+      "destination": "feed.post.delay.1",
+      "destination_type": "queue",
+      "routing_key": "delay.1",
+      "arguments": {}
+    },
+    {
+      "source": "vaticeno.retry",
+      "vhost": "/",
+      "destination": "feed.post.delay.2",
+      "destination_type": "queue",
+      "routing_key": "delay.2",
+      "arguments": {}
+    },
+    {
+      "source": "vaticeno.retry",
+      "vhost": "/",
+      "destination": "feed.post.delay.3",
+      "destination_type": "queue",
+      "routing_key": "delay.3",
+      "arguments": {}
+    },
+    {
+      "source": "vaticeno.retry",
+      "vhost": "/",
+      "destination": "feed.post.delay.4",
+      "destination_type": "queue",
+      "routing_key": "delay.4",
+      "arguments": {}
+    },
+    {
+      "source": "vaticeno.tasks",
+      "vhost": "/",
+      "destination": "feed.post.dead",
+      "destination_type": "queue",
+      "routing_key": "feed.post.dead",
+      "arguments": {}
+    }
+  ]
+}

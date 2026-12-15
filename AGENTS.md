@@ -24,7 +24,7 @@
 
 ## Code Style & Consistency
 
-- Follow project linter/formatter rules (ESLint, Prettier, etc.).
+- Follow project linter/formatter rules (oxlint, Prettier, ruff).
 - TypeScript is 85 columns, by Prettier. `npm run format` formats only the files a branch touches; an
   untouched file reflows the first time it is edited, never in one repo-wide pass.
 - Do not disable linters or skip formatting to "fix" a bug.
@@ -137,7 +137,7 @@ This applies even if the extra work seems obviously correct, helpful, or "the ri
 - Silent failures.
 - Hidden magic behavior.
 - Microservices.
-- Deliberately absent tech (constitution VII): frontend framework, user auth, Stripe, microservices. Redis, RabbitMQ and WebSocket are allowed, each with a real job and its own spec.
+- Deliberately absent tech (constitution VII): frontend framework, user auth, Stripe, microservices. Redis, RabbitMQ, WebSocket, Kafka and a Kubernetes cluster are allowed, each with a real job and its own spec.
 - Force-pushing or history rewriting.
 - Committing secrets or `.env` files.
 - Adding new dependencies without explicit approval and justification in PR.

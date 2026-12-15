@@ -1,10 +1,26 @@
 // Stage 1 POC (INIT_SPEC §14): poll mentions, decide, log.
 // Only `ping` gets a real reply, to REPLY_ALLOWLIST_USER_IDS ('*' = anyone); all else is log-only.
 import { loadConfig } from '../config.js';
-import { classifyMention, describeWouldReply, redactDecision } from '../ingest/classify.js';
-import { readIngestState, writeIngestState, type IngestState } from '../ingest/state.js';
+import {
+  classifyMention,
+  describeWouldReply,
+  redactDecision,
+} from '../ingest/classify.js';
+import {
+  readIngestState,
+  writeIngestState,
+  type IngestState,
+} from '../ingest/state.js';
+import { getDb } from '../db/client.js';
 import { log } from '../log.js';
-import { createXClient, postReply, XApiError, type Mention, type XClient, type XUser } from '../x/client.js';
+import {
+  createXClient,
+  postReply,
+  XApiError,
+  type Mention,
+  type XClient,
+  type XUser,
+} from '../x/client.js';
 import { getValidAccessToken, type OAuthClientCredentials } from '../x/oauth.js';
 
 const FIRST_RUN_PAGE_SIZE = 10; // no cursor yet: look at recent mentions only, keep the first bill small
@@ -27,7 +43,11 @@ const replyAllowlist = new Set(config.REPLY_ALLOWLIST_USER_IDS);
 const replyToAnyone = replyAllowlist.has('*'); // '*' = no allowlist, anyone who pings gets a pong
 const oauthCreds: OAuthClientCredentials | null =
   config.X_OAUTH2_CLIENT_ID && config.X_OAUTH2_CLIENT_SECRET
-    ? { clientId: config.X_OAUTH2_CLIENT_ID, clientSecret: config.X_OAUTH2_CLIENT_SECRET, redirectUri: config.X_OAUTH2_REDIRECT_URI }
+    ? {
+        clientId: config.X_OAUTH2_CLIENT_ID,
+        clientSecret: config.X_OAUTH2_CLIENT_SECRET,
+        redirectUri: config.X_OAUTH2_REDIRECT_URI,
+      }
     : null;
 
 let stopping = false;
@@ -73,22 +93,30 @@ async function fetchNewMentions(client: XClient, sinceId: string | undefined) {
     paginationToken = result.meta.next_token;
     if (!sinceId || !paginationToken) break;
   }
-  if (paginationToken) log('warn', 'page cap hit; older mentions in this batch were skipped', { MAX_PAGES_PER_POLL });
+  if (paginationToken)
+    log('warn', 'page cap hit; older mentions in this batch were skipped', {
+      MAX_PAGES_PER_POLL,
+    });
 
   return { mentions: mentions.reverse(), users, newestId }; // process oldest first
 }
 
 async function pollOnce(): Promise<void> {
-  const state = await readIngestState();
+  const state = await readIngestState(getDb());
 
   if (state.last_successful_poll_at) {
     const gapMs = Date.now() - Date.parse(state.last_successful_poll_at);
     if (gapMs > GAP_ALERT_MS) {
-      log('warn', 'gap_detected: mention history may have been lost', { gap_hours: Math.round(gapMs / 36e5) });
+      log('warn', 'gap_detected: mention history may have been lost', {
+        gap_hours: Math.round(gapMs / 36e5),
+      });
     }
   }
 
-  const { mentions, users, newestId } = await fetchNewMentions(xClient, state.mentions_since_id);
+  const { mentions, users, newestId } = await fetchNewMentions(
+    xClient,
+    state.mentions_since_id,
+  );
 
   for (const mention of mentions) {
     const decision = classifyMention(mention, botUserId, config.X_BOT_HANDLE);
@@ -103,12 +131,15 @@ async function pollOnce(): Promise<void> {
     if (decision.outcome === 'ping') await replyPong(mention, state);
   }
 
-  await writeIngestState({
+  await writeIngestState(getDb(), {
     ...state,
     mentions_since_id: newestId ?? state.mentions_since_id,
     last_successful_poll_at: new Date().toISOString(),
   });
-  log('info', 'poll ok', { new_mentions: mentions.length, since_id: newestId ?? state.mentions_since_id });
+  log('info', 'poll ok', {
+    new_mentions: mentions.length,
+    since_id: newestId ?? state.mentions_since_id,
+  });
 }
 
 async function replyPong(mention: Mention, state: IngestState): Promise<void> {
@@ -118,12 +149,17 @@ async function replyPong(mention: Mention, state: IngestState): Promise<void> {
   }
   if (state.replied_tweet_ids.includes(mention.id)) return; // one reply per interaction (§6.1)
   if (!oauthCreds) {
-    log('warn', 'reply skipped: X_OAUTH2_CLIENT_ID/SECRET not set', { tweet_id: mention.id });
+    log('warn', 'reply skipped: X_OAUTH2_CLIENT_ID/SECRET not set', {
+      tweet_id: mention.id,
+    });
     return;
   }
   const capHit = findReplyCapHit(state, mention.author_id);
   if (capHit) {
-    log('warn', 'reply skipped: rate cap reached', { tweet_id: mention.id, cap: capHit });
+    log('warn', 'reply skipped: rate cap reached', {
+      tweet_id: mention.id,
+      cap: capHit,
+    });
     return;
   }
 
@@ -131,35 +167,70 @@ async function replyPong(mention: Mention, state: IngestState): Promise<void> {
   const text = `pong · ${new Date().toISOString().slice(11, 19)} UTC`;
   try {
     const posted = await postReplyWithTokenRetry(oauthCreds, mention.id, text);
-    state.replied_tweet_ids = [...state.replied_tweet_ids, mention.id].slice(-REPLIED_IDS_KEPT);
-    state.reply_log = [...state.reply_log, { author_id: mention.author_id, at: new Date().toISOString() }];
-    await writeIngestState(state); // persist before anything else can fail
-    log('info', 'reply posted', { tweet_id: mention.id, reply_tweet_id: posted.id, text });
+    state.replied_tweet_ids = [...state.replied_tweet_ids, mention.id].slice(
+      -REPLIED_IDS_KEPT,
+    );
+    state.reply_log = [
+      ...state.reply_log,
+      { author_id: mention.author_id, at: new Date().toISOString() },
+    ];
+    await writeIngestState(getDb(), state); // persist before anything else can fail
+    log('info', 'reply posted', {
+      tweet_id: mention.id,
+      reply_tweet_id: posted.id,
+      text,
+    });
   } catch (error) {
-    const detail = error instanceof XApiError ? { status: error.status, body: error.body.slice(0, 1000) } : { error: String(error) };
+    const detail =
+      error instanceof XApiError
+        ? { status: error.status, body: error.body.slice(0, 1000) }
+        : { error: String(error) };
     log('error', 'reply failed (not retried)', { tweet_id: mention.id, ...detail });
   }
 }
 
 // Caps from INIT_SPEC §6.1; returns which cap blocks the reply, or null.
-function findReplyCapHit(state: IngestState, authorId: string): 'per_author_hour' | 'per_day' | null {
+function findReplyCapHit(
+  state: IngestState,
+  authorId: string,
+): 'per_author_hour' | 'per_day' | null {
   const now = Date.now();
-  state.reply_log = state.reply_log.filter((entry) => now - Date.parse(entry.at) < DAY_MS);
+  state.reply_log = state.reply_log.filter(
+    (entry) => now - Date.parse(entry.at) < DAY_MS,
+  );
   if (state.reply_log.length >= config.REPLY_MAX_PER_DAY) {
-    log('error', 'daily reply cap reached: posting halted until the window rolls over', { cap: config.REPLY_MAX_PER_DAY });
+    log(
+      'error',
+      'daily reply cap reached: posting halted until the window rolls over',
+      { cap: config.REPLY_MAX_PER_DAY },
+    );
     return 'per_day';
   }
-  const authorLastHour = state.reply_log.filter((e) => e.author_id === authorId && now - Date.parse(e.at) < HOUR_MS);
-  return authorLastHour.length >= config.REPLY_MAX_PER_AUTHOR_PER_HOUR ? 'per_author_hour' : null;
+  const authorLastHour = state.reply_log.filter(
+    (e) => e.author_id === authorId && now - Date.parse(e.at) < HOUR_MS,
+  );
+  return authorLastHour.length >= config.REPLY_MAX_PER_AUTHOR_PER_HOUR
+    ? 'per_author_hour'
+    : null;
 }
 
-async function postReplyWithTokenRetry(creds: OAuthClientCredentials, inReplyToTweetId: string, text: string) {
+async function postReplyWithTokenRetry(
+  creds: OAuthClientCredentials,
+  inReplyToTweetId: string,
+  text: string,
+) {
   try {
     return await postReply(await getValidAccessToken(creds), inReplyToTweetId, text);
   } catch (error) {
     if (!(error instanceof XApiError) || error.status !== 401) throw error;
-    log('warn', 'reply got 401; forcing token refresh and retrying once', { tweet_id: inReplyToTweetId });
-    return await postReply(await getValidAccessToken(creds, { forceRefresh: true }), inReplyToTweetId, text);
+    log('warn', 'reply got 401; forcing token refresh and retrying once', {
+      tweet_id: inReplyToTweetId,
+    });
+    return await postReply(
+      await getValidAccessToken(creds, { forceRefresh: true }),
+      inReplyToTweetId,
+      text,
+    );
   }
 }
 
@@ -169,7 +240,10 @@ log('info', 'poller started', {
   interval_sec: config.POLL_INTERVAL_SEC,
   reply_allowlist: [...replyAllowlist],
   replies_possible: Boolean(oauthCreds) && replyAllowlist.size > 0,
-  reply_caps: { per_author_hour: config.REPLY_MAX_PER_AUTHOR_PER_HOUR, per_day: config.REPLY_MAX_PER_DAY },
+  reply_caps: {
+    per_author_hour: config.REPLY_MAX_PER_AUTHOR_PER_HOUR,
+    per_day: config.REPLY_MAX_PER_DAY,
+  },
 });
 
 while (!stopping) {
@@ -178,13 +252,22 @@ while (!stopping) {
     await pollOnce();
   } catch (error) {
     if (error instanceof XApiError) {
-      log('error', 'x api error', { status: error.status, body: error.body.slice(0, 1000) });
+      log('error', 'x api error', {
+        status: error.status,
+        body: error.body.slice(0, 1000),
+      });
       if (error.status === 401 || error.status === 403) {
-        log('error', 'fatal: bearer token or plan rejected; fix .env and restart the service');
+        log(
+          'error',
+          'fatal: bearer token or plan rejected; fix .env and restart the service',
+        );
         process.exit(EXIT_FATAL_CONFIG);
       }
       if (error.status === 429 && error.rateLimitResetAt) {
-        waitMs = Math.max(waitMs, Date.parse(error.rateLimitResetAt) - Date.now() + 1000);
+        waitMs = Math.max(
+          waitMs,
+          Date.parse(error.rateLimitResetAt) - Date.now() + 1000,
+        );
       }
     } else {
       log('error', 'poll failed', { error: String(error) });

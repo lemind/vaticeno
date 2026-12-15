@@ -1,0 +1,34 @@
+# The mentions, the lock, the resolver and every in-process job: one replica, never two at once (research R9).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bot
+  template:
+    metadata:
+      {{- include "vaticeno.envChecksum" . | nindent 6 }}
+      labels:
+        app: bot
+    spec:
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      containers:
+        {{- /* The memory is in Postgres; .state is its rollback mirror and the token import's file (T1211f). */}}
+        {{- $state := dict "name" "state" "mountPath" "/app/.state" }}
+        {{- include "vaticeno.nodeContainer" (dict "root" . "name" "bot" "script" "src/web/server.ts" "env" (dict "ENABLE_JOBS" "true") "x" true "secrets" (list "CF_ANALYTICS_TOKEN" "VERIFIER_KEY") "mounts" (list $state)) | nindent 8 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: state
+          emptyDir:
+            medium: Memory

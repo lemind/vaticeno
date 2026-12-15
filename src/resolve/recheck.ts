@@ -19,6 +19,7 @@ import {
   settlementOutbox,
 } from '../db/schema.js';
 import type { CallCost } from '../llm/client.js';
+import { recordEvent } from '../events/record.js';
 import { log } from '../log.js';
 import { decideResolution, type Decision } from './decide.js';
 import {
@@ -356,7 +357,11 @@ export async function correctByHand(
   if (outcome !== 'void' && !decidingEvidenceId)
     throw new Error('a HIT or MISS correction names the evidence row that shows it');
   const [row] = await db
-    .select({ id: claims.id, was: resolutions.outcome })
+    .select({
+      id: claims.id,
+      was: resolutions.outcome,
+      authorXUserId: claims.authorXUserId,
+    })
     .from(claims)
     .innerJoin(resolutions, eq(resolutions.claimId, claims.id))
     .where(and(eq(claims.slug, slug), eq(resolutions.reviewStatus, 'final')))
@@ -376,19 +381,38 @@ export async function correctByHand(
       throw new Error('--deciding-evidence must be an evidence row of this claim');
   }
 
-  const written = await db
-    .insert(corrections)
-    .values({
-      claimId: row.id,
-      fromOutcome: row.was,
-      toOutcome: outcome,
-      reason: reason.trim(),
-      decidingEvidenceId,
-      decidedBy: 'human',
-      chainReason,
-    })
-    .onConflictDoNothing()
-    .returning({ id: corrections.id });
+  const was = row.was;
+  const written = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(corrections)
+      .values({
+        claimId: row.id,
+        fromOutcome: was,
+        toOutcome: outcome,
+        reason: reason.trim(),
+        decidingEvidenceId,
+        decidedBy: 'human',
+        chainReason,
+      })
+      .onConflictDoNothing()
+      .returning({ id: corrections.id });
+    if (inserted.length > 0)
+      await recordEvent(
+        tx,
+        row.id,
+        'claim.corrected',
+        {
+          slug,
+          authorXUserId: row.authorXUserId,
+          from: was,
+          to: outcome,
+          decidedBy: 'human',
+          reasonCode: chainReason,
+        },
+        new Date(),
+      );
+    return inserted;
+  });
   if (written.length === 0) return false;
   log('info', 'verdict corrected by hand', {
     event: 'recheck.corrected',
@@ -413,26 +437,45 @@ export async function writeCorrection(
   if (!check.differs || check.now.kind !== 'final' || check.now.outcome === 'void')
     return false;
   const [claim] = await db
-    .select({ id: claims.id })
+    .select({ id: claims.id, authorXUserId: claims.authorXUserId })
     .from(claims)
     .where(eq(claims.slug, slug))
     .limit(1);
   if (!claim) return false;
   const decidingEvidenceId =
     'decidingEvidenceId' in check.now ? check.now.decidingEvidenceId : null;
-  const written = await db
-    .insert(corrections)
-    .values({
-      claimId: claim.id,
-      fromOutcome: check.was,
-      toOutcome: check.now.outcome,
-      reason,
-      decidingEvidenceId,
-      decidedBy: 'evidence',
-      chainReason: chainReason ?? 2,
-    })
-    .onConflictDoNothing()
-    .returning({ id: corrections.id });
+  const to = check.now.outcome;
+  const written = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(corrections)
+      .values({
+        claimId: claim.id,
+        fromOutcome: check.was,
+        toOutcome: to,
+        reason,
+        decidingEvidenceId,
+        decidedBy: 'evidence',
+        chainReason: chainReason ?? 2,
+      })
+      .onConflictDoNothing()
+      .returning({ id: corrections.id });
+    if (inserted.length > 0)
+      await recordEvent(
+        tx,
+        claim.id,
+        'claim.corrected',
+        {
+          slug,
+          authorXUserId: claim.authorXUserId,
+          from: check.was,
+          to,
+          decidedBy: 'evidence',
+          reasonCode: chainReason ?? 2,
+        },
+        new Date(),
+      );
+    return inserted;
+  });
   if (written.length === 0) return false;
   log('info', 'verdict corrected', {
     event: 'recheck.corrected',

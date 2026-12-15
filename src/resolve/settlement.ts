@@ -37,7 +37,7 @@ export async function confirmStakedVerdicts(
       // The published verdict is what money follows: a correction replaces the decision (ADR 013).
       outcome: publishedVerdicts.outcome,
       decidedBy: publishedVerdicts.decidedBy,
-      correctedBy: publishedVerdicts.correctedBy,
+      finalDecidedBy: publishedVerdicts.finalDecidedBy,
       matched: settlementOutbox.matched,
     })
     .from(settlementOutbox)
@@ -68,10 +68,9 @@ export async function confirmStakedVerdicts(
     let agrees: boolean;
     try {
       // A person's decision, or a person's correction, is already the second look (spec 011 FR-1112).
-      const decider = row.correctedBy ?? row.decidedBy;
       agrees =
         !staked ||
-        decider === 'human' ||
+        row.finalDecidedBy === 'human' ||
         (await secondReadAgrees(deps, row.slug, row.outcome, now));
     } catch (error) {
       // Either way the row stays open and is tried next run, and one bad claim never stops the others.

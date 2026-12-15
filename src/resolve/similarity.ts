@@ -7,9 +7,11 @@ export const NEAR_DUPLICATE_BITS = 10; // Hamming distance ≤ 10 of 64 → same
 
 export function simhash(text: string): string {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const weights = new Array<number>(64).fill(0);
+  const weights = Array.from({ length: 64 }, () => 0);
   for (let i = 0; i + SHINGLE_WORDS <= words.length; i++) {
-    const digest = createHash('sha256').update(words.slice(i, i + SHINGLE_WORDS).join(' ')).digest();
+    const digest = createHash('sha256')
+      .update(words.slice(i, i + SHINGLE_WORDS).join(' '))
+      .digest();
     for (let bit = 0; bit < 64; bit++) {
       weights[bit]! += (digest[bit >> 3]! >> (bit & 7)) & 1 ? 1 : -1;
     }
@@ -42,7 +44,13 @@ export function nearDuplicate(a: string | null, b: string | null): boolean {
 // The quote gate: does the model's quote really occur in the fetched page? Whitespace/case-insensitive.
 export function quoteInText(quote: string | null, text: string): boolean {
   if (!quote) return false;
-  const norm = (s: string) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[‘’]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
   const q = norm(quote);
   return q.length >= 8 && norm(text).includes(q);
 }

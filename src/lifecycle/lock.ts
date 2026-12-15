@@ -5,6 +5,7 @@ import { and, asc, eq, lte } from 'drizzle-orm';
 import { alert, captureError } from '../observe.js';
 import { renderStatement } from '../contract/render.js';
 import { recordCosts } from '../db/costs.js';
+import { recordEvent } from '../events/record.js';
 import { type ClaimRow, claims, settlementOutbox } from '../db/schema.js';
 import { log } from '../log.js';
 import { amendedReply, expiredReply } from '../replies/templates.js';
@@ -126,6 +127,14 @@ async function lockDraft(
         )
         .returning({ id: claims.id });
       // Every locked claim can carry a stake: one settlement row per network (003 FR-027, FR-031a, FR-036d).
+      if (locked.length > 0)
+        await recordEvent(
+          tx,
+          claim.id,
+          'claim.locked',
+          { slug, lockedAt: now.toISOString() },
+          now,
+        );
       const networks = deps.settlementNetworks ?? ['84532'];
       if (locked.length > 0 && networks.length) {
         await tx

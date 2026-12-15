@@ -12,6 +12,7 @@ import {
   verifierShadow,
   VOID_REASONS,
 } from '../db/schema.js';
+import { recordEvent } from '../events/record.js';
 import { log } from '../log.js';
 import { SHADOW_CANDIDATE } from './shadow.js';
 import { recordSourceStanding } from './sources.js';
@@ -106,6 +107,21 @@ export async function decideByHuman(db: Db, input: ManualDecision): Promise<void
       .update(claims)
       .set({ status: input.outcome === 'void' ? 'void' : 'resolved' })
       .where(eq(claims.id, claim.id));
+    await recordEvent(
+      tx,
+      claim.id,
+      'claim.judged',
+      {
+        slug: claim.slug,
+        authorXUserId: claim.authorXUserId,
+        outcome: input.outcome,
+        decidedBy: 'human',
+        ...(input.outcome === 'void'
+          ? { voidReason: input.voidReason ?? 'insufficient_evidence' }
+          : {}),
+      },
+      input.now,
+    );
     if (input.outcome !== 'void')
       await recordSourceStanding(tx, claim.id, input.outcome, input.now);
   });

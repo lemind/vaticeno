@@ -1,6 +1,14 @@
 <!--
 Sync Impact Report
-- Version change: 2.11.0 → 2.12.0 (2026-12-02, MINOR): VII — Redis, RabbitMQ and WebSocket no longer wait for
+- Version change: 2.12.0 → 2.13.0 (2026-12-08, MINOR): VII — Kafka and a Kubernetes cluster allowed on the
+  same terms as Redis, RabbitMQ and WebSocket; the event log is a permitted integration between runtimes, since
+  every event originates in Postgres; posting stays in TypeScript and goes through the reservation and daily caps
+  whatever the number of processes; the second runtime may lock a claim row only with a bounded lock. V — a
+  cache of fetched pages from other sites, 10 minutes at most, in memory only and never X, is not storage
+  (owner 2026-12-07). Operational constraints — exactly one bot, one publisher and one settlement worker per
+  market; page replicas and queue consumers run no scheduled jobs. Decision 011, spec 012 (T1201). CLAUDE.md
+  version line updated.
+- Earlier: 2.11.0 → 2.12.0 (2026-12-02, MINOR): VII — Redis, RabbitMQ and WebSocket no longer wait for
   a measured trigger: a pet project never reaches one, and running that stack is a goal (owner). Each needs a real
   job and its own spec; ADR 003's correctness rules stay. CLAUDE.md version line updated.
 - Earlier: 2.10.0 → 2.11.0 (2026-11-19, MINOR): VI — a reply to the `odds` command may give approximate
@@ -176,6 +184,8 @@ keeps the account alive.
 
 - No content is stored — not X post text, not quotes or snapshots of external sources; not in the
   database, not in logs. Only IDs, links, hashes and our own derived contract are kept.
+- A cache of fetched pages from other sites, kept 10 minutes at most, in memory only and never for X, is not
+  storage (owner 2026-12-07, spec 012): it saves fetching one page twice within one resolution.
 - `x_user_id` is identity; a handle is a display cache refreshed from API responses.
 - Official API only. No scraping, no bulk export, no training on or redistribution of X content.
 
@@ -236,17 +246,20 @@ Rationale: the account is the product's only distribution channel. Losing it end
 - Deliberately absent until justified by measurement: frontend frameworks, user auth, payments,
   microservices. (Web search is allowed, for model resolution and for finding the events the feed announces,
   spec 005.)
-- Redis, RabbitMQ and WebSocket are allowed without a measured trigger (owner 2026-12-02): this is a pet
+- Redis, RabbitMQ, WebSocket, Kafka and a Kubernetes cluster are allowed without a measured trigger (owner
+  2026-12-02; Kafka and the cluster 2026-12-08, `docs/decisions/011-capacity-and-scaling.md`): this is a pet
   project, and running that stack is a goal of its own. Each still does a real job in the product, has its own
   spec, and keeps the rules in `docs/decisions/003-redis-and-rabbitmq.md`: correctness stays in Postgres,
   delivery is at least once, the poll stays behind any push.
 - One runtime, with one exception (owner decision 2026-10-09, `docs/decisions/001-second-runtime.md`): a
   second runtime is allowed for read-only operational services, for advisory components the pipeline can
   run without, and for a settlement worker that holds a signing key and does nothing else. The claim
-  pipeline, the X client and anything that posts stay in one TypeScript process. The runtimes integrate
-  only through a database table or one bounded call whose caller treats any failure as no answer — never
-  shared files, shared memory or imported code — and a failure on the second side never changes what the
-  first one does. Shared database access is never signing authority: a process that holds a key builds and
+  pipeline, the X client and anything that posts stay in TypeScript, and every post goes through the posting
+  reservation and the daily caps, whatever the number of processes. The runtimes integrate only through a
+  database table, the event log (every event originates in a Postgres table), or one bounded call whose
+  caller treats any failure as no answer — never shared files, shared memory or imported code — and a failure
+  on the second side never changes what the first one does. The second runtime may lock a claim row only with
+  a bounded lock: no network call inside the transaction, `lock_timeout` 2 s, `statement_timeout` 5 s. Shared database access is never signing authority: a process that holds a key builds and
   checks what it signs itself.
 - New dependencies require explicit approval and a stated reason, in either runtime.
 - Every external boundary (X, LLM output, data sources, env, HTTP input) is validated with Zod.
@@ -260,7 +273,8 @@ Rationale: a one-person proto survives on code it can read in one sitting.
 - Secrets live only in environment variables and uncommitted state files. Anything pasted or
   exposed MUST be rotated before public launch.
 - Logs are structured JSON with correlation IDs (e.g. `claim_id`); no bare `console.log`.
-- Exactly one instance runs. A second instance requires advisory locks on the poller and cron first.
+- Exactly one bot, one event publisher and one settlement worker per market run, each held by an advisory
+  lock. Page replicas and queue consumers run no scheduled jobs.
 - Every X and LLM call is cost-logged. Unmeasured prices stay labelled UNRECONCILED until measured.
   Above $0.30 per claim: stop and investigate.
 - A fatal configuration or auth error stops the service; it MUST NOT crash-loop.
@@ -290,4 +304,4 @@ Rationale: a one-person proto survives on code it can read in one sitting.
 - Every plan passes the Constitution Check before design and again after it. A justified violation
   is recorded in the plan's Complexity Tracking table; an unjustified one blocks the work.
 
-**Version**: 2.12.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-02
+**Version**: 2.13.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-08

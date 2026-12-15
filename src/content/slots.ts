@@ -1,6 +1,6 @@
 // The daily caps and "never the same post twice" (spec 002 FR-005), enforced by the database, not by
 // code checks: a row is inserted BEFORE the post goes out, and a second insert simply loses.
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { FEED_COST_OPERATIONS, costEvents, feedPosts } from '../db/schema.js';
 import { PostNotSent } from '../x/client.js';

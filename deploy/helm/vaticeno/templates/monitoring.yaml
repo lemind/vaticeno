@@ -1,0 +1,28 @@
+{{- if .Values.monitoring.enabled }}
+# Prometheus scrapes this chart's pods that name a `metrics` port (T1239); up.sh lets Prometheus find any monitor.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vaticeno
+spec:
+  selector:
+    matchExpressions:
+      - key: app
+        operator: Exists # content CronJob pods carry no app label and serve no metrics
+      - key: app
+        operator: NotIn
+        values: [rabbitmq, kafka-exporter] # the infra chart's own monitors scrape those
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s
+---
+# The "Vaticeno load" dashboard, picked up by Grafana's sidecar from any namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vaticeno-load-dashboard
+  labels:
+    grafana_dashboard: "1"
+data:
+  vaticeno-load.json: {{ .Files.Get "dashboards/vaticeno-load.json" | quote }}
+{{- end }}

@@ -1,0 +1,43 @@
+# The event pipeline's processes (contracts/events.md). The publisher is one replica, never two at once; the readers
+# and the consumer may scale (KEDA, T1240). The consumer runs the feed in dry run unless values say otherwise.
+{{- $workers := list
+  (dict "name" "publisher" "script" "src/cli/events-publish.ts" "recreate" true "secrets" (list "RABBITMQ_URL"))
+  (dict "name" "invalidator" "script" "src/cli/events-invalidate.ts" "scaled" true)
+  (dict "name" "repost-consumer" "script" "src/cli/content-consume.ts" "scaled" true "env" (dict "ENABLE_FEED" "true")
+    "x" true "secrets" (list "RABBITMQ_URL")) }}
+{{- range $workers }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+spec:
+  {{- if not .scaled }}
+  replicas: 1 # KEDA owns the count of the scaled ones (scaling.yaml)
+  {{- end }}
+  {{- if .recreate }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ .name }}
+  template:
+    metadata:
+      {{- include "vaticeno.envChecksum" $ | nindent 6 }}
+      labels:
+        app: {{ .name }}
+    spec:
+      {{- include "vaticeno.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .x }}
+        - name: state # a refreshed X login's mirror file, as the bot's: the login itself is in Postgres
+          emptyDir:
+            medium: Memory
+        {{- end }}
+      containers:
+        {{- $mounts := ternary (list (dict "name" "state" "mountPath" "/app/.state")) (list) (default false .x) }}
+        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env "x" .x "secrets" .secrets "mounts" $mounts) | nindent 8 }}
+{{- end }}

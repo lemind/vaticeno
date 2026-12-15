@@ -12,7 +12,7 @@ This is INIT_SPEC Stage 1. The only live reply is `pong` to posts containing *pi
 - [ ] **Buy a small amount of credits** and **set a spending limit** for the billing cycle (§8). $5 is plenty for the POC.
 - [ ] **Keys and tokens → Bearer Token** → generate and copy it. Read-only polling needs nothing else.
 - [ ] **For replies:** User authentication settings → App permissions **Read and write**, type **Web App, Automated App or Bot**, callback `http://localhost:3033/callback`.
-- [ ] **Posting token:** Keys and tokens → OAuth 2.0 → **Access Token → Generate** (as the bot). Save access + refresh token to `.state/x-oauth.json` as `{access_token, refresh_token, expires_at}` — or run `npm run poc:auth` for the browser flow.
+- [ ] **Posting token:** Keys and tokens → OAuth 2.0 → **Access Token → Generate** (as the bot). Run `npm run poc:auth` for the browser flow: it saves the login in the database, sealed with `X_TOKEN_KEY` (spec 012). A token pasted into `.state/x-oauth.json` as `{access_token, refresh_token, expires_at}` reaches the bot through `npm run state:import -- --replace`.
 
 ## 2. Local setup
 
@@ -24,7 +24,7 @@ npm run poc:poll             # polls every 60s, logs one JSON line per mention
 ```
 
 Ctrl-C stops after the current poll (Ctrl-C twice exits immediately).
-The `since_id` cursor lives in `.state/ingest.json`; delete that file to re-read recent mentions.
+The `since_id` cursor lives in the `ingest_state` table (`.state/ingest.json` is only its backup); clear `mentions_since_id` there to re-read recent mentions.
 
 ## 3. Test script (post these from your personal account)
 

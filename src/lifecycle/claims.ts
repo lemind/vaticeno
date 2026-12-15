@@ -13,6 +13,7 @@ import { resolveFollowerContract, type UserLookup } from '../contract/x-profile.
 import { newSlug } from '../contract/slug.js';
 import type { Db } from '../db/client.js';
 import { recordCosts } from '../db/costs.js';
+import { recordEvent } from '../events/record.js';
 import { type ClaimRow, claims, positions, xHandles } from '../db/schema.js';
 import type { Coinbase } from '../feeds/coinbase.js';
 import { type CallCost, type LlmClient, LlmSchemaError } from '../llm/client.js';
@@ -293,6 +294,18 @@ export async function submitClaim(
       .onConflictDoNothing({ target: claims.sourceTweetId })
       .returning({ id: claims.id });
     if (!claim) return null;
+    await recordEvent(
+      tx,
+      claim.id,
+      'claim.recorded',
+      {
+        slug: row.slug,
+        authorXUserId: row.authorXUserId,
+        deadlineAt: row.deadlineAt?.toISOString() ?? null,
+        sourceKind: row.resolutionMethod ?? null,
+      },
+      input.now,
+    );
     await tx.insert(positions).values({
       claimId: claim.id,
       xUserId: input.authorId,

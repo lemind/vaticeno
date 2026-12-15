@@ -1,0 +1,8 @@
+# What the application stands on (spec 012 plan "Images, chart, cluster"): the log, the task queue and the cache;
+# locally also Postgres, the pooler and a chain. No chart dependencies: keda and kube-prometheus-stack are separate
+# upstream releases that deploy/k3d/up.sh installs first.
+apiVersion: v2
+name: vaticeno-infra
+description: Kafka, RabbitMQ and Redis for Vaticeno; locally also Postgres, PgBouncer and anvil
+type: application
+version: 0.1.0

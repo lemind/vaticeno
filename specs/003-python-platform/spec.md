@@ -362,8 +362,9 @@ timeout: that path is proved on testnet and in the contract's tests.
 - **FR-004c**: One version number, in `package.json`, is the single source. Its minor bumps when a spec
   ships, so it never goes backwards the way numbering by spec number would; the deploy writes it into the
   build file, and both pages show the same value.
-- **FR-005**: The status page renders server-side with no client-side JavaScript, matching the existing
-  public pages, and renders a usable page when the database is down.
+- **FR-005**: The status page renders server-side, matching the existing public pages, and renders a usable page
+  when the database is down. Its one script only swaps in a fresh render when told to (spec 012 FR-1215); without
+  it the page is the same.
 - **FR-006**: A machine-readable twin of the status page exists (one JSON response with the same numbers),
   so a future uptime check or a script needs no HTML parsing.
 - **FR-007**: The progress block is read from one file the owner edits by hand; the page shows that file's

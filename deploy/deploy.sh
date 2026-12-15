@@ -14,6 +14,12 @@ COMMIT="$(git rev-parse HEAD)"
 [[ -n "$(git branch -r --contains "$COMMIT")" ]] || { echo "$COMMIT is not pushed: the site links its changelog" >&2; exit 1; }
 grep -q "^## $VERSION " CHANGELOG.md || { echo "CHANGELOG.md has no entry for $VERSION" >&2; exit 1; }
 
+# Nothing writes while the code and the history change under it: the bot, the feed timers and the settlement workers
+# stop first, so an old process never changes a claim after its history is written, and no worker restarts into new
+# code before the backfill (spec 012 data-model, review 2026-12-15). A deploy that stops partway leaves them stopped.
+trap 'echo "deploy stopped partway: the bot and workers are stopped until a deploy finishes" >&2' ERR
+ssh "$HOST" "systemctl stop vaticeno 'vaticeno-content-*.timer' 'vaticeno-settle' 'vaticeno-settle@*' 2>/dev/null || true"
+
 # The server mirrors what git tracks: anything git ignores is neither sent nor kept there (3.3 GB of training
 # files filled the droplet, 003 T387). Protected (P): what only the server makes — secrets, state, installs.
 rsync -az --delete --delete-excluded \
@@ -26,8 +32,12 @@ rsync -az --delete --delete-excluded \
 DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ssh "$HOST" "cd /opt/vaticeno && printf '{\"commit\":\"%s\",\"deployed_at\":\"%s\",\"node\":\"%s\",\"version\":\"%s\"}\n' \
   '$COMMIT' '$DEPLOYED_AT' \"\$(node --version)\" '$VERSION' > .build-info.json"
-ssh "$HOST" 'cd /opt/vaticeno && chown -R vaticeno:vaticeno . && sudo -u vaticeno npm ci --no-audit --no-fund \
-  && cp deploy/vaticeno.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart vaticeno'
+ssh "$HOST" 'cd /opt/vaticeno && chown -R vaticeno:vaticeno . && sudo -u vaticeno npm ci --no-audit --no-fund --omit=optional'
+# Old claims get their events before new code adds any, so history comes first (spec 012 data-model). Stops the
+# deploy while 0033 is not applied; a rerun writes nothing. The Kafka client is optional: the droplet runs no broker.
+ssh "$HOST" 'cd /opt/vaticeno && sudo -u vaticeno node --env-file=.env --import tsx src/cli/events-backfill.ts'
+ssh "$HOST" 'cd /opt/vaticeno && cp deploy/vaticeno.service /etc/systemd/system/ && systemctl daemon-reload \
+  && systemctl restart vaticeno'
 # The own feed runs from systemd timers, not from the bot (owner, 2026-11-09): copied and enabled on every deploy.
 ssh "$HOST" 'cd /opt/vaticeno && cp deploy/vaticeno-content@.service deploy/vaticeno-content-*.timer /etc/systemd/system/ \
   && systemctl daemon-reload && systemctl enable --now vaticeno-content-{pool,original,record,event,race,verdict}.timer'
@@ -50,7 +60,7 @@ ssh "$HOST" 'mkdir -p /etc/systemd/journald.conf.d && cd /etc/systemd/journald.c
 ssh "$HOST" 'cp /opt/vaticeno/deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy'
 
 # The settlement workers: the testnet one and one per market, each only where its env file is on the server.
-# Started if stopped, never restarted here (deploy/network-on.sh does that).
+# Stopped above, so each starts on this deploy's code; deploy/network-on.sh switches a market on or off.
 ssh "$HOST" 'cd /opt/vaticeno && cp deploy/vaticeno-settle.service deploy/vaticeno-settle@.service /etc/systemd/system/ \
   && systemctl daemon-reload && { test ! -f /etc/vaticeno-settle/env || systemctl enable --now vaticeno-settle; } \
   && for f in /etc/vaticeno-settle/*/env; do test -f "$f" || continue; m=$(basename "$(dirname "$f")"); \

@@ -1,6 +1,15 @@
 import type { Sql } from 'postgres';
 import { log } from '../log.js';
 
+// A transaction pooler hands each statement any connection, so a session lock would be taken on one and
+// silently lost (spec 012 research R5). Thrown before any lock is attempted.
+export function assertSessionPooler(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.DATABASE_POOLER === 'transaction')
+    throw new Error(
+      'session advisory lock refused: DATABASE_POOLER=transaction (set it to session for this process)',
+    );
+}
+
 // One run of a job at a time, across cron and manual `jobs:tick` (data-model "Resolver schedule").
 // Session-level advisory lock on a reserved connection: needs the session pooler, not the transaction one.
 export async function withJobLock<T>(
@@ -8,6 +17,7 @@ export async function withJobLock<T>(
   name: string,
   fn: () => Promise<T>,
 ): Promise<{ ran: true; result: T } | { ran: false }> {
+  assertSessionPooler();
   const conn = await sql.reserve();
   try {
     const [row] = await conn<
@@ -38,6 +48,7 @@ export async function withBlockingLock<T>(
   fn: () => Promise<T>,
   { waitMs = 30_000, pollMs = 200 } = {},
 ): Promise<T> {
+  assertSessionPooler();
   const conn = await sql.reserve();
   try {
     const deadline = Date.now() + waitMs;

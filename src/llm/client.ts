@@ -58,6 +58,8 @@ export function createLlmClient(options: {
   mode: LlmMode;
   apiKey?: string;
   store: ReplayStore;
+  // The load runs' stub (spec 012); unset → the SDK's own host.
+  baseUrl?: string;
 }) {
   const { mode, store } = options;
   let ai: GoogleGenAI | undefined;
@@ -66,7 +68,10 @@ export function createLlmClient(options: {
       throw new LlmUnavailable(`GEMINI_API_KEY is required for LLM_MODE=${mode}`);
     ai ??= new GoogleGenAI({
       apiKey: options.apiKey,
-      httpOptions: { timeout: TIMEOUT_MS },
+      httpOptions: {
+        timeout: TIMEOUT_MS,
+        ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+      },
     });
     return ai;
   };

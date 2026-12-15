@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 
-from eth_abi import encode
+from eth_abi import decode, encode
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 from tronpy import Tron
@@ -21,14 +22,18 @@ from tronpy.keys import PrivateKey, to_base58check_address, to_hex_address
 from settle.chain import (
     BALANCE_OF_ABI,
     ESCROW_ABI,
-    OUTCOME_NAMES,
     OUTCOMES,
-    STATES,
     ChainMismatch,
     Escrow,
     Holdings,
+    Observation,
     Stake,
+    _stake,
+    read_each,
 )
+
+# `stakes(uint256)`'s outputs, in ESCROW_ABI's order.
+STAKE_TYPES = ["bytes32", "address", "address", "uint128", "uint64", "uint64", "uint64", "bool", "uint8", "uint8"]
 
 TRON_MAINNET = 728126428
 TRON_CHAIN_IDS = {3448148188, TRON_MAINNET}  # Nile and mainnet: their chain id picks this adapter
@@ -108,26 +113,53 @@ class TronEscrow:
         return [self.stake(int(i)) for i in self.contract.functions.stakesOf(hash_)]
 
     def stake(self, stake_id: int) -> Stake:
-        row = self.contract.functions.stakes(stake_id)
-        return Stake(id=stake_id, claim_hash=bytes(row[0]), deadline=int(row[4]), state=STATES[row[8]],
-                     offer_expiry=int(row[5]), settled_at=int(row[6]), outcome=OUTCOME_NAMES[row[9]])
+        return _stake(stake_id, self.contract.functions.stakes(stake_id))
 
-    def send_void(self, stake: Stake, code: int, evidence: bytes) -> str | None:
+    def observe(self, stake_ids: list[int], hashes: list[bytes]):
+        """Through the solidity node, which serves only solidified (final) state; its block is fetched after the
+        reads, so the recorded block is never older than the state it describes (spec 012 data-model)."""
+        listed, stakes, stopped = read_each(
+            hashes, stake_ids,
+            lambda h: [int(i) for i in self._solid("stakesOf(bytes32)", encode(["bytes32"], [h]), ["uint256[]"])[0]],
+            lambda i: _stake(i, self._solid("stakes(uint256)", encode(["uint256"], [i]), STAKE_TYPES)))
+        block = self.client.provider.make_request("walletsolidity/getnowblock", {})
+        header = block["block_header"]["raw_data"]
+        return Observation(int(header["number"]), "0x" + block["blockID"], int(header["timestamp"]) // 1000,
+                           stakes, listed, stopped)
+
+    def _solid(self, signature: str, parameter: bytes, types: list[str]) -> tuple:
+        reply = self.client.provider.make_request("walletsolidity/triggerconstantcontract", {
+            "owner_address": self.owner,
+            "contract_address": self.address,
+            "function_selector": signature,
+            "parameter": parameter.hex(),
+            "visible": True,
+        })
+        if not reply.get("result", {}).get("result") or not reply.get("constant_result"):
+            raise RuntimeError(f"solidity node refused {signature}: {reply}")
+        return decode(types, bytes.fromhex(reply["constant_result"][0]))
+
+    def send_void(self, stake: Stake, code: int, evidence: bytes,
+                  record: Callable[[str], None] | None = None) -> str | None:
         """As on EVM (spec 011): asked first, since a refused call costs no TRX; None when the contract would refuse."""
         parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, code, evidence])
         if not self._would_succeed("voidStake(uint256,uint8,bytes32)", parameter):
             return None
-        return self._send(self.contract.functions.voidStake(stake.id, code, evidence))
+        return self._send(self.contract.functions.voidStake(stake.id, code, evidence), record)
 
     @property
     def ledger_address(self) -> str:
         return self.hex_address.lower()
 
-    def send_settle(self, stake: Stake, outcome: str, evidence: bytes) -> str:
+    def send_settle(self, stake: Stake, outcome: str, evidence: bytes,
+                    record: Callable[[str], None] | None = None) -> str:
         current = self.stake(stake.id)
         if current.state != "Matched" or current.claim_hash != stake.claim_hash:
             raise ChainMismatch(f"stake {stake.id} is {current.state}, not the matched stake that was read")
-        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence))
+        parameter = encode(["uint256", "uint8", "bytes32"], [stake.id, OUTCOMES[outcome], evidence])
+        if not self._would_succeed("settle(uint256,uint8,bytes32)", parameter):
+            raise RuntimeError(f"the contract refuses to settle stake {stake.id} now")  # retried, no TRX burned
+        return self._send(self.contract.functions.settle(stake.id, OUTCOMES[outcome], evidence), record)
 
     def chain_time(self) -> int:
         block = self.client.get_latest_block()
@@ -157,8 +189,9 @@ class TronEscrow:
             time.sleep(3)
         self._spent_sun.append(int(info.get("fee", 0)))  # energy and bandwidth, burned even when the call failed
         result = info.get("receipt", {}).get("result", "SUCCESS")
-        if result != "SUCCESS":
-            raise RuntimeError(f"{tx_hash} failed on chain: {result}")
+        # A failed transaction may say so only at the top level (T1256p): either one fails it.
+        if result != "SUCCESS" or info.get("result") == "FAILED":
+            raise RuntimeError(f"{tx_hash} failed on chain: {result} {info.get('result', '')}".strip())
 
     def drain_costs(self) -> list[int]:
         spent, self._spent_sun = self._spent_sun, []
@@ -190,10 +223,15 @@ class TronEscrow:
             owed_usdc=int(self.contract.functions.lockedTotal()) + int(self.contract.functions.creditTotal()),
         )
 
-    def _send(self, call) -> str:
+    def _send(self, call, record: Callable[[str], None] | None = None) -> str:
         # The call comes from `self.contract`, bound to the escrow's address at start: it can be sent nowhere else.
-        sent = call.with_owner(self.owner).fee_limit(FEE_LIMIT_SUN).build().sign(self.key).broadcast()
-        return "0x" + sent.txid
+        # `record` stores the id before the broadcast, as on EVM.
+        signed = call.with_owner(self.owner).fee_limit(FEE_LIMIT_SUN).build().sign(self.key)
+        txid = "0x" + signed.txid
+        if record:
+            record(txid)
+        signed.broadcast()
+        return txid
 
     def _would_succeed(self, signature: str, parameter: bytes) -> bool:
         reply = self.client.provider.make_request("wallet/triggerconstantcontract", {
@@ -203,7 +241,13 @@ class TronEscrow:
             "parameter": parameter.hex(),
             "visible": True,
         })
-        if not reply.get("result", {}).get("result"):
+        result = reply.get("result", {})
+        # HACK(tron): SPECULATIVE: a revert is taken to come back as ret FAILED or CONTRACT_EXE_ERROR; anything else
+        # (SERVER_BUSY, OTHER_ERROR, an empty reply) is the node's trouble, retried. See settlement-review.md F5.
+        # REVISIT: when Nile shows a real refusal's reply.
+        if result.get("code") == "CONTRACT_EXE_ERROR":
             return False
+        if not result.get("result"):
+            raise RuntimeError(f"node did not run {signature}: {result}")
         ret = reply.get("transaction", {}).get("ret") or [{}]
         return ret[0].get("ret") != "FAILED"
