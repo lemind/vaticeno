@@ -104,7 +104,7 @@ deploy/deploy.sh root@NEW                   # code, units, timers, Caddy
 ```
 
 Then point the DNS record of `vaticeno.n30sk.cc` at NEW; Caddy gets the certificate once it resolves. Check:
-`systemctl list-timers 'vaticeno*'` lists five timers, and `systemctl is-active vaticeno vaticeno-status caddy`
+`systemctl list-timers 'vaticeno*'` lists six timers, and `systemctl is-active vaticeno vaticeno-status caddy`
 says active three times.
 
 OLD stays stopped and disabled. Never start it again while NEW runs: two bots reply twice and fight over the X
