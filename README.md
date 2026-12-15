@@ -177,8 +177,8 @@ What the server runs, where its secrets live and how to move it to another one: 
 
 Runs as systemd service `vaticeno` (`src/web/server.ts` with `ENABLE_JOBS=true ENABLE_X=true`). Logs:
 `journalctl -u vaticeno -f` on the server. Sentry (errors, logs, alerts) reports only from production:
-`SENTRY_DSN` and `NODE_ENV=production` in the server's `.env`. Production database: Supabase (Frankfurt),
-connection string in the gitignored `.env.production`; apply migrations there with
+`SENTRY_DSN` and `NODE_ENV=production` in the server's `.env`. Production database: Supabase (Frankfurt, free
+plan), connection string in the gitignored `.env.production`; apply migrations there with
 `npx tsx --env-file=.env.production src/cli/db-migrate.ts` before deploying code that needs them.
 Claim pages are public through Caddy: `https://vaticeno.n30sk.cc/claim/<slug>` and its `/wager` page, which
 needs `ESCROW_ADDRESS` and `STAKE_TOKEN_ADDRESS` in the server's `.env`, or, from Stage 4, `WAGER_NETWORKS`
@@ -204,17 +204,18 @@ account, whose JSON key sits in `/opt/vaticeno/.state/`, and needs `VERIFIER_MOD
 
 ### Hosting and capacity
 
-One DigitalOcean droplet (458 MB RAM, 1 GB swap) with Caddy in front, which gets the certificate itself:
-`vaticeno.n30sk.cc` is the front page, `/status` the owner's. Six processes share it: the bot (148 MiB
-peak), the status page (56) and four settlement workers (72 measured for one, before Stage 4), one per market.
-On 2026-11-06 they used 61, 2 and 14–17 MiB each, with 194 MiB available and 379 MiB in swap; the peak with
-all six has not been measured. The verifier runs elsewhere.
+One DigitalOcean droplet (one CPU, 458 MB RAM, 1 GB swap), shared with another site, with Caddy in front,
+which gets the certificate itself: `vaticeno.n30sk.cc` is the front page, `/status` the owner's. Six processes
+share it: the bot, the status page and four settlement workers, one per market. On 2026-12-15 the bot used 107
+MiB (120 at its peak since the deploy), with 150 MB available and swap in use. The verifier runs elsewhere. The
+database is Supabase's free plan: 500 MB, of which 14.5 MB was used on 2026-12-15.
 
-It serves **~430 requests a second** before it saturates, and past that requests queue rather than fail:
-latency rises, nothing is refused, and the first request after the load is served in 4 ms. The ceiling is
-the database pool (5 connections), not the CPU. That was measured on a laptop — the droplet's own rate is
-**not measured**, because a load run there drives the live bot
-([capacity.md](specs/003-python-platform/capacity.md)).
+Its page ceiling is **estimated at 55 to 100 requests a second**, the lower end likelier; past it requests queue
+rather than fail. One visitor gets a claim page in 30 ms. The estimate is the page server held to the droplet's
+CPU and memory, about 280 a second on a laptop core and 90 on a free Google Cloud machine behind Caddy, scaled by
+how much slower the droplet's CPU is. The CPU is the limit, then memory: a second page-server process adds
+nothing on one CPU, and four do not fit. The droplet itself is **not measured**, because a load run there drives
+the live bot ([capacity.md](specs/003-python-platform/capacity.md)).
 
 ### Status page
 
@@ -243,7 +244,8 @@ DATABASE_URL_RO=postgres://status_ro:dev@localhost:5433/vaticeno \
 Measured numbers live in [capacity.md](specs/003-python-platform/capacity.md), each with its date and the
 machine it came from. Runs drive **localhost only**: `load/guard.py` refuses a remote target, a real X or
 model credential in the environment, a production database string, or a paid model mode — a load run
-against the live bot would post to X and spend money.
+against the live bot would post to X and spend money. The droplet estimate also used throwaway free Google
+Cloud machines held to the droplet's limits (2026-12-15), deleted after the run.
 
 ```bash
 RATE_LIMIT_PER_MINUTE=1000000 npm run dev   # the service under test, jobs and X off, no 429s
@@ -283,12 +285,13 @@ Pages at `http://localhost:8088`, the status page at `http://status.localhost:80
   and applied once, in order.
 - Statistics rebuilt from the history equal the live ones row for row; 100,000 verdicts download with memory
   flat.
-- The cluster needs 4.3 GB; the droplet has 139 MB free.
+- The cluster needs 4.3 GB; the droplet has about 150 MB free.
 
 **How the work was judged** ([ADR 016](docs/decisions/016-judging-the-work.md)): pass/fail targets before the code,
 real crashes, 14 deliberate breakages of critical lines (all caught by the tests after the fixes), a complexity
 scan, and five review rounds, the last an independent read of the settlement worker
-([findings and fixes](specs/012-capacity-and-scaling/settlement-review.md)). T1256o is a later audit.
+([findings and fixes](specs/012-capacity-and-scaling/settlement-review.md)). A later
+[audit](specs/012-capacity-and-scaling/audit.md) checked the new packages and the cluster's permissions.
 
 ## Layout
 
