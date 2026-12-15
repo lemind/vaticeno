@@ -4,7 +4,7 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
-## 1.18.0 — 2026-12-10
+## 1.18.0 — 2026-12-15
 
 Groundwork for running Vaticeno on more than one server; how the bot answers does not change.
 
@@ -18,9 +18,10 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
 - Settlement fixes from an independent review: a transaction the network dropped no longer holds up every later
   one until a restart; a correction's refund still unconfirmed a day before its deadline alerts the owner; one
   broken settlement no longer stops the others; a failed Tron transaction is no longer taken for a success.
-- The owner's status page updates by itself about a second after something changes, no reload needed.
-- Verdicts are also counted per author and per day in tables that can be rebuilt from scratch and checked against
-  the live ones, groundwork for statistics pages.
+- In the multi-server setup, the owner's status page updates by itself about a second after something changes;
+  on today's single server it still refreshes every 30 seconds.
+- In the multi-server setup, verdicts are also counted per author and per day in tables that can be rebuilt from
+  scratch and checked against the live ones, groundwork for statistics pages.
 - The whole verdict history can be downloaded as one spreadsheet file at https://vaticeno.n30sk.cc/verdicts.csv,
   one download at a time. A corrected verdict shows who corrected it and when; a download that takes nothing for
   30 seconds is cut off.
@@ -30,8 +31,8 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
   starts the workers on the new code. A reply that could not be sent is tried again only when that cannot record a
   claim twice; otherwise the owner is alerted. The settlement worker reports a database failure as a failed pass,
   and alerts when it has waited ten minutes for its lock.
-- Smaller changes: each visitor can load at most 120 pages a minute; a web page read as evidence is reused for 10
-  minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
+- Smaller changes: each visitor can load at most 120 pages a minute; in the multi-server setup a web page read as
+  evidence is reused for 10 minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
   setup runs the whole service with stand-ins for X and the model; a history entry in a format the reader does
   not know is set aside to be read later, never counted by the wrong rules.
 

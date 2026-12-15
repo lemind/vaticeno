@@ -93,6 +93,42 @@ failed, and Kafka's undelivered rows grew to 16,450 in Postgres. With Kafka back
 them in **120 s**, and the page-cache reader had read every event after **161 s**: **0 rejected, 0 out of order**
 per claim.
 
+## Droplet budget, on the laptop — 2026-12-15 (spec 012 T1256e)
+
+The page server held to what the droplet has, on the laptop: a systemd unit with `CPUQuota=100%` pinned to one
+core (`taskset -c 2`), `MemoryMax=360M` (the bot's 112 MiB plus the 150 to 213 MB free there) and no swap. Jobs
+are off (`ENABLE_JOBS=false`), so the unit serves pages only. More processes share one port through `node:cluster`
+(a script outside the repo). Locust ran outside the unit, on other cores (4 processes, 60 s a level). The
+database is the local Postgres with 200 seeded claims, about production's 149; production's is hosted, a
+network hop away.
+
+| Processes | CPU | 50 users | 200 users | 400 users | Peak memory |
+|---|---|---|---|---|---|
+| 1 | 1 core | 156 req/s, p95 48 ms | 265 req/s, p95 820 ms | 285 req/s, p95 1.7 s | 152 MiB |
+| 2 | 1 core | 157 req/s, p95 48 ms | 282 req/s, p95 750 ms | 280 req/s, p95 1.7 s | 275 MiB |
+| 4 | 1 core | **killed out of memory within 11 s**: four processes take 430 MiB idle | — | — | 360 MiB (the cap) |
+| 4, with 700 MB (over budget) | 1 core | 152 req/s, p95 100 ms | 276 req/s, p95 760 ms | 278 req/s, p95 1.7 s | 556 MiB |
+| 1 | 2 cores | 157 req/s, p95 47 ms | 293 req/s, p95 650 ms | 292 req/s, p95 1.5 s | 152 MiB |
+
+No request failed in any run that stayed up. At 50 users the server keeps up (they ask about 156 times a second);
+from 200 users it is saturated at **about 280 requests a second on one laptop core**, and the extra wait goes into
+latency.
+
+What it means: on one CPU, more Node processes add nothing but memory, and four do not fit; a second core gives a
+single process 3%, since one Node process runs on one thread. The page server's ceiling is the speed of its one
+core.
+
+**Translated to the droplet (estimated, not measured)**: the same fixed CPU task (`cpu.js`: JSON, SHA-256, a
+regex and an escape, 60,000 times) takes 189 to 217 ms on the laptop core and 514 to 613 ms on the droplet's
+("DO-Regular", one CPU), at lowest priority, read 2026-12-15. The droplet's core is about **2.8 times slower**, so its page
+ceiling is roughly **100 requests a second**, less what the bot's jobs and Caddy take from the same core.
+UNRECONCILED until a load run on a copy of the droplet measures it; none runs against production (FR-008).
+
+**On the droplet itself, one visitor (2026-12-15)**: 30 requests one after another from the server to its own
+port, 0.2 s apart, so ordinary traffic rather than a load run. Median and slowest: a claim page **30 ms** (141 ms),
+the front page **8 ms** (21 ms), health 11 ms (51 ms). The claim page's time is mostly round trips to the hosted
+database. The bot then used 107 MiB (peak 120 MiB since the deploy); 150 MB was available of 458.
+
 ## Droplet — memory measured, throughput not
 
 458 MB RAM total, 212 MB available, plus a 1 GB swapfile · the bot's own peak is **149 MB** (systemd
@@ -100,7 +136,7 @@ per claim.
 
 | What | Status |
 |---|---|
-| Request rate and p95 on the droplet | **not measured** — needs a load run against the server |
+| Request rate and p95 on the droplet | **not measured** there; held to its budget on the laptop and translated by CPU speed: about 100 req/s, estimated (section above) |
 | Peak RSS under synthetic load on the droplet | **not measured, on purpose**: no load run against production (FR-008) |
 | Bot (`vaticeno`), systemd `MemoryPeak` | **148 MiB**, 126 MiB at the read (2026-10-25, minutes after a deploy restart, so the peak is its start-up; 147 MiB over two days of traffic on 2026-10-20) |
 | Status service (`vaticeno-status`), systemd `MemoryPeak` | **56 MiB**, 53 at the read (also just restarted; 60 MiB peak on 2026-10-20) |
