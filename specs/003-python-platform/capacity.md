@@ -129,6 +129,40 @@ port, 0.2 s apart, so ordinary traffic rather than a load run. Median and slowes
 the front page **8 ms** (21 ms), health 11 ms (51 ms). The claim page's time is mostly round trips to the hosted
 database. The bot then used 107 MiB (peak 120 MiB since the deploy); 150 MB was available of 458.
 
+## A free cloud machine — 2026-12-15 (spec 012 T1256u)
+
+Three Google Cloud e2-micro machines (free tier, us-central1, deleted after the run): the page server behind Caddy,
+with production's settings for pages and jobs off; Postgres 16 on a second machine, one network hop away like the
+hosted database; k6 on a third (`k6`, the locustfile's mix and pauses). The page server's unit held to the droplet's
+budget: pinned with Caddy to one vCPU, `MemoryMax=360M`, no swap. 200 seeded claims, the same as the laptop run.
+
+| Run | Requests a second | Median | p95 | Failed |
+|---|---|---|---|---|
+| One visitor, 30 requests 0.2 s apart | — | claim page 13 ms, front page 5 ms, health 6 ms | slowest claim page 517 ms | 0 |
+| 20 visitors, 60 s | 64 (all they asked) | 10 ms | 21 ms | 0 |
+| 50 visitors, 60 s | 90 | 19 ms | 1.7 s | 0 |
+| 150 visitors, 60 s | **46** | 654 ms | 6.6 s | 0 |
+| 50 visitors held 180 s | **38** | 1.3 s | 2.4 s | 0 |
+
+Peak memory of the page server 201 MiB, inside the budget. The e2-micro bursts for about 30 seconds, then Google
+caps it: during the 180-second run the machine showed 89% idle while requests queued for over a second. Its
+sustained numbers measure that cap, not the code, and the droplet's core is not capped this way.
+
+What it adds to the droplet estimate: the fixed CPU task took 343 to 349 ms on this core while bursting (595 ms on
+a cold first run), against 514 to 613 ms on the droplet, so the droplet's core is about 1.6 times slower. If 90
+requests a second is what one burst core serves with Caddy in front, the droplet serves about **55**; the laptop
+run, without Caddy or a network hop, gave about 100. So the droplet's page ceiling is **between about 55 and 100
+requests a second**, estimated, and the lower end is the likelier one, as it counts Caddy. Still UNRECONCILED until
+a copy of the droplet itself is measured.
+
+## The hosted database: Supabase free plan (owner, 2026-12-15)
+
+Production's database is on Supabase's free plan, per the owner, and its published limits are: 500 MB of database
+per project, shared CPU with 0.5 GB of memory, two active projects per account, and a project with too little
+database activity for a week is paused (the bot polls every minute). The 60 connections read on 2026-12-06 match
+it. At today's 14.5 MB the database is 3% of its cap; the history adds 1.6 MB a year at 2 claims a day, and 78 MB a
+year at 100 claims a day.
+
 ## Droplet — memory measured, throughput not
 
 458 MB RAM total, 212 MB available, plus a 1 GB swapfile · the bot's own peak is **149 MB** (systemd
@@ -186,7 +220,7 @@ What it means: nothing deletes history rows (no task or job prunes them), so the
 else; at today's rate history is a rounding error next to the 14.5 MB database, and at 100 claims a day the droplet's history stays in the hundreds of MB for years. A backup grows by the same
 amount, less after compression, since much of each row is repeated JSON keys (not measured). In the cluster, more
 than half of the bytes are delivery and ledger rows: bookkeeping for delivery and for each reader's "applied
-once", not history; pruning it is not planned. The hosted database's size limit is UNRECONCILED (not read).
+once", not history; pruning it is not planned. The hosted database's size limit is 500 MB on the free plan (section above).
 
 ## Still UNRECONCILED, and not by omission
 
