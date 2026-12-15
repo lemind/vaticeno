@@ -19,6 +19,10 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
+            - name: state # a refreshed X login's mirror file, as the bot's: the login itself is in Postgres
+              emptyDir:
+                medium: Memory
           containers:
-            {{- include "vaticeno.nodeContainer" (dict "root" $ "name" "content" "script" "src/cli/content-job.ts" "args" (list $job) "x" true) | nindent 12 }}
+            {{- $state := dict "name" "state" "mountPath" "/app/.state" }}
+            {{- include "vaticeno.nodeContainer" (dict "root" $ "name" "content" "script" "src/cli/content-job.ts" "args" (list $job) "x" true "mounts" (list $state)) | nindent 12 }}
 {{- end }}

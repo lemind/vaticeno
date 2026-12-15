@@ -40,7 +40,13 @@ log = logging.getLogger("vaticeno.status")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """The broadcaster always; the log's consumer only where there is a log (the droplet has none: 30 s refresh)."""
+    """The broadcaster always; the log's consumer only where there is a log (the droplet has none: 30 s refresh).
+    Metrics start here, not on import, so importing the app (tests, a script) never binds their port."""
+    if os.environ.get("METRICS_PORT"):
+        try:  # a port already taken costs the metrics, never the page
+            start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST") or "127.0.0.1")
+        except OSError:
+            log.exception("status.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
     broadcaster = asyncio.create_task(pushes.run())
     stopping = threading.Event()
     brokers = os.environ.get("KAFKA_BROKERS")
@@ -61,14 +67,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Vaticeno status", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
-# Metrics on a listener of their own, outside the page and its sign-in; METRICS_PORT unset (the droplet) → none.
+# Metrics on a listener of their own (started in `lifespan`), outside the page and its sign-in; METRICS_PORT unset
+# (the droplet) → none.
 REQUEST_SECONDS = Histogram("vaticeno_status_request_duration_seconds", "Status page requests by route and status",
                             ["route", "method", "status"])
-if os.environ.get("METRICS_PORT"):
-    try:  # a port already taken costs the metrics, never the page
-        start_http_server(int(os.environ["METRICS_PORT"]), addr=os.environ.get("LISTEN_HOST") or "127.0.0.1")
-    except OSError:
-        log.exception("status.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
 
 
 @app.middleware("http")

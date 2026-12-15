@@ -13,9 +13,13 @@ import time
 
 import psycopg
 
+from settle.alerts import Alerts
+
 log = logging.getLogger("settle.lock")
 
 WAIT_SECONDS = 30
+# Waiting this long, the holder may be a dead session the server has not noticed yet (up to its TCP keepalive).
+STUCK_WAITS = 20
 CONNECT_TIMEOUT_SECONDS = 10
 # A dead peer is noticed in about a minute rather than the OS's two hours; the numbers are not measured (UNRECONCILED).
 KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3,
@@ -44,9 +48,11 @@ def try_lock(url: str, network: str) -> psycopg.Connection | None:
     return None
 
 
-def hold_lock(url: str, network: str) -> psycopg.Connection:
-    """Waits until this worker holds the network's lock; the connection must stay open for the worker's life."""
+def hold_lock(url: str, network: str, alerts: Alerts | None = None) -> psycopg.Connection:
+    """Waits until this worker holds the network's lock; the connection must stay open for the worker's life. Ten
+    minutes of waiting alerts once: nothing on this network is sent meanwhile."""
     assert_session_pooler()
+    waits = 0
     while True:
         try:
             conn = try_lock(url, network)
@@ -57,6 +63,9 @@ def hold_lock(url: str, network: str) -> psycopg.Connection:
             log.info("settle.lock_held network=%s", network)
             return conn
         log.info("settle.lock_waiting network=%s: another worker sends for this network", network)
+        waits += 1
+        if waits == STUCK_WAITS and alerts:
+            alerts.raise_once("lock_stuck", network, f"no lock after {STUCK_WAITS * WAIT_SECONDS} s: nothing is sent")
         time.sleep(WAIT_SECONDS)
 
 

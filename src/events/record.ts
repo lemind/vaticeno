@@ -61,7 +61,7 @@ export type DbEventFacts<T extends DbEventType> = z.input<
 // publisher: its events are kept, with no pending rows left to pile up (spec 012, owner 2026-12-14).
 export function deliveringBrokers(env: NodeJS.ProcessEnv = process.env) {
   const named = eventBrokers(env);
-  return BROKERS.filter((broker) => named.includes(broker));
+  return BROKERS.filter((broker) => named.includes(broker)); // in BROKERS' order, as the publisher reads them
 }
 
 // One fact about a claim, in the transaction that made the change (spec 012 FR-1201). Raising `event_seq` takes the

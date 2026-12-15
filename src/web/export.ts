@@ -12,6 +12,7 @@ const ROWS_PER_FETCH = 500;
 const MAX_MS = 10 * 60_000; // an export runs at most 10 minutes (FR-1216)
 // A client that takes nothing for this long is cut off, so a stalled reader frees the slot and the transaction.
 const STALL_MS = 30_000;
+const FETCH_TIMEOUT_MS = 60_000;
 const IDLE_SECONDS = 20; // the export's connection closes this long after the last export ends
 const HEADER = 'slug,deadline_at,outcome,decided_by,decided_at,corrected\n';
 
@@ -73,6 +74,8 @@ export function createVerdictExport(opts: {
     let rows = 0;
     sql
       .begin('read only', async (tx) => {
+        // One fetch stuck behind a lock ends here: the abort is only seen between fetches.
+        await tx`select set_config('statement_timeout', ${String(FETCH_TIMEOUT_MS)}, true)`;
         out.write(HEADER);
         const cursor = tx<Row[]>`
           select c.slug, c.deadline_at, v.outcome, v.final_decided_by as decided_by,

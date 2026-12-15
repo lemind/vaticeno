@@ -73,7 +73,10 @@ class Live:
             return
         try:
             await socket.send_json(body)
-        except (WebSocketDisconnect, RuntimeError, OSError):  # uvicorn's ClientDisconnected is an OSError
+        # HACK(starlette/uvicorn): SPECULATIVE, read in their sources: a socket closed between messages raises any of
+        # the three, by state (ClientDisconnected is an OSError). See plan.md. REVISIT: on an upgrade of either.
+        except (WebSocketDisconnect, RuntimeError, OSError) as error:
+            log.debug("status.socket_gone error=%r", error)  # a closed tab is normal; a bug still leaves a trace
             self.sockets.pop(socket, None)  # gone between messages; its reader below ends it
 
     async def serve(self, socket: WebSocket, cookie: str | None) -> None:
@@ -92,8 +95,10 @@ class Live:
 async def _close(socket: WebSocket, code: int) -> None:
     try:
         await socket.close(code=code)
-    except (RuntimeError, WebSocketDisconnect):
-        pass  # already closed by the other side: starlette raises the one or the other, by state
+    # HACK(starlette): SPECULATIVE, read in its source: closing a socket the other side closed raises either, by
+    # state. See plan.md. REVISIT: on a starlette upgrade.
+    except (RuntimeError, WebSocketDisconnect) as error:
+        log.debug("status.socket_already_closed error=%r", error)
 
 
 def consume(make_consumer: Callable[[], Any], poke: Callable[[], None], stopping: threading.Event) -> None:

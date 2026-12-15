@@ -24,6 +24,7 @@ spec:
       app: {{ .name }}
   template:
     metadata:
+      {{- include "vaticeno.envChecksum" $ | nindent 6 }}
       labels:
         app: {{ .name }}
     spec:
@@ -31,6 +32,12 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .x }}
+        - name: state # a refreshed X login's mirror file, as the bot's: the login itself is in Postgres
+          emptyDir:
+            medium: Memory
+        {{- end }}
       containers:
-        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env "x" .x "secrets" .secrets) | nindent 8 }}
+        {{- $mounts := ternary (list (dict "name" "state" "mountPath" "/app/.state")) (list) (default false .x) }}
+        {{- include "vaticeno.nodeContainer" (dict "root" $ "name" .name "script" .script "env" .env "x" .x "secrets" .secrets "mounts" $mounts) | nindent 8 }}
 {{- end }}

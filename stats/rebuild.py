@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 
 from stats.kafka import TOPIC, kafka_consumer, message_parts
 from stats.projection import View, envelope_of
-from stats.reader import read
+from stats.reader import CONNECT, read
 
 log = logging.getLogger("vaticeno.stats.rebuild")
 
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         # Its readers are members of the group: Kafka refuses offsets from outside it, and the readers keep it current.
         print(f"version {view.version} is the one the readers run: rebuild a new version", file=sys.stderr)
         return 1
-    with psycopg.connect(os.environ["DATABASE_URL_STATS"], autocommit=True) as conn:
+    with psycopg.connect(os.environ["DATABASE_URL_STATS"], autocommit=True, **CONNECT) as conn:
         problem = tables_ready(conn, view)
         if problem:
             print(problem, file=sys.stderr)

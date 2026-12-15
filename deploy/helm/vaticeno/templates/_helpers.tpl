@@ -107,3 +107,9 @@ securityContext:
   value: {{ $.Values.env.LISTEN_HOST | quote }}
 {{- end }}
 {{- end }}
+
+{{/* A changed env ConfigMap rolls the pods that read it: env from a ConfigMap is read once, at start (review V12). */}}
+{{- define "vaticeno.envChecksum" -}}
+annotations:
+  checksum/env: {{ include (print .Template.BasePath "/configmap.yaml") . | sha256sum }}
+{{- end }}

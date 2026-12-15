@@ -206,13 +206,14 @@ each "changed" and swaps it in, so the socket carries no snapshot. Sign-out from
 
 ### Statistics (`stats/`, new Python package)
 
-`consumer.py` (version N, its tables `stats_vN_*`, its ledger name `statistics:vN`), `rebuild.py` (Postgres history
+`projection.py` (the view's rules: version N, its tables `stats_vN_*`, its ledger name `statistics:vN`), `reader.py`
+(the reader step), `kafka.py` (the topic and the group), `consumer.py` (the running reader), `rebuild.py` (Postgres history
 to the end, then the log from 30 days back, the ledger absorbing the overlap), `metrics.py` (business gauges for
 Grafana). Tables are created by the version's migration. A new group starts at the earliest offset; claims older
 than the log are covered by `events:backfill`. Connects as `stats_rw`. Daily counts use
 `coalesce(occurred_at, observed_at)`.
 
-As built (T1247–T1249): `consumer.py` holds the Python half of the shared reader step (`src/events/reader.ts`): the
+As built (T1247–T1249, split in T1256r): `reader.py` holds the Python half of the shared reader step (`src/events/reader.ts`): the
 envelope check, the ledger row in the effect's transaction under a per-claim advisory lock, and the gap filled from
 `events`. Offsets are committed after the effect; a database failure seeks back to the same message after a pause,
 never skipping it. `rebuild.py` refuses a version whose tables are missing, reads `events` in `(claim_id, seq)`
@@ -269,10 +270,12 @@ specs/012-capacity-and-scaling/
 ### Source code (new and changed)
 
 ```text
-src/events/        record.ts, publisher.ts, kafka.ts, rabbit.ts, reader.ts, invalidator.ts (+ tests)
+src/events/        envelope.ts, record.ts, publisher.ts, kafka.ts, rabbit.ts, reader.ts, invalidator.ts, backfill.ts,
+                   replay.ts (+ tests)
+src/observability/ metrics.ts (every Node process's Prometheus metrics)
 src/cache/         redis.ts, page-cache.ts, rate-limit.ts (+ tests)
 src/content/       repost-consumer.ts
-src/web/           export.ts, metrics.ts; server.ts (cache, limit, routes)
+src/web/           export.ts; server.ts (cache, limit, routes)
 src/db/            client.ts (pooler mode), schema.ts (events tables)
 src/lifecycle/, src/resolve/   recordEvent calls
 src/cli/           events-publish.ts, events-replay.ts, events-invalidate.ts, events-backfill.ts, state-import.ts,
@@ -281,10 +284,11 @@ src/ingest/, src/x/  state.ts, oauth.ts (the bot's memory in Postgres)
 src/config.ts      EVENT_BROKERS, KAFKA_BROKERS, RABBITMQ_URL, REDIS_URL, DATABASE_POOLER, RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES,
                    X_API_BASE, GEMINI_BASE_URL, METRICS_PORT, EXPORT_MAX_CONCURRENT, X_TOKEN_KEY,
                    DATABASE_POOL_MAX
-drizzle/           0033_events.sql, 0034_bot_state.sql
+drizzle/           0033_events.sql … 0036_void_stuck_alert.sql
 settle/            events.py, lock.py, worker.py
 status/            live.py, app.py, templates
-stats/             consumer.py, rebuild.py, metrics.py, tests/
+stats/             projection.py, reader.py, kafka.py, consumer.py, rebuild.py, metrics.py, tests/
+fixtures/events/   envelopes.json (the envelope cases both runtimes read or reject alike)
 load/              stub/, k6/burst.js
 deploy/docker/     node.Dockerfile, python.Dockerfile
 deploy/helm/vaticeno/, deploy/helm/vaticeno-infra/
@@ -342,6 +346,8 @@ of it settled these changes. Each is a task, T1256f–T1256o.
   shared cases for both runtimes; reader effects in the transaction or after the commit; the statistics reader in
   rules, reader step, log and runtime modules; metrics under `src/observability/`; brokers passed to `recordEvent`;
   two repost entry points.
+- **Own review fixes** (T1256s, `pr-review.md`): see the task; the deploy now stops every writer around the
+  backfill and starts the settlement workers on the new code (before, they kept the old code until network-on).
 - **Tests that guard a lock assert on the lock**: the publisher test pauses the first holder and checks `pg_locks`
   and that the second sink is never called (mutation M5); two connections recording one stake's chain events at
   once write one set (M10).

@@ -18,11 +18,17 @@
 
 Messages carry this JSON, UTF-8, unchanged from the row. `occurredAt` is null for a chain state whose time the
 chain does not keep (data-model derivation table). Within a `schemaVersion`, fields are only added, never renamed,
-retyped or removed; a reader ignores fields it does not know. A new type is also additive: a reader reads, ledgers and
-skips a type it does not use. A breaking change is a new version; a reader reads only the versions it was written
-for (today 1) and rejects any other, newer included, so a version-2 event is never counted by version-1 rules; the
-reader that understands it is rebuilt over the kept events. The shared cases every reader, Node and Python, must
-read or reject alike are `fixtures/events/envelopes.json`. A reader rejects an envelope that fails its Zod (Node) or
+retyped or removed; a reader ignores fields it does not know. A new type is also additive: a type is `namespace.name`
+(lowercase, `_` allowed), and a reader reads, ledgers and skips a type it does not use. A new value in a fact
+(an outcome, a reason) is a breaking change for the readers that check it: a new version.
+
+**Versions.** Writers stamp one version (`SCHEMA_VERSION`); each reader reads a set (`READ_VERSIONS`) and rejects
+any other. A new version ships in two deploys: first every reader learns it (its set grows), then the writers stamp
+it, so a running reader never meets a version it does not know. A reader keeps reading the older versions while
+events of them are kept. A rejected event stays ledgered under that reader's name; a reader with new rules takes a
+new name (`statistics:vN+1`, `page-cache:v2`, `repost:v2`) to read it again, statistics through `stats.rebuild`.
+The shared cases every reader, Node and Python, must read or reject alike, with the outcomes both count and facts
+both refuse, are `fixtures/events/envelopes.json`. A reader rejects an envelope that fails its Zod (Node) or
 pydantic-free dataclass check (Python), never by guessing: it logs `events.envelope_rejected` with the event id,
 records the event in its ledger with outcome `rejected` (so the claim's later events are not held behind a gap),
 and counts it on `vaticeno_events_rejected_total{reader}`. The event stays in Postgres; a fixed reader version can be
@@ -36,7 +42,7 @@ rebuilt over it.
 | `claim.locked` | `slug`, `lockedAt` |
 | `claim.judged` | `slug`, `authorXUserId`, `outcome` (`hit`/`miss`/`void`), `decidedBy`, `voidReason?` |
 | `claim.corrected` | `slug`, `authorXUserId`, `from`, `to`, `decidedBy`, `reasonCode` (1/2/3; null only on a backfilled correction older than 0032) |
-| `stake.*` | `network`, `contract`, `stakeId`, `state`, `outcome?`, `settledAt?`, `observedBlock`, `derived` (true when inferred from a later state) |
+| `stake.*` | `network`, `contract`, `stakeId` (decimal text), `state` (the stake's state as read at `observedBlock`, the same on every event derived from that read), `outcome?` (`hit`/`miss`/`void`, absent while none), `settledAt?`, `observedBlock`, `derived` (true when inferred from a later state) |
 
 Ids and enums only: no post text, no reason prose, no handles (a handle is a display cache, INIT_SPEC §3). Any
 type may carry `backfilled: true`: written by `events:backfill` for a claim older than the log (data-model).
@@ -83,6 +89,9 @@ type may carry `backfilled: true`: written by `events:backfill` for a claim olde
   - the repost failed at X: one try, as the daily run: final `skipped: repost failed`. X may have seen the post
     (INIT_SPEC §6.7).
   - an error (the database fails, a crash): retried through the delays; after the fifth attempt, a dead letter.
+  - a task it cannot read (not JSON, an envelope its reader rejects, a version it does not know, a body whose id
+    is not the message's): a dead letter at once, `dead_at` set when the id is a uuid, logged `repost.task_rejected`;
+    no ledger row, so a fixed consumer can still run it from the dead queue.
 - Published persistent, `mandatory`, on a confirm channel. Delivered = confirmed → `event_deliveries (id,
   'rabbitmq', 'delivered')`. A returned (unroutable) message is an error: not marked delivered, the pass fails and the publisher backs off,
   logged; the rest of the batch is marked.

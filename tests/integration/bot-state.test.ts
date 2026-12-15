@@ -419,6 +419,25 @@ describe('the X login in Postgres', () => {
     assert.equal((await stat(path)).mode & 0o777, 0o600);
   });
 
+  test('a valid token takes no lock and makes no call', async () => {
+    const path = await savedLogin(
+      new Date(Date.now() + 2 * 3_600_000).toISOString(),
+    );
+    globalThis.fetch = (async () => {
+      throw new Error('X must not be called');
+    }) as unknown as typeof fetch;
+    let locked = 0;
+    const lock = async <T>(refresh: () => Promise<T>) => {
+      locked++;
+      return refresh();
+    };
+    assert.equal(
+      await getValidAccessToken(creds, { db: t.db, key, path, lock }),
+      'old',
+    );
+    assert.equal(locked, 0);
+  });
+
   test('two processes refreshing at once make one X call, and both use the new token', async () => {
     const path = await savedLogin('2000-01-01T00:00:00Z');
     const spent: string[] = [];

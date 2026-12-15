@@ -76,8 +76,8 @@ UPDATE` on it with its RLS policies.
 | `Settled` | matched, settled | matched unknown; settled = `settledAt` |
 | `Paid` | matched, settled, paid | settled = `settledAt`; others unknown |
 | `Voided` | matched, settled, voided | settled = `settledAt`; others unknown |
-| `Refunded`, outcome `Void` (an on-chain VOID refunds in the same call) | matched, settled, refunded | settled and refunded = `settledAt` |
-| `Refunded`, outcome `None` (the timeout refund) | matched, refunded | unknown |
+| `Refunded`, outcome `void` (an on-chain VOID refunds in the same call) | matched, settled, refunded | settled and refunded = `settledAt` |
+| `Refunded`, no outcome (the timeout refund) | matched, refunded | unknown |
 | `Expired` (an offer never taken) | expired | unknown |
 
 **Reading at the finalized block.** EVM: the finalized block's number is read once per pass, and every stake is
@@ -116,8 +116,8 @@ Exact transactions need the contract's logs, not built (decision 011).
   broker in `EVENT_BROKERS`, in the same transaction (`recordEvent`, the worker's chain events); none where it is
   unset (the droplet).
 - The publisher reads `where broker = $1 order by pos limit 500`; on an ack it deletes the pending row and inserts
-  the `event_deliveries` row in one transaction. In production, with no publisher, pending rows wait; the first
-  publisher sends the backlog.
+  the `event_deliveries` row in one transaction. On the droplet, which names no broker, no pending rows are
+  written; a database moved to a cluster queues its history once with `events:replay --never-sent`.
 - **Replay** (contracts/http-and-cli.md): for one broker, the `delivered` rows whose `delivered_at` is in
   `[from, to)` are deleted and their pending rows inserted, in one transaction; `not_applicable` rows are left
   alone (the queue gets no task it never had). The range is on `delivered_at` because it is the broker that lost

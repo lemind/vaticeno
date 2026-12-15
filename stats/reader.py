@@ -19,6 +19,11 @@ from stats.projection import View, apply, envelope_of, parse
 
 log = logging.getLogger("vaticeno.stats")
 
+# A database that stops answering fails the connection in about a minute instead of hanging the reader for hours;
+# client-side settings only, so a pooler in front never refuses them. Not measured (UNRECONCILED), as settle/lock.py.
+CONNECT = {"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
+           "keepalives_count": 3, "tcp_user_timeout": 60_000}
+
 
 @dataclass(frozen=True)
 class Read:

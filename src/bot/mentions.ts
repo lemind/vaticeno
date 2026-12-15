@@ -993,19 +993,26 @@ export async function pollMentions(
           conversation_id: mention.conversation_id,
         });
       }
+      // Routed again only when that redoes nothing: a claim or an amend is already recorded, a quote queued.
+      const retryable =
+        routed.onNotSent !== undefined || (!routed.slug && !routed.deferQuote);
       // Only threads the bot answered in: the mention and the reply join the claim's thread (src/bot/reply.ts).
       const replyId = routed.reply
         ? await sendReply(deps, state, mention, routed.reply, now, {
             onNotSent: routed.onNotSent,
             slug: routed.slug ?? undefined,
+            retryable,
           })
         : null;
       if (replyId && replyId !== NOT_SENT) replies++;
       else if (routed.slug && routed.discloses)
         await withholdLock(deps, routed.slug);
-      // Provably never sent (no usable login): the mention is tried again on the same ladder as a failure.
+      if (replyId === NOT_SENT && !retryable)
+        alert('mention.reply_not_sent', { tweet_id: mention.id, slug: routed.slug });
+      // Provably never sent (no usable login): a safe one is tried again on the same ladder as a failure.
       if (
         replyId === NOT_SENT &&
+        retryable &&
         (await retryLater(deps, state, mention, now, new Error('reply not sent')))
       )
         break;
@@ -1141,7 +1148,7 @@ async function sendReply(
   mention: Mention,
   text: string,
   now: Date,
-  opts: { onNotSent?: () => Promise<void>; slug?: string } = {},
+  opts: { onNotSent?: () => Promise<void>; slug?: string; retryable?: boolean } = {},
 ): Promise<string | null | typeof NOT_SENT> {
   const outcome = await postInThread(deps, {
     inReplyTo: mention.id,
@@ -1174,10 +1181,13 @@ async function sendReply(
   // The claim's lock is withheld by the caller, so nothing locks unseen; what routing recorded is undone.
   if (!('notSent' in outcome)) return null;
   await opts.onNotSent?.();
+  if (!opts.retryable) return NOT_SENT; // stays answered: routing it again would redo what it recorded
+  // Only the entry `mark` added: the author's other replies this poll share its time.
   const at = now.toISOString();
-  state.reply_log = state.reply_log.filter(
-    (e) => !(e.author_id === mention.author_id && e.at === at),
+  const last = state.reply_log.findLastIndex(
+    (e) => e.author_id === mention.author_id && e.at === at,
   );
+  if (last >= 0) state.reply_log = state.reply_log.filter((_, i) => i !== last);
   await forgetReplied(deps.db, state, mention.id, deps.statePath);
   return NOT_SENT;
 }

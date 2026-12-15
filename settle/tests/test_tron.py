@@ -128,6 +128,18 @@ def test_every_send_carries_the_fee_limit_and_a_refused_call_costs_nothing():
     assert refusing.sent == []
 
 
+def test_a_busy_node_is_not_a_refusal():
+    """A node error must be retried, never read as the contract refusing (review 2026-12-15, V18)."""
+    busy = Client()
+    busy.make_request = lambda path, body: {"result": {"code": "SERVER_BUSY", "message": "busy"}}
+    with pytest.raises(RuntimeError, match="did not run"):
+        escrow(busy).send_finish("refund", 7)
+    assert busy.sent == []
+    reverting = Client()
+    reverting.make_request = lambda path, body: {"result": {"code": "CONTRACT_EXE_ERROR", "message": "REVERT"}}
+    assert escrow(reverting).send_finish("refund", 7) is None
+
+
 def test_a_settle_the_contract_refuses_is_never_broadcast_and_an_id_is_recorded_before_one_is():
     refusing = Client(would=False)
     stake = escrow(refusing).stake(7)

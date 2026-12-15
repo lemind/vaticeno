@@ -24,3 +24,15 @@ export async function replayDeliveries(
     returning event_id`);
   return rows.length;
 }
+
+// `events:replay --never-sent`: every event this broker has neither delivered nor queued, queued in order — the
+// history of a database that ran with no broker (the droplet) moved to where one runs.
+export async function queueNeverSent(db: Db, broker: Broker): Promise<number> {
+  const rows = await db.execute<{ event_id: string }>(sql`
+    insert into event_pending (event_id, broker, pos)
+    select e.id, ${broker}, e.pos from events e
+    where not exists (select 1 from event_deliveries d where d.event_id = e.id and d.broker = ${broker})
+    on conflict do nothing
+    returning event_id`);
+  return rows.length;
+}

@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { BROKERS } from './db/schema.js';
 import { parseWagerNetworks } from './wager/networks.js';
 import { z } from 'zod';
 
@@ -67,7 +68,7 @@ const DEFAULT_ANSWER_MODEL = 'gemini-3.8-flash';
 // An empty `KEY=` line in .env means "use the default" — never 0, and never a validation error.
 const blankIsUnset = (v: unknown) =>
   typeof v === 'string' && v.trim() === '' ? undefined : v;
-const commaList = (item: z.ZodString, fallback = '') =>
+const commaList = <T extends string>(item: z.ZodType<T, string>, fallback = '') =>
   z.preprocess(
     blankIsUnset,
     z
@@ -116,11 +117,11 @@ const modelId = z.preprocess(
 );
 
 // The brokers whose publisher runs here; recordEvent reads it on its own (src/events/record.ts), so one schema serves both.
-const EventBrokersSchema = commaList(
-  z.string().regex(/^(kafka|rabbitmq)$/, 'kafka or rabbitmq'),
-);
+const EventBrokersSchema = commaList(z.enum(BROKERS));
 
-export function eventBrokers(env: NodeJS.ProcessEnv = process.env): string[] {
+export function eventBrokers(
+  env: NodeJS.ProcessEnv = process.env,
+): (typeof BROKERS)[number][] {
   return EventBrokersSchema.parse(env.EVENT_BROKERS);
 }
 

@@ -2,7 +2,7 @@
 // loop per broker. A broker with no address configured refuses to start; one that is down only backs off.
 import { count, eq } from 'drizzle-orm';
 import { getDb, getLockSql } from '../db/client.js';
-import { eventPending } from '../db/schema.js';
+import { BROKERS, eventPending } from '../db/schema.js';
 import { createKafka, kafkaSink } from '../events/kafka.js';
 import { type Broker, type BrokerSink, runPublisher } from '../events/publisher.js';
 import { reconnectingRabbitSink } from '../events/rabbit.js';
@@ -13,11 +13,11 @@ await runCli(
   'events-publish',
   async (config) => {
     const { values } = cliArgs({ broker: { type: 'string' } });
-    let brokers: Broker[] = ['kafka', 'rabbitmq'];
-    if (values.broker === 'kafka' || values.broker === 'rabbitmq')
-      brokers = [values.broker];
+    let brokers: Broker[] = [...BROKERS];
+    const named = BROKERS.find((broker) => broker === values.broker);
+    if (named) brokers = [named];
     else if (values.broker !== undefined)
-      throw new Error('--broker is kafka or rabbitmq');
+      throw new Error(`--broker is one of ${BROKERS.join(', ')}`);
     if (brokers.includes('kafka') && config.KAFKA_BROKERS.length === 0)
       throw new Error('KAFKA_BROKERS is not set');
     const rabbitUrl = config.RABBITMQ_URL;

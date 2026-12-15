@@ -29,6 +29,7 @@ from settle.chain import (
     Observation,
     Stake,
     _stake,
+    read_each,
 )
 
 # `stakes(uint256)`'s outputs, in ESCROW_ABI's order.
@@ -117,14 +118,14 @@ class TronEscrow:
     def observe(self, stake_ids: list[int], hashes: list[bytes]):
         """Through the solidity node, which serves only solidified (final) state; its block is fetched after the
         reads, so the recorded block is never older than the state it describes (spec 012 data-model)."""
-        listed = {h: [int(i) for i in self._solid("stakesOf(bytes32)", encode(["bytes32"], [h]), ["uint256[]"])[0]]
-                  for h in hashes}
-        stakes = {i: _stake(i, self._solid("stakes(uint256)", encode(["uint256"], [i]), STAKE_TYPES))
-                  for i in stake_ids}
+        listed, stakes, stopped = read_each(
+            hashes, stake_ids,
+            lambda h: [int(i) for i in self._solid("stakesOf(bytes32)", encode(["bytes32"], [h]), ["uint256[]"])[0]],
+            lambda i: _stake(i, self._solid("stakes(uint256)", encode(["uint256"], [i]), STAKE_TYPES)))
         block = self.client.provider.make_request("walletsolidity/getnowblock", {})
         header = block["block_header"]["raw_data"]
         return Observation(int(header["number"]), "0x" + block["blockID"], int(header["timestamp"]) // 1000,
-                           stakes, listed)
+                           stakes, listed, stopped)
 
     def _solid(self, signature: str, parameter: bytes, types: list[str]) -> tuple:
         reply = self.client.provider.make_request("walletsolidity/triggerconstantcontract", {
@@ -240,7 +241,13 @@ class TronEscrow:
             "parameter": parameter.hex(),
             "visible": True,
         })
-        if not reply.get("result", {}).get("result"):
+        result = reply.get("result", {})
+        # HACK(tron): SPECULATIVE: a revert is taken to come back as ret FAILED or CONTRACT_EXE_ERROR; anything else
+        # (SERVER_BUSY, OTHER_ERROR, an empty reply) is the node's trouble, retried. See settlement-review.md F5.
+        # REVISIT: when Nile shows a real refusal's reply.
+        if result.get("code") == "CONTRACT_EXE_ERROR":
             return False
+        if not result.get("result"):
+            raise RuntimeError(f"node did not run {signature}: {result}")
         ret = reply.get("transaction", {}).get("ret") or [{}]
         return ret[0].get("ret") != "FAILED"

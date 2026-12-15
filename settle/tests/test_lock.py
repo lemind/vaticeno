@@ -65,3 +65,30 @@ def test_the_holder_passes_the_check_whatever_the_sign_of_the_lock_key(url, netw
             ensure_held(held, "another-network")
     finally:
         held.close()
+
+
+def test_a_long_wait_for_the_lock_alerts_once(url, monkeypatch):
+    """A dead holder keeps the lock until the server notices; the waiting worker sends nothing, so it says so."""
+    raised: list[str] = []
+
+    class Recorder:
+        def raise_once(self, name, network, detail):
+            raised.append(name)
+
+    sleeps = 0
+
+    def sleep(_seconds):
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps == 5:
+            raise TimeoutError("enough waiting")
+
+    monkeypatch.setattr("settle.lock.time.sleep", sleep)
+    monkeypatch.setattr("settle.lock.STUCK_WAITS", 2)
+    held = try_lock(url, NETWORK)
+    try:
+        with pytest.raises(TimeoutError):
+            hold_lock(url, NETWORK, Recorder())
+    finally:
+        held.close()
+    assert raised == ["lock_stuck"]

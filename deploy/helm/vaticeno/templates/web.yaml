@@ -22,6 +22,7 @@ spec:
       app: web
   template:
     metadata:
+      {{- include "vaticeno.envChecksum" . | nindent 6 }}
       labels:
         app: web
     spec:

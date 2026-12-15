@@ -25,7 +25,9 @@ END_STATES = {"Paid", "Voided", "Refunded", "Expired"}
 # A stake list is final once the finalized block is past the deadline; the hour is margin for clock and finality.
 LISTED_MARGIN_SECONDS = 3600
 BROKERS = ("kafka", "rabbitmq")
-# What a node without the pinned block's state answers (geth, nitro, reth, erigon).
+SCHEMA_VERSION = 1  # the envelope version this writer stamps (src/events/envelope.ts SCHEMA_VERSION)
+# HACK(rpc): SPECULATIVE: what a node without the pinned block's state answers (geth, nitro, reth, erigon), from their
+# sources, never seen from our RPCs; it only names the log line. See research.md R13. REVISIT: when one is seen.
 STATE_UNAVAILABLE = ("missing trie node", "historical state", "state is not available", "header not found",
                      "state not available", "pruned")
 
@@ -93,6 +95,9 @@ def observe_stakes(conn: psycopg.Connection, escrow, limit: int = STAKES_PER_PAS
         kind = "events.state_unavailable" if any(s in text for s in STATE_UNAVAILABLE) else "events.read_failed"
         log.warning("%s network=%s error=%s", kind, escrow.network, error)
         return 0
+    if seen.stopped:  # what was read still counts; the rest is read first next pass
+        log.warning("events.read_partial network=%s claims=%s stakes=%s error=%s", escrow.network,
+                    len(seen.listed), len(seen.stakes), seen.stopped)
 
     for hash_, ids in seen.listed.items():
         row = hashes[hash_]
@@ -106,7 +111,9 @@ def observe_stakes(conn: psycopg.Connection, escrow, limit: int = STAKES_PER_PAS
 
     written = 0
     for row in watch:
-        stake = seen.stakes[int(row["stake_id"])]
+        stake = seen.stakes.get(int(row["stake_id"]))
+        if stake is None:  # not read this pass: its last_read_at stays oldest, so it is read first next pass
+            continue
         try:
             written += _record(conn, escrow, row["claim_id"], stake, seen)
         except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as error:
@@ -133,6 +140,7 @@ def _record(conn: psycopg.Connection, escrow, claim_id: str, stake: Stake, seen:
             have = {r[0] for r in conn.execute("""select type from events
                 where origin = 'chain' and network = %s and contract = %s and stake_id = %s""", key).fetchall()}
             missing = [e for e in events if e.type not in have]
+        brokers = delivering_brokers()
         for event in missing:
             seq = conn.execute("update claims set event_seq = event_seq + 1 where id = %s returning event_seq",
                                (claim_id,)).fetchone()[0]
@@ -143,13 +151,13 @@ def _record(conn: psycopg.Connection, escrow, claim_id: str, stake: Stake, seen:
             if stake.settled_at:
                 facts["settledAt"] = _iso(stake.settled_at)
             event_id, pos = conn.execute("""
-                insert into events (claim_id, seq, type, origin, facts, occurred_at, network, contract, stake_id,
-                  observed_block_number, observed_block_hash)
-                values (%s, %s, %s, 'chain', %s, %s, %s, %s, %s, %s, %s) returning id, pos
-            """, (claim_id, seq, event.type, Jsonb(facts),
+                insert into events (claim_id, seq, type, schema_version, origin, facts, occurred_at, network, contract,
+                  stake_id, observed_block_number, observed_block_hash)
+                values (%s, %s, %s, %s, 'chain', %s, %s, %s, %s, %s, %s, %s) returning id, pos
+            """, (claim_id, seq, event.type, SCHEMA_VERSION, Jsonb(facts),
                   datetime.fromtimestamp(event.occurred_at, UTC) if event.occurred_at else None,
                   escrow.network, contract, stake.id, seen.block_number, seen.block_hash)).fetchone()
-            for broker in delivering_brokers():
+            for broker in brokers:
                 conn.execute("insert into event_pending (event_id, broker, pos) values (%s, %s, %s)",
                              (event_id, broker, pos))
             log.info("events.recorded network=%s stake=%s type=%s seq=%s block=%s", escrow.network, stake.id,

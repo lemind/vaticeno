@@ -36,6 +36,7 @@
 |---|---|
 | `npm run events:publish` | the publisher loop (both brokers; `--broker` to run one) |
 | `npm run events:replay -- --broker kafka\|rabbitmq [--from <ISO time>] [--to <ISO time>]` | for that broker, deletes the `delivered` rows whose `delivered_at` is in `[from, to)` and makes those events pending again, in one transaction; `not_applicable` rows are left alone; prints the count; the publisher re-sends |
+| `npm run events:replay -- --broker kafka\|rabbitmq --never-sent` | queues every event that broker has neither delivered nor queued, in log order: the history of a database that ran with no broker (the droplet) moved to where one runs; prints the count |
 | `npm run events:backfill` | once, after migration 0033: writes the events of every claim older than the log (data-model); skips claims that have events |
 | `npm run state:import [-- --replace]` | once: reads `.state/ingest.json` and `.state/x-oauth.json` into the bot's memory tables, encrypting the token with `X_TOKEN_KEY`; each file only into empty tables (`kept` otherwise), unless `--replace` (going forward again after a rollback, when the files are the newer copy); a missing file changes nothing; prints `imported`, `replaced`, `kept` or `no file` per file |
 | `npm run events:invalidate` | the page-cache reader (group `page-cache:v1`) |

@@ -26,6 +26,10 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
   30 seconds is cut off.
 - Security updates for the web server, input checking and error reporting libraries. In the local test setup, each
   part now holds only the passwords it uses, runs without administrator rights, and can reach only what it needs.
+- A deploy now pauses the bot, the feed and the settlement workers while the code and the history change, and
+  starts the workers on the new code. A reply that could not be sent is tried again only when that cannot record a
+  claim twice; otherwise the owner is alerted. The settlement worker reports a database failure as a failed pass,
+  and alerts when it has waited ten minutes for its lock.
 - Smaller changes: each visitor can load at most 120 pages a minute; a web page read as evidence is reused for 10
   minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
   setup runs the whole service with stand-ins for X and the model; a history entry in a format the reader does

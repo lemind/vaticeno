@@ -12,6 +12,7 @@ spec:
       app: bot
   template:
     metadata:
+      {{- include "vaticeno.envChecksum" . | nindent 6 }}
       labels:
         app: bot
     spec:

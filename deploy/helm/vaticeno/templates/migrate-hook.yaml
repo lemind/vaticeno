@@ -39,3 +39,6 @@ spec:
               value: session
             - name: LLM_MODE
               value: replay
+            # The backfill's events are queued for the brokers that run here, like every other event's.
+            - name: EVENT_BROKERS
+              value: {{ .Values.env.EVENT_BROKERS | quote }}

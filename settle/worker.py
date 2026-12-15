@@ -103,6 +103,8 @@ def _isolated(name: str, escrow: Escrow, alerts: Alerts | None, step) -> None:
     """Runs one step of the pass; a failure is logged and alerted once while it lasts, and the pass goes on."""
     try:
         step()
+    except psycopg.Error:
+        raise  # the database's trouble is the pass's: it fails, and the heartbeat says so
     except Exception as error:  # noqa: BLE001 — reported; the steps after it still run
         log.exception("settle.%s network=%s", name, escrow.network)
         if alerts:
@@ -311,7 +313,12 @@ def finish_stakes(conn: psycopg.Connection, escrow: Escrow, run: Run) -> None:
 def record_matched(conn: psycopg.Connection, escrow: Escrow) -> None:
     """Once a claim's deadline has passed no stake can be added, so whether any was matched is final: written for
     Node, which pays for a second read of the verdict only when one was (0026). Never signed: nothing to match."""
-    now = escrow.chain_time()
+    # A node that does not answer is the health pass's alert (rpc_down), not this step's.
+    try:
+        now = escrow.chain_time()
+    except CHAIN_ERRORS as error:
+        log.warning("settle.matched_skipped network=%s error=%s", escrow.network, error)
+        return
     rows = _rows(conn, """
         select o.id, o.claim_hash, c.slug from settlement_outbox o join claims c on c.id = o.claim_id
         where o.network = %s and o.state = 'open' and o.matched is null
@@ -534,7 +541,7 @@ def main() -> None:
         except OSError:
             log.exception("settle.metrics_listen_failed port=%s", os.environ["METRICS_PORT"])
     # Held for life, and every pass runs on it: once it is lost the next statement fails (spec 012 research R9).
-    conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network)
+    conn = hold_lock(os.environ["DATABASE_URL_SETTLE"], escrow.network, alerts)
     # Kubernetes runs this as PID 1, which ignores SIGTERM without a handler: stop after the pass in hand.
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())

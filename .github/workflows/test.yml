@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # the broker tests and their containers take about 9 minutes (2026-12-15)
     services:
       postgres:
         image: postgres:16

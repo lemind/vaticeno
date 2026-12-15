@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from settle import events as events_step
-from settle.chain import Observation, Stake, claim_hash
+from settle.chain import Observation, Stake, claim_hash, read_each
 from settle.events import derive, observe_stakes
 from settle.tests.test_worker import (
     DAY,
@@ -325,3 +325,18 @@ def test_two_workers_recording_one_stake_at_once_write_one_set_and_the_other_not
     assert sorted(results.values()) == [0, 1], results
     assert [e[1] for e in _events(owner, claim["id"])] == ["stake.matched"]
     assert _seq(owner, claim["id"]) == 1
+
+
+def test_a_read_that_stops_partway_keeps_what_it_read():
+    """A rate limit at the tenth call must not throw away the nine before it, or a pass never gets past it."""
+    def stake_of(i):
+        if i == 3:
+            raise RuntimeError("429 Too Many Requests")
+        return i
+
+    listed, stakes, stopped = read_each([b"a", b"b"], [1, 2, 3, 4], lambda h: [1], stake_of)
+    assert listed == {b"a": [1], b"b": [1]}
+    assert stakes == {1: 1, 2: 2}
+    assert stopped == "429 Too Many Requests"
+    with pytest.raises(RuntimeError, match="missing trie node"):  # nothing read: the whole step waits, as before
+        read_each([b"a"], [], lambda h: (_ for _ in ()).throw(RuntimeError("missing trie node")), stake_of)

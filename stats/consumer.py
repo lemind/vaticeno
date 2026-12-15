@@ -21,7 +21,7 @@ import psycopg
 from stats import metrics
 from stats.kafka import TOPIC, kafka_consumer, message_parts
 from stats.projection import View
-from stats.reader import read_counted
+from stats.reader import CONNECT, read_counted
 
 log = logging.getLogger("vaticeno.stats")
 
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> None:
     consumer.subscribe([TOPIC])
     log.info("stats.started reader=%s", view.reader)
     try:
-        run(consumer, lambda: psycopg.connect(dsn, autocommit=True), view, stopping)
+        run(consumer, lambda: psycopg.connect(dsn, autocommit=True, **CONNECT), view, stopping)
     finally:
         consumer.close()
 

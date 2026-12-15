@@ -117,6 +117,24 @@ class Observation:
     block_time: int
     stakes: dict[int, Stake]
     listed: dict[bytes, list[int]]  # claim hash → its stake ids
+    stopped: str | None = None  # why the reads stopped early; what was read before it still counts
+
+
+def read_each(hashes: list[bytes], stake_ids: list[int], list_of, stake_of):
+    """Claims' stake lists, then stakes, one by one; a failure keeps what was read before it, so a rate limit
+    partway still moves the step on. A failure on the very first read raises, as before (spec 012 R13)."""
+    listed: dict[bytes, list[int]] = {}
+    stakes: dict[int, Stake] = {}
+    try:
+        for h in hashes:
+            listed[h] = list_of(h)
+        for i in stake_ids:
+            stakes[i] = stake_of(i)
+    except Exception as error:  # noqa: BLE001 — returned with the reads so far; the caller logs it
+        if not listed and not stakes:
+            raise
+        return listed, stakes, str(error)
+    return listed, stakes, None
 
 
 class Escrow:
@@ -187,10 +205,12 @@ class Escrow:
         could take back is never recorded. A node that no longer keeps that block's state raises."""
         block = self.w3.eth.get_block("finalized")
         number = int(block["number"])
-        listed = {h: [int(i) for i in self.contract.functions.stakesOf(h).call(block_identifier=number)]
-                  for h in hashes}
-        stakes = {i: self.stake(i, number) for i in stake_ids}
-        return Observation(number, "0x" + bytes(block["hash"]).hex(), int(block["timestamp"]), stakes, listed)
+        listed, stakes, stopped = read_each(
+            hashes, stake_ids,
+            lambda h: [int(i) for i in self.contract.functions.stakesOf(h).call(block_identifier=number)],
+            lambda i: self.stake(i, number))
+        return Observation(number, "0x" + bytes(block["hash"]).hex(), int(block["timestamp"]), stakes, listed,
+                           stopped)
 
     def send_void(self, stake: Stake, code: int, evidence: bytes,
                   record: Callable[[str], None] | None = None) -> str | None:

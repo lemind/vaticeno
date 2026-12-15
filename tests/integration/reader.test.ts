@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { toEnvelope } from '../../src/events/envelope.js';
 import { readEvent, type ReaderEffects } from '../../src/events/reader.js';
 import { recordEvent } from '../../src/events/record.js';
-import { replayDeliveries } from '../../src/events/replay.js';
+import { queueNeverSent, replayDeliveries } from '../../src/events/replay.js';
 import { events } from '../../src/db/schema.js';
 import { insertClaim, setupTestDb, type TestDb } from './helpers.js';
 
@@ -210,6 +210,19 @@ describe('a replay', () => {
       left.map((r) => r.broker),
       ['rabbitmq'],
     );
+  });
+
+  test('queues, once, the events a broker never had: a database that ran with none', async () => {
+    const [first] = await threeEvents();
+    await t.sql`delete from event_pending`; // the droplet names no broker
+    await t.sql`insert into event_deliveries (event_id, broker, status)
+      values (${first!.eventId}, 'kafka', 'delivered')`;
+    assert.equal(
+      await queueNeverSent(t.db, 'kafka'),
+      2,
+      'the delivered one is not sent again',
+    );
+    assert.equal(await queueNeverSent(t.db, 'kafka'), 0, 'already queued');
   });
 
   test('only the deliveries inside the window', async () => {

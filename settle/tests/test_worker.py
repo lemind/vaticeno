@@ -862,6 +862,35 @@ def test_an_error_in_the_void_step_never_stops_payouts(chain_v2, db, monkeypatch
     assert _stake_state(escrow, stake_id) == STATE_PAID
 
 
+def test_a_database_error_in_the_settle_step_fails_the_pass(chain_v2, db, monkeypatch):
+    """Not swallowed by the step's isolation: the heartbeat must show the pass failed (review 2026-12-15, V6)."""
+    w3 = chain_v2["w3"]
+
+    def broken(*_args, **_kwargs):
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+    monkeypatch.setattr("settle.worker.settle_confirmed", broken)
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        run_once(db["worker"], chain_v2["client"], _now(w3))
+
+
+def test_a_node_that_does_not_answer_skips_the_matched_step_without_an_alert(chain_v2, db, monkeypatch):
+    """The health pass alerts a node outage (rpc_down); the matched step only waits for the next pass."""
+    w3, client = chain_v2["w3"], chain_v2["client"]
+    alerts = _Recorder()
+
+    def down():
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(client, "chain_time", down)
+    monkeypatch.setattr("settle.worker.settle_confirmed", lambda *_a, **_k: None)
+    monkeypatch.setattr("settle.worker.void_corrected", lambda *_a, **_k: None)
+    monkeypatch.setattr("settle.worker.observe_stakes", lambda *_a, **_k: 0)
+    monkeypatch.setattr("settle.worker.finish_stakes", lambda *_a, **_k: None)
+    run_once(db["worker"], client, _now(w3), sign=False, alerts=alerts)
+    assert "matched_step_failed" not in alerts.raised
+
+
 # ---- independent settlement review (spec 012 T1256p, settlement-review.md) ----
 
 
