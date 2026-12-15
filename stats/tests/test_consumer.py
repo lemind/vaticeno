@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from stats.consumer import parse
+from stats.projection import parse
 
 JUDGED = {
     "id": "7f1c0d2e-1111-4111-8111-111111111111", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,

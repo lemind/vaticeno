@@ -1,0 +1,95 @@
+{
+  "about": "Event envelopes every reader, Node and Python, must agree on (specs/012-capacity-and-scaling/contracts/events.md). Read by src/events/envelope.test.ts and stats/tests/test_contract.py.",
+  "readable": {
+    "claim.recorded": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111101", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.recorded", "schemaVersion": 1, "origin": "db", "occurredAt": "2026-12-01T10:00:00.000Z",
+      "observedAt": "2026-12-01T10:00:00.000Z",
+      "facts": { "slug": "btc-100k-dec", "authorXUserId": "200", "deadlineAt": "2026-12-31T23:59:59.000Z", "sourceKind": "price_feed" }
+    },
+    "claim.locked": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111102", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 2,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": "2026-12-01T10:15:00.000Z",
+      "observedAt": "2026-12-01T10:15:00.000Z",
+      "facts": { "slug": "btc-100k-dec", "lockedAt": "2026-12-01T10:15:00.000Z" }
+    },
+    "claim.judged": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111103", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 3,
+      "type": "claim.judged", "schemaVersion": 1, "origin": "db", "occurredAt": "2027-01-01T00:05:00.000Z",
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": { "slug": "btc-100k-dec", "authorXUserId": "200", "outcome": "miss", "decidedBy": "evidence" }
+    },
+    "claim.corrected": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111104", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 4,
+      "type": "claim.corrected", "schemaVersion": 1, "origin": "db", "occurredAt": "2027-01-02T09:00:00.000Z",
+      "observedAt": "2027-01-02T09:00:00.000Z",
+      "facts": { "slug": "btc-100k-dec", "authorXUserId": "200", "from": "miss", "to": "void", "decidedBy": "human", "reasonCode": 2 }
+    },
+    "stake.matched": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111105", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 5,
+      "type": "stake.matched", "schemaVersion": 1, "origin": "chain", "occurredAt": null,
+      "observedAt": "2027-01-02T09:01:00.000Z",
+      "facts": { "network": "base-sepolia", "contract": "0x5FbDB2315678afecb367f032d93F642f64180aa3", "stakeId": "7", "state": "Matched", "observedBlock": 1234, "derived": true }
+    },
+    "a type this reader does not know": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111106", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 6,
+      "type": "claim.archived", "schemaVersion": 1, "origin": "db", "occurredAt": "2027-01-03T00:00:00.000Z",
+      "observedAt": "2027-01-03T00:00:00.000Z",
+      "facts": { "slug": "btc-100k-dec" }
+    },
+    "a field this reader does not know": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111107", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 7,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": "2027-01-03T00:00:00.000Z",
+      "observedAt": "2027-01-03T00:00:00.000Z", "addedLater": true,
+      "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-03T00:00:00.000Z" }
+    }
+  },
+  "rejected": {
+    "a newer schema version": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111111", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.judged", "schemaVersion": 2, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z",
+      "facts": { "slug": "btc-100k-dec", "authorXUserId": "200", "outcome": "miss", "decidedBy": "evidence" }
+    },
+    "schema version zero": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111112", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "schemaVersion": 0, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "no schema version": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111113", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "an id that is not a uuid": {
+      "id": "123", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "an unknown origin": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111114", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "api", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "a type outside claim and stake": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111115", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "user.joined", "schemaVersion": 1, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": {}
+    },
+    "a sequence below one": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111116", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 0,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "an instant with no offset": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111117", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00", "facts": { "slug": "btc-100k-dec", "lockedAt": "2027-01-01T00:05:00.000Z" }
+    },
+    "facts that are not an object": {
+      "id": "7f1c0d2e-1111-4111-8111-111111111118", "claimId": "7f1c0d2e-2222-4222-8222-222222222222", "seq": 1,
+      "type": "claim.locked", "schemaVersion": 1, "origin": "db", "occurredAt": null,
+      "observedAt": "2027-01-01T00:05:00.000Z", "facts": ["slug"]
+    }
+  }
+}

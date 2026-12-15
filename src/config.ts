@@ -115,6 +115,15 @@ const modelId = z.preprocess(
   z.string().trim().min(1).default(DEFAULT_MODEL),
 );
 
+// The brokers whose publisher runs here; recordEvent reads it on its own (src/events/record.ts), so one schema serves both.
+const EventBrokersSchema = commaList(
+  z.string().regex(/^(kafka|rabbitmq)$/, 'kafka or rabbitmq'),
+);
+
+export function eventBrokers(env: NodeJS.ProcessEnv = process.env): string[] {
+  return EventBrokersSchema.parse(env.EVENT_BROKERS);
+}
+
 const CoreEnvSchema = z
   .object({
     DATABASE_URL: z
@@ -245,9 +254,7 @@ const CoreEnvSchema = z
 
     // ── Spec 012: brokers, cache, pooler, metrics. Each unset → that part is off. ──
     // The brokers whose publisher runs here: each event gets a pending row for these only (src/events/record.ts).
-    EVENT_BROKERS: commaList(
-      z.string().regex(/^(kafka|rabbitmq)$/, 'kafka or rabbitmq'),
-    ),
+    EVENT_BROKERS: EventBrokersSchema,
     // `host:port,…` of the event log.
     KAFKA_BROKERS: commaList(z.string().regex(/^[\w.-]+:\d{1,5}$/, 'host:port')),
     RABBITMQ_URL: z.preprocess(

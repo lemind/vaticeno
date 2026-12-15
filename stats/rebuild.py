@@ -19,7 +19,9 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from stats.consumer import TOPIC, View, envelope_of, kafka_consumer, message_parts, read
+from stats.kafka import TOPIC, kafka_consumer, message_parts
+from stats.projection import View, envelope_of
+from stats.reader import read
 
 log = logging.getLogger("vaticeno.stats.rebuild")
 

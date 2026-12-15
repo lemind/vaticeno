@@ -1,6 +1,16 @@
 // The daily verdict repost (spec 005 FR-014b, constitution VI 2.10.0): one of our own verdict replies a day,
 // reposted plainly, only for an author on FEED_SHOW_AUTHOR_IDS. Newest first, outcome-blind: misses go out too.
-import { and, desc, eq, gte, inArray, isNotNull, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  notExists,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { claims, corrections, feedPosts, optOuts } from '../db/schema.js';
 import { log } from '../log.js';
 import { captureError, errorText } from '../observe.js';
@@ -18,102 +28,107 @@ export type VerdictRunResult =
 // A verdict older than this is old news: it is never reposted.
 const WINDOW_MS = 7 * 86_400_000;
 
-// Every condition a verdict reply must meet, named by what failing it means. Never a corrected verdict (the
+// Every condition a verdict reply must meet, each named by what failing it means. Never a corrected verdict (the
 // reply on X says what it was, 001 FR-035), never an author who sent STOP.
-function repostConditions(deps: ContentDeps, shown: readonly string[], now: Date) {
-  return {
-    'author not listed': inArray(claims.authorXUserId, [...shown]),
-    'no reply id': isNotNull(claims.verdictReplyTweetId),
-    'older than 7 days': gte(
-      claims.verdictReplyAt,
-      new Date(now.getTime() - WINDOW_MS),
-    ),
-    corrected: notExists(
-      deps.db
-        .select({ id: corrections.id })
-        .from(corrections)
-        .where(eq(corrections.claimId, claims.id)),
-    ),
-    'author opted out': notExists(
-      deps.db
-        .select({ id: optOuts.xUserId })
-        .from(optOuts)
-        .where(eq(optOuts.xUserId, claims.authorXUserId)),
-    ),
-    'already reposted': notExists(
-      deps.db
-        .select({ id: feedPosts.id })
-        .from(feedPosts)
-        .where(eq(feedPosts.sourcePostId, claims.verdictReplyTweetId)),
-    ),
-  };
-}
-
-type Pick = { slug: string; replyId: string | null };
-
-// The daily run: the newest verdict meeting every condition.
-async function newestEligible(
+function repostConditions(
   deps: ContentDeps,
   shown: readonly string[],
   now: Date,
-) {
+): { reason: string; met: SQL }[] {
+  return [
+    { reason: 'author not listed', met: inArray(claims.authorXUserId, [...shown]) },
+    { reason: 'no reply id', met: isNotNull(claims.verdictReplyTweetId) },
+    {
+      reason: 'older than 7 days',
+      met: gte(claims.verdictReplyAt, new Date(now.getTime() - WINDOW_MS)),
+    },
+    {
+      reason: 'corrected',
+      met: notExists(
+        deps.db
+          .select({ id: corrections.id })
+          .from(corrections)
+          .where(eq(corrections.claimId, claims.id)),
+      ),
+    },
+    {
+      reason: 'author opted out',
+      met: notExists(
+        deps.db
+          .select({ id: optOuts.xUserId })
+          .from(optOuts)
+          .where(eq(optOuts.xUserId, claims.authorXUserId)),
+      ),
+    },
+    {
+      reason: 'already reposted',
+      met: notExists(
+        deps.db
+          .select({ id: feedPosts.id })
+          .from(feedPosts)
+          .where(eq(feedPosts.sourcePostId, claims.verdictReplyTweetId)),
+      ),
+    },
+  ];
+}
+
+// The daily run: the newest verdict reply meeting every condition, if any.
+export async function runDailyVerdictRepost(
+  deps: ContentDeps,
+  now: Date,
+): Promise<VerdictRunResult> {
+  if (await overSpendCap(deps, now)) return { done: 'spend_cap' };
+  const shown = deps.showAuthorIds ?? [];
+  if (shown.length === 0) return { done: 'nothing_new' };
   const [pick] = await deps.db
     .select({ slug: claims.slug, replyId: claims.verdictReplyTweetId })
     .from(claims)
-    .where(and(...Object.values(repostConditions(deps, shown, now))))
+    .where(and(...repostConditions(deps, shown, now).map(({ met }) => met)))
     .orderBy(desc(claims.verdictReplyAt), desc(claims.slug))
     .limit(1);
-  return pick;
+  if (!pick?.replyId) return { done: 'nothing_new' }; // replyId is never null here; the check narrows its type
+  return repostVerdict(deps, now, { slug: pick.slug, replyId: pick.replyId });
 }
 
-// A task (spec 012 T1256i): its own claim, under the same conditions; the first it fails is the reason.
-async function claimEligible(
+// A task (spec 012 T1256i, contracts/events.md "Task queue"): its own claim, under the daily run's conditions; the
+// first it fails is the reason.
+export async function runClaimVerdictRepost(
   deps: ContentDeps,
-  shown: readonly string[],
   now: Date,
   claimId: string,
-): Promise<Pick | { reason: string }> {
-  const conditions = Object.entries(repostConditions(deps, shown, now));
-  const [row] = await deps.db
-    .select({
-      slug: claims.slug,
-      replyId: claims.verdictReplyTweetId,
-      ...Object.fromEntries(
-        conditions.map(([, met], i) => [
-          `c${i}`,
-          sql<boolean>`coalesce(${met}, false)`,
-        ]),
-      ),
-    })
-    .from(claims)
-    .where(eq(claims.id, claimId));
-  if (!row) return { reason: 'no claim' };
-  const failed = conditions.find(
-    (_, i) => !(row as Record<string, unknown>)[`c${i}`],
-  );
-  return failed ? { reason: failed[0] } : row;
-}
-
-// The daily verdict repost, or with `claimId` that claim's task (contracts/events.md "Task queue").
-export async function runVerdictRepost(
-  deps: ContentDeps,
-  now: Date,
-  claimId?: string,
 ): Promise<VerdictRunResult> {
   if (await overSpendCap(deps, now)) return { done: 'spend_cap' };
   const shown = deps.showAuthorIds ?? [];
   if (shown.length === 0)
-    return claimId
-      ? { done: 'not_eligible', reason: 'author not listed' }
-      : { done: 'nothing_new' };
-  let pick: Pick | undefined;
-  if (claimId) {
-    const found = await claimEligible(deps, shown, now, claimId);
-    if ('reason' in found) return { done: 'not_eligible', reason: found.reason };
-    pick = found;
-  } else pick = await newestEligible(deps, shown, now);
-  if (!pick?.replyId) return { done: 'nothing_new' }; // replyId is never null here; the check narrows its type
+    return { done: 'not_eligible', reason: 'author not listed' };
+  const conditions = repostConditions(deps, shown, now);
+  const firstFailed = sql<string | null>`case ${sql.join(
+    conditions.map(
+      ({ reason, met }) =>
+        sql`when not coalesce(${met}, false) then ${reason}::text`,
+    ),
+    sql` `,
+  )} end`;
+  const [row] = await deps.db
+    .select({
+      slug: claims.slug,
+      replyId: claims.verdictReplyTweetId,
+      failed: firstFailed,
+    })
+    .from(claims)
+    .where(eq(claims.id, claimId));
+  if (!row) return { done: 'not_eligible', reason: 'no claim' };
+  if (row.failed || !row.replyId)
+    return { done: 'not_eligible', reason: row.failed ?? 'no reply id' };
+  return repostVerdict(deps, now, { slug: row.slug, replyId: row.replyId });
+}
 
+// One repost, the same for both: dry run, or a reserved slot and one try.
+async function repostVerdict(
+  deps: ContentDeps,
+  now: Date,
+  pick: { slug: string; replyId: string },
+): Promise<VerdictRunResult> {
   if (deps.dryRun) {
     log('info', 'feed dry run: would repost a verdict', {
       event: 'feed.dry_run_verdict',

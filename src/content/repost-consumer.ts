@@ -8,10 +8,10 @@ import { claims, processedEvents, taskAttempts } from '../db/schema.js';
 import { type Envelope, EnvelopeSchema } from '../events/envelope.js';
 import { FEED_POST, TASKS_EXCHANGE } from '../events/rabbit.js';
 import { log } from '../log.js';
-import { messagesProcessed, timeMessage } from '../web/metrics.js';
+import { messagesProcessed, timeMessage } from '../observability/metrics.js';
 import { alert, captureError, errorText } from '../observe.js';
 import type { ContentDeps } from './pool-run.js';
-import { runVerdictRepost } from './verdict-run.js';
+import { runClaimVerdictRepost } from './verdict-run.js';
 
 const READER = 'repost:v1';
 export const MAX_ATTEMPTS = 5;
@@ -211,7 +211,7 @@ async function runTask(deps: RepostConsumerDeps, task: Envelope): Promise<Outcom
   // Marked with no post id: the reply is being sent now, or its send was uncertain (INIT_SPEC §6.7). Waited on;
   // still so after the last delay, it was uncertain.
   if (!claim.replyId) return { kind: 'waiting', reason: 'reply uncertain' };
-  const result = await runVerdictRepost(
+  const result = await runClaimVerdictRepost(
     deps.content,
     deps.now?.() ?? new Date(),
     task.claimId,

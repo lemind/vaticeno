@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { toEnvelope } from '../../src/events/envelope.js';
-import { readEvent, type ReaderEffect } from '../../src/events/reader.js';
+import { readEvent, type ReaderEffects } from '../../src/events/reader.js';
 import { recordEvent } from '../../src/events/record.js';
 import { replayDeliveries } from '../../src/events/replay.js';
 import { events } from '../../src/db/schema.js';
@@ -62,8 +62,10 @@ async function threeEvents() {
 
 function recorder() {
   const applied: number[] = [];
-  const apply: ReaderEffect = async (_tx, event) => {
-    applied.push(event.seq);
+  const apply: ReaderEffects = {
+    inTransaction: async (_tx, event) => {
+      applied.push(event.seq);
+    },
   };
   return { applied, apply };
 }
@@ -88,6 +90,45 @@ describe('a reader', () => {
       ledger.map((r) => r.seq),
       [1, 2, 3],
     );
+  });
+
+  test('an outside effect runs after the commit, the gap included, once, and its failure fails nothing', async () => {
+    const [, , third] = await threeEvents();
+    const seen: { seq: number; ledgered: number }[] = [];
+    const effects: ReaderEffects = {
+      afterCommit: async (event) => {
+        const [row] =
+          await t.sql`select count(*)::int as n from processed_events where reader = ${READER}`;
+        seen.push({ seq: event.seq, ledgered: row!.n });
+        if (event.seq === 2) throw new Error('cache down');
+      },
+    };
+    assert.equal(await readEvent(t.db, READER, third!, effects), 'applied');
+    assert.equal(await readEvent(t.db, READER, third!, effects), 'duplicate');
+    assert.deepEqual(seen, [
+      { seq: 1, ledgered: 3 },
+      { seq: 2, ledgered: 3 },
+      { seq: 3, ledgered: 3 },
+    ]);
+  });
+
+  test('a newer schema version is ledgered as rejected, never read by these rules', async () => {
+    const [first] = await threeEvents();
+    const { applied, apply } = recorder();
+    const newer = { ...JSON.parse(first!.value), schemaVersion: 2 };
+    assert.equal(
+      await readEvent(
+        t.db,
+        READER,
+        { ...first!, value: JSON.stringify(newer) },
+        apply,
+      ),
+      'rejected',
+    );
+    assert.deepEqual(applied, []);
+    const [row] =
+      await t.sql`select outcome from processed_events where reader = ${READER}`;
+    assert.equal(row!.outcome, 'rejected');
   });
 
   test('a malformed envelope is ledgered as rejected and does not hold up the next event', async () => {

@@ -130,7 +130,7 @@ per change), nobody publishes them until production moves, and the publisher the
 
 Prefetch 1. Per message: ledger check first (finished → ack, nothing counted); raise `task_attempts.attempts`
 (its own transaction); over 5 → dead-letter at once; read the claim; a reply withheld by STOP → final `skipped`; a reply not posted yet, or marked with no post id
-(in flight or uncertain) → wait through the delays, then final `skipped`; run `runVerdictRepost` for the task's
+(in flight or uncertain) → wait through the delays, then final `skipped`; run `runClaimVerdictRepost` for the task's
 claim, once: the daily run's conditions re-checked on that claim alone, the first one failed → final `skipped:
 <reason>`, a failed repost → final `skipped`, never another claim (T1256i); record the ledger row; ack. An error retries; the fifth → `task_attempts.dead_at`, then the dead queue, then ack
 (contracts/events.md). A skipped task's reason is kept in `task_attempts.last_error` as `skipped: <reason>`. The queue
@@ -338,6 +338,10 @@ of it settled these changes. Each is a task, T1256f–T1256o.
   charts, each process names its secrets, no pod carries a service account token, containers run non-root and
   read-only with no capabilities, NetworkPolicies close the stores to the web pods and the settlement workers to
   all but Prometheus, infrastructure images are pinned by digest.
+- **Structure review fixes** (T1256r, `structure-review.md`): one envelope version read (1), a newer one rejected,
+  shared cases for both runtimes; reader effects in the transaction or after the commit; the statistics reader in
+  rules, reader step, log and runtime modules; metrics under `src/observability/`; brokers passed to `recordEvent`;
+  two repost entry points.
 - **Tests that guard a lock assert on the lock**: the publisher test pauses the first holder and checks `pg_locks`
   and that the second sink is never called (mutation M5); two connections recording one stake's chain events at
   once write one set (M10).

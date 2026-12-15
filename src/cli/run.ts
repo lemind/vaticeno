@@ -3,7 +3,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { type CoreConfig, loadCoreConfig } from '../config.js';
 import { closeDb } from '../db/client.js';
 import { captureError, flush, initObservability } from '../observe.js';
-import { startMetricsServer } from '../web/metrics.js';
+import { startMetricsServer } from '../observability/metrics.js';
 
 export { buildDeps } from '../deps.js';
 

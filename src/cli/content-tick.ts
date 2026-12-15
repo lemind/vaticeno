@@ -8,7 +8,7 @@ import { runOriginalPost } from '../content/original-run.js';
 import { runRecord } from '../content/record-run.js';
 import { runEventPost } from '../content/event-run.js';
 import { runRacePost } from '../content/race-run.js';
-import { runVerdictRepost } from '../content/verdict-run.js';
+import { runDailyVerdictRepost } from '../content/verdict-run.js';
 import { buildContentDeps } from '../content/wire.js';
 import { buildDeps, cliArgs, nowFrom, printJson, runCli } from './run.js';
 
@@ -19,14 +19,7 @@ await runCli('content-tick', async (config) => {
     mode: { type: 'string' },
   });
   const job = positionals[0] ?? 'pool';
-  const JOBS = [
-    'pool',
-    'original',
-    'record',
-    'event',
-    'race',
-    'verdict',
-  ] as const;
+  const JOBS = ['pool', 'original', 'record', 'event', 'race', 'verdict'] as const;
   if (!(JOBS as readonly string[]).includes(job))
     throw new Error(`unknown content job: ${job} (${JOBS.join(' | ')})`);
   // No ENABLE_FEED check: that flag is for the timers (content:job). Typing this command is the intent.
@@ -53,7 +46,7 @@ await runCli('content-tick', async (config) => {
       case 'race':
         return runRacePost(content, now);
       case 'verdict':
-        return runVerdictRepost(content, now);
+        return runDailyVerdictRepost(content, now);
       default:
         return runEventPost(content, now);
     }

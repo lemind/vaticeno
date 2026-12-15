@@ -1,12 +1,15 @@
 // The event envelope: the `events` row as every broker carries it (specs/012-capacity-and-scaling/contracts/events.md).
 import { z } from 'zod';
 
+// The only version a reader understands; a newer one is rejected, never read by these rules (contracts/events.md).
+export const SCHEMA_VERSION = 1;
+
 export const EnvelopeSchema = z.object({
   id: z.uuid(),
   claimId: z.uuid(),
   seq: z.number().int().min(1),
   type: z.string().regex(/^(claim|stake)\.[a-z]+$/),
-  schemaVersion: z.number().int().min(1),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   origin: z.enum(['db', 'chain']),
   occurredAt: z.iso.datetime({ offset: true }).nullable(),
   observedAt: z.iso.datetime({ offset: true }),
@@ -34,7 +37,7 @@ export function toEnvelope(row: EventRow): Envelope {
     claimId: row.claimId,
     seq: row.seq,
     type: row.type,
-    schemaVersion: row.schemaVersion,
+    schemaVersion: row.schemaVersion as Envelope['schemaVersion'], // checked by EnvelopeSchema where it is read
     origin: row.origin as Envelope['origin'],
     occurredAt: row.occurredAt?.toISOString() ?? null,
     observedAt: row.observedAt.toISOString(),

@@ -16,7 +16,8 @@ import pytest
 from psycopg.rows import dict_row
 
 from stats import rebuild
-from stats.consumer import View, envelope_of, read
+from stats.projection import View, envelope_of
+from stats.reader import read
 
 V1, V2 = View(1), View(2)
 

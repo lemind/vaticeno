@@ -28,7 +28,8 @@ Groundwork for running Vaticeno on more than one server; how the bot answers doe
   part now holds only the passwords it uses, runs without administrator rights, and can reach only what it needs.
 - Smaller changes: each visitor can load at most 120 pages a minute; a web page read as evidence is reused for 10
   minutes (never a post on X); the owner's status page counts repost tasks that failed for good; a local test
-  setup runs the whole service with stand-ins for X and the model.
+  setup runs the whole service with stand-ins for X and the model; a history entry in a format the reader does
+  not know is set aside to be read later, never counted by the wrong rules.
 
 ## 1.17.7 — 2026-12-07
 

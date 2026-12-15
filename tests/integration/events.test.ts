@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Proposal } from '../../src/contract/proposal.js';
 import type { Coinbase } from '../../src/feeds/coinbase.js';
-import { recordEvent } from '../../src/events/record.js';
+import { deliveringBrokers, recordEvent } from '../../src/events/record.js';
 import { type ClaimDeps, submitClaim } from '../../src/lifecycle/claims.js';
 import { lockDueDrafts } from '../../src/lifecycle/lock.js';
 import { createMemorySourceReader } from '../../src/lifecycle/source-reader.js';
@@ -174,19 +174,14 @@ test('a rolled-back change leaves no event, no pending row and no sequence', asy
 test('a deployment with no broker keeps its events and queues none; one broker queues for itself', async () => {
   const claim = await insertClaim(t.sql, 'draft');
   const facts = { slug: claim.slug, lockedAt: T0.toISOString() };
-  const named = process.env.EVENT_BROKERS;
-  try {
-    delete process.env.EVENT_BROKERS; // the droplet
-    await t.db.transaction((tx) =>
-      recordEvent(tx, claim.id, 'claim.locked', facts, T0),
-    );
-    process.env.EVENT_BROKERS = 'kafka';
-    await t.db.transaction((tx) =>
-      recordEvent(tx, claim.id, 'claim.locked', facts, T0),
-    );
-  } finally {
-    process.env.EVENT_BROKERS = named ?? 'kafka,rabbitmq';
-  }
+  assert.deepEqual(deliveringBrokers({}), [], 'the droplet names none');
+  assert.deepEqual(deliveringBrokers({ EVENT_BROKERS: 'kafka' }), ['kafka']);
+  await t.db.transaction((tx) =>
+    recordEvent(tx, claim.id, 'claim.locked', facts, T0, []),
+  );
+  await t.db.transaction((tx) =>
+    recordEvent(tx, claim.id, 'claim.locked', facts, T0, ['kafka']),
+  );
   const rows = await t.sql<{ seq: number; brokers: string[] }[]>`
     select e.seq, coalesce(array_agg(p.broker) filter (where p.broker is not null), '{}') as brokers
     from events e left join event_pending p on p.event_id = e.id

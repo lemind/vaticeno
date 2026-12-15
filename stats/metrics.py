@@ -1,5 +1,5 @@
-"""The statistics reader's metrics: the reader series every Node reader keeps (src/web/metrics.ts), under the same
-names so the dashboard's panels include it, and business gauges read from the view (spec 012 plan)."""
+"""The statistics reader's metrics: the reader series every Node reader keeps (src/observability/metrics.ts), under the
+same names so the dashboard's panels include it, and business gauges read from the view (spec 012 plan)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from prometheus_client import Counter, Gauge, Histogram, start_http_server
 from psycopg import sql
 
 if TYPE_CHECKING:
-    from stats.consumer import View
+    from stats.projection import View
 
 log = logging.getLogger("vaticeno.stats")
 

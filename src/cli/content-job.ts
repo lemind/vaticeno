@@ -8,7 +8,7 @@ import { runOriginalPost } from '../content/original-run.js';
 import { runRecord } from '../content/record-run.js';
 import { runEventPost } from '../content/event-run.js';
 import { runRacePost } from '../content/race-run.js';
-import { runVerdictRepost } from '../content/verdict-run.js';
+import { runDailyVerdictRepost } from '../content/verdict-run.js';
 import { buildContentDeps } from '../content/wire.js';
 import { log } from '../log.js';
 import { buildDeps, cliArgs, runCli } from './run.js';
@@ -36,7 +36,7 @@ await runCli('content-job', async (config) => {
       case 'race':
         return runRacePost(content, now);
       case 'verdict':
-        return runVerdictRepost(content, now);
+        return runDailyVerdictRepost(content, now);
       default:
         return runEventPost(content, now);
     }

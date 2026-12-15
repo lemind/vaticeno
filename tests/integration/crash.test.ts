@@ -183,11 +183,13 @@ test(
         kafka,
         { groupId: `crash-${run}-${randomUUID()}`, topic },
         async (message) => {
-          await readEvent(t.db, READER, message, async (_tx, event) => {
-            applied.set(event.claimId, [
-              ...(applied.get(event.claimId) ?? []),
-              event.seq,
-            ]);
+          await readEvent(t.db, READER, message, {
+            inTransaction: async (_tx, event) => {
+              applied.set(event.claimId, [
+                ...(applied.get(event.claimId) ?? []),
+                event.seq,
+              ]);
+            },
           });
           if (++read >= messages) done();
         },

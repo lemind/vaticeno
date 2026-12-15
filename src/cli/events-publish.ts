@@ -6,7 +6,7 @@ import { eventPending } from '../db/schema.js';
 import { createKafka, kafkaSink } from '../events/kafka.js';
 import { type Broker, type BrokerSink, runPublisher } from '../events/publisher.js';
 import { reconnectingRabbitSink } from '../events/rabbit.js';
-import { undeliveredGauge } from '../web/metrics.js';
+import { undeliveredGauge } from '../observability/metrics.js';
 import { cliArgs, runCli } from './run.js';
 
 await runCli(

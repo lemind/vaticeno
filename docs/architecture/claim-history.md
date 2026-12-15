@@ -27,7 +27,7 @@ flowchart TB
   ones from its rebuild over Postgres.
 - Delivery is at least once; every reader applies each event once, in claim order: a ledger row in `processed_events` in the same transaction
   as the reader's effect, a per-claim advisory lock, and a gap filled from Postgres before a later event
-  (`src/events/reader.ts`, `stats/consumer.py`). A malformed envelope is ledgered as rejected, never guessed at.
+  (`src/events/reader.ts`, `stats/reader.py`). A malformed envelope is ledgered as rejected, never guessed at.
 - A reader's state is rebuildable: a new version (`page-cache:v2`, `statistics:v2`) reads Postgres and then the
   log from the start, under its own group and tables, and is switched to when equal.
 - The verdict history download reads `published_verdicts` (ADR 013) through a cursor in one transaction, on a

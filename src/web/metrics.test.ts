@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { Db } from '../db/client.js';
-import { startMetricsServer } from './metrics.js';
+import { startMetricsServer } from '../observability/metrics.js';
 import { buildServer } from './server.js';
 
 test('metrics: no METRICS_PORT, no listener at all', () => {

@@ -11,6 +11,8 @@ import {
   RESOLUTION_METHODS,
   VOID_REASONS,
 } from '../db/schema.js';
+import { eventBrokers } from '../config.js';
+import { SCHEMA_VERSION } from './envelope.js';
 
 // Facts per type (specs/012-capacity-and-scaling/contracts/events.md, schema version 1): ids and enums only, never
 // post text. Strict, so a field nobody declared cannot slip in.
@@ -55,22 +57,23 @@ export type DbEventFacts<T extends DbEventType> = z.input<
   (typeof DB_EVENT_FACTS)[T]
 >;
 
-// The brokers this deployment runs (EVENT_BROKERS, checked at start by config.ts). Unset on the droplet, which runs
-// no publisher: its events are kept, with no pending rows left to pile up (spec 012, owner 2026-12-14).
-export function deliveringBrokers(env = process.env) {
-  const named = (env.EVENT_BROKERS ?? '').split(',').map((name) => name.trim());
+// The brokers this deployment runs (EVENT_BROKERS, read as config.ts reads it). Unset on the droplet, which runs no
+// publisher: its events are kept, with no pending rows left to pile up (spec 012, owner 2026-12-14).
+export function deliveringBrokers(env: NodeJS.ProcessEnv = process.env) {
+  const named = eventBrokers(env);
   return BROKERS.filter((broker) => named.includes(broker));
 }
 
 // One fact about a claim, in the transaction that made the change (spec 012 FR-1201). Raising `event_seq` takes the
 // claim's row lock, so two writers on one claim get consecutive numbers in commit order; each running broker's
-// pending row goes in with it, and a rollback leaves nothing behind.
+// pending row goes in with it, and a rollback leaves nothing behind. `brokers`: this process's, unless a test names them.
 export async function recordEvent<T extends DbEventType>(
   tx: Tx,
   claimId: string,
   type: T,
   facts: DbEventFacts<T>,
   occurredAt: Date,
+  brokers: readonly (typeof BROKERS)[number][] = deliveringBrokers(),
 ): Promise<{ id: string; seq: number; pos: number }> {
   const parsed = DB_EVENT_FACTS[type].parse(facts);
   const [claim] = await tx
@@ -86,12 +89,11 @@ export async function recordEvent<T extends DbEventType>(
       seq: claim.seq,
       type,
       origin: 'db',
-      schemaVersion: 1,
+      schemaVersion: SCHEMA_VERSION,
       facts: parsed,
       occurredAt,
     })
     .returning({ id: events.id, pos: events.pos });
-  const brokers = deliveringBrokers();
   if (brokers.length > 0)
     await tx
       .insert(eventPending)

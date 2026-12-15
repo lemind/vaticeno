@@ -22,7 +22,7 @@ import { claimPage } from './claim-page.js';
 import { html, layout } from './html.js';
 import { type WagerNetwork, wagerNetworks } from '../wager/networks.js';
 import { wagerPage } from './wager-page.js';
-import { httpDuration, startMetricsServer } from './metrics.js';
+import { httpDuration, startMetricsServer } from '../observability/metrics.js';
 import { createVerdictExport, type VerdictExport } from './export.js';
 
 // The wager page's one script and the encoder it imports, read once at start (003 FR-045).

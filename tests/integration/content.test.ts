@@ -13,7 +13,7 @@ import {
   utcDay,
 } from '../../src/content/slots.js';
 import { runPoolPost, type ContentDeps } from '../../src/content/pool-run.js';
-import { runVerdictRepost } from '../../src/content/verdict-run.js';
+import { runDailyVerdictRepost } from '../../src/content/verdict-run.js';
 import { type EventDeps, runEventPost } from '../../src/content/event-run.js';
 import {
   runOriginalPost,
@@ -875,28 +875,32 @@ test('the verdict repost: listed authors only, newest first, one a day, never tw
     },
   });
   assert.equal(
-    (await runVerdictRepost({ ...deps, showAuthorIds: [] }, day)).done,
+    (await runDailyVerdictRepost({ ...deps, showAuthorIds: [] }, day)).done,
     'nothing_new',
     'an empty list reposts no one',
   );
   assert.equal(
-    (await runVerdictRepost({ ...deps, dryRun: true }, day)).done,
+    (await runDailyVerdictRepost({ ...deps, dryRun: true }, day)).done,
     'logged',
   );
   assert.equal((await t.sql`select count(*)::int as n from feed_posts`)[0]!.n, 0);
 
-  assert.deepEqual(await runVerdictRepost(deps, day), {
+  assert.deepEqual(await runDailyVerdictRepost(deps, day), {
     done: 'posted',
     slug: newest.slug,
   });
-  assert.equal((await runVerdictRepost(deps, day)).done, 'cap_reached', 'one a day');
+  assert.equal(
+    (await runDailyVerdictRepost(deps, day)).done,
+    'cap_reached',
+    'one a day',
+  );
   const next = new Date('2027-01-06T16:29:00Z');
-  assert.deepEqual(await runVerdictRepost(deps, next), {
+  assert.deepEqual(await runDailyVerdictRepost(deps, next), {
     done: 'posted',
     slug: older.slug,
   });
   assert.equal(
-    (await runVerdictRepost(deps, new Date('2027-01-07T16:29:00Z'))).done,
+    (await runDailyVerdictRepost(deps, new Date('2027-01-07T16:29:00Z'))).done,
     'nothing_new',
     'nothing reposted twice, no stranger, no corrected verdict, nothing past the week',
   );
@@ -922,8 +926,8 @@ test('X refusing a verdict repost frees the day and never retries that reply', a
       throw new XApiError(403, 'forbidden', null);
     },
   });
-  assert.equal((await runVerdictRepost(deps, NOW)).done, 'failed');
-  assert.equal((await runVerdictRepost(deps, NOW)).done, 'nothing_new');
+  assert.equal((await runDailyVerdictRepost(deps, NOW)).done, 'failed');
+  assert.equal((await runDailyVerdictRepost(deps, NOW)).done, 'nothing_new');
 });
 
 test('an author who sent STOP is never reposted', async () => {
@@ -931,5 +935,5 @@ test('an author who sent STOP is never reposted', async () => {
   await t.sql`update claims set verdict_reply_at = ${NOW.toISOString()}, verdict_reply_tweet_id = 'r1' where id = ${claim.id}`;
   await t.sql`insert into opt_outs ${t.sql({ x_user_id: '200' })}`;
   const deps = contentDeps({ dryRun: false, showAuthorIds: ['200'] });
-  assert.equal((await runVerdictRepost(deps, NOW)).done, 'nothing_new');
+  assert.equal((await runDailyVerdictRepost(deps, NOW)).done, 'nothing_new');
 });

@@ -18,8 +18,11 @@
 
 Messages carry this JSON, UTF-8, unchanged from the row. `occurredAt` is null for a chain state whose time the
 chain does not keep (data-model derivation table). Within a `schemaVersion`, fields are only added, never renamed,
-retyped or removed; a reader ignores fields it does not know. A breaking change is a new version, and readers
-keep understanding every older one. A reader rejects an envelope that fails its Zod (Node) or
+retyped or removed; a reader ignores fields it does not know. A new type is also additive: a reader reads, ledgers and
+skips a type it does not use. A breaking change is a new version; a reader reads only the versions it was written
+for (today 1) and rejects any other, newer included, so a version-2 event is never counted by version-1 rules; the
+reader that understands it is rebuilt over the kept events. The shared cases every reader, Node and Python, must
+read or reject alike are `fixtures/events/envelopes.json`. A reader rejects an envelope that fails its Zod (Node) or
 pydantic-free dataclass check (Python), never by guessing: it logs `events.envelope_rejected` with the event id,
 records the event in its ledger with outcome `rejected` (so the claim's later events are not held behind a gap),
 and counts it on `vaticeno_events_rejected_total{reader}`. The event stays in Postgres; a fixed reader version can be
