@@ -156,13 +156,14 @@ describe('GET /verdicts.csv', () => {
       const closed = new Promise((resolve) => res.once('close', resolve));
       await sleep(200);
       assert.equal(await openTransactions(), 1);
-      res.resume(); // reads what was sent before the cut
-      await closed;
-      assert.equal(res.complete, false, 'the file ends short');
+      // Still paused at the limit, so a fast machine cannot finish the file first.
       assert.ok(
         await until(async () => (await openTransactions()) === 0),
         'transaction ended',
       );
+      res.resume(); // reads what was sent before the cut
+      await closed;
+      assert.equal(res.complete, false, 'the file ends short');
       await waitForExports(server.verdictExport);
     } finally {
       await server.close();
