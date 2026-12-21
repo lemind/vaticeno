@@ -299,7 +299,7 @@ scan, and five review rounds, the last an independent read of the settlement wor
 src/
   web/server.ts  the service entry point: pages + scheduler
   jobs/       scheduler (mentions, lock, expire, resolve, verdicts, reconcile, recheck) and the job lock
-  content/    the own feed: event reposts, event posts and posters, the queue, Monday list, Friday record, verdict reposts
+  content/    the own feed: event reposts, event posts and posters, the queue, the Friday record, verdict reposts
   bot/        X intake: mentions → route → one reply; X post reader
   lifecycle/  record, fix, lock, expire a claim
   contract/   contract schema, checks, statement template, slugs (pure)
