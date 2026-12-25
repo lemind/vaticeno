@@ -17,6 +17,7 @@ import {
   type HtmlReader,
 } from './race-card.js';
 import {
+  boardMatches,
   priced,
   racePostText,
   restLine,
@@ -32,6 +33,8 @@ import { overSpendCap, recordFeedPost } from './spend.js';
 export type RaceDeps = EventDeps & {
   // The poster from a finished prompt: null, or a throw, means the post goes out as text.
   drawPoster?: (prompt: string) => Promise<Buffer | null>;
+  // The board's rows as drawn on a poster, read back before it is posted (FR-025a); a throw means unchecked.
+  readPoster?: (png: Buffer) => Promise<string[]>;
   readHtml?: HtmlReader; // the race cards; tests pass their own
 };
 export type RaceRunResult = {
@@ -93,11 +96,19 @@ export async function runRacePost(
     ...field.slice(0, TOP).map((r) => `${r.horse} ${r.odds}`),
     ...(rest ? [rest] : []),
   ];
-  return publish(deps, now, race, field, racePosterPrompt(race, board, random), {
-    topic: RACE_TOPIC,
-    name: race.name,
-    date: race.date,
-  });
+  return publish(
+    deps,
+    now,
+    race,
+    field,
+    racePosterPrompt(race, board, random),
+    board,
+    {
+      topic: RACE_TOPIC,
+      name: race.name,
+      date: race.date,
+    },
+  );
 }
 
 function noRace(message: string, fields: Record<string, unknown>): RaceRunResult {
@@ -147,6 +158,7 @@ async function publish(
   race: FoundRace,
   field: readonly PricedRunner[],
   prompt: string,
+  board: readonly string[],
   payload: { topic: string; name: string; date: string },
 ): Promise<RaceRunResult> {
   if (deps.dryRun) {
@@ -162,7 +174,7 @@ async function publish(
     1,
   );
   if (!slot) return { done: 'already_posted' };
-  const image = await poster(deps, prompt);
+  const image = await checkedPoster(deps, prompt, board);
   // With no poster the odds go in the text; if that does not fit, the short text goes out alone.
   const text =
     (!image && racePostText(race, field)) || racePostText(race, field, false)!;
@@ -184,15 +196,34 @@ async function publish(
   return { done: 'posted' };
 }
 
-async function poster(deps: RaceDeps, prompt: string): Promise<Buffer | null> {
-  if (!deps.drawPoster) return null;
+const POSTER_DRAWS = 2; // one redraw when the board comes out wrong (FR-025a)
+
+// A poster whose board reads back as ours, row for row; null (the post goes out as text) when two draws come out
+// wrong, or it cannot be drawn or read. Never a board that differs from the prices we found.
+export async function checkedPoster(
+  deps: Pick<RaceDeps, 'drawPoster' | 'readPoster'>,
+  prompt: string,
+  board: readonly string[],
+): Promise<Buffer | null> {
+  if (!deps.drawPoster || !deps.readPoster) return null;
   try {
-    return await deps.drawPoster(prompt);
+    for (let draw = 1; draw <= POSTER_DRAWS; draw++) {
+      const image = await deps.drawPoster(prompt);
+      if (!image) return null;
+      const drawn = await deps.readPoster(image);
+      if (boardMatches(drawn, board)) return image;
+      log('info', 'poster board came out wrong', {
+        event: 'feed.poster_mismatch',
+        draw,
+        drawn,
+        board,
+      });
+    }
   } catch (error) {
     log('info', 'no poster; posting the text alone', {
       event: 'feed.poster_failed',
       error: String(error),
     });
-    return null;
   }
+  return null;
 }

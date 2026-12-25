@@ -307,6 +307,10 @@ best — and changes next week's mix from it.
   our own. The post's text names the race, day and course; the odds are told once, on the poster, and in the
   text only when no poster came back. Friday, with Saturday as the retry; once a weekend, after the owner's queued post, in a second slot when
   that one is taken.
+- **FR-025a**: The poster's odds board is read back before posting (owner, 2026-12-25: the Erica Handicap poster drew
+  one horse twice and garbled the rest's range). It must match our board row for row, case, spaces and the kind of
+  dash aside; a wrong poster is drawn once more, and a second wrong one, or one that cannot be read, sends the post
+  as text with the odds in it. Every read is costed with the feed's model spend.
 
 - **FR-018**: A weekly review from three sources: X's own dashboard (read by the owner; no paid API read), the
   site report (US1), and the database (claims recorded; distinct authors who tagged the bot, owner excluded).

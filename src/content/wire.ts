@@ -14,7 +14,7 @@ import {
 } from '../x/client.js';
 import { oauth1Header, type OAuth1Keys } from '../x/oauth1.js';
 import { recordCost } from '../db/costs.js';
-import { generateImage } from '../llm/image.js';
+import { generateImage, readPosterBoard } from '../llm/image.js';
 import type { CallCost } from '../llm/client.js';
 import { X_MEDIA_UPLOAD_USD } from '../x/prices.js';
 import { posterPrompt } from './event-image.js';
@@ -154,8 +154,20 @@ function posterMakers(deps: QuoteDeps, apiKey: string, hasOAuth1: boolean) {
       throw error;
     }
   };
+  // The race poster's board read back by the answer model (FR-025a); its cost recorded either way.
+  const readPoster = async (png: Buffer): Promise<string[]> => {
+    try {
+      const { rows, costs } = await readPosterBoard(apiKey, deps.answerModel, png);
+      await saveCosts(deps, costs);
+      return rows;
+    } catch (error) {
+      await saveCosts(deps, (error as { costs?: CallCost[] }).costs ?? []);
+      throw error;
+    }
+  };
   return {
     drawPoster,
+    readPoster,
     makePoster: (topicId: string, event: FoundEvent) =>
       drawPoster(posterPrompt(topicId, event)),
   };

@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { racePosterPrompt } from './event-image.js';
-import { oddsRatio, oddsText, priced, racePostText, restLine } from './race-post.js';
-import { weekendDays } from './race-run.js';
+import {
+  boardMatches,
+  oddsRatio,
+  oddsText,
+  priced,
+  racePostText,
+  restLine,
+} from './race-post.js';
+import { checkedPoster, weekendDays } from './race-run.js';
 import { findRace, parseCard, runnersOnCard } from './race-card.js';
 
 const RACE = {
@@ -136,4 +143,67 @@ test('a race answer keeps card horses once each and reads nothing else', () => {
   );
   assert.deepEqual(runnersOnCard('no prices yet', horses), []);
   assert.deepEqual(runnersOnCard('{"runners": [', horses), []);
+});
+
+// Live 2026-12-25: the Erica Handicap poster drew "Ensued 41:5" twice and "Rest 16:1--38-38:1".
+const board = ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Rest 16:1–38:1'];
+
+test('a poster board reads as ours with case, spaces and dashes aside; a repeat or a garble does not', () => {
+  assert.ok(
+    boardMatches(
+      ['seraph gabriel 3 : 5', 'Bravefield 28:5', 'Rest 16:1 - 38:1'],
+      board,
+    ),
+  );
+  assert.ok(
+    !boardMatches(
+      ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Bravefield 28:5', 'Rest 16:1–38:1'],
+      board,
+    ),
+  );
+  assert.ok(
+    !boardMatches(
+      ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Rest 16:1--38-38:1'],
+      board,
+    ),
+  );
+  assert.ok(
+    !boardMatches(
+      ['Bravefield 28:5', 'Seraph Gabriel 3:5', 'Rest 16:1–38:1'],
+      board,
+    ),
+  );
+});
+
+test('a wrong poster is redrawn once; wrong twice, unreadable or not drawn, the post goes out as text', async () => {
+  const png = (n: number) => Buffer.from(`poster ${n}`);
+  const run = async (
+    reads: Array<string[] | Error>,
+    drawn: Array<Buffer | null> = [png(1), png(2)],
+  ) => {
+    let draws = 0;
+    let readsDone = 0;
+    const image = await checkedPoster(
+      {
+        drawPoster: async () => drawn[draws++] ?? null,
+        readPoster: async () => {
+          const read = reads[readsDone++]!;
+          if (read instanceof Error) throw read;
+          return read;
+        },
+      },
+      'prompt',
+      board,
+    );
+    return { image: image?.toString() ?? null, draws };
+  };
+  assert.deepEqual(await run([board]), { image: 'poster 1', draws: 1 });
+  assert.deepEqual(await run([['wrong'], board]), { image: 'poster 2', draws: 2 });
+  assert.deepEqual(await run([['wrong'], ['wrong']]), { image: null, draws: 2 });
+  assert.deepEqual(await run([new Error('down')]), { image: null, draws: 1 });
+  assert.deepEqual(await run([], [null]), { image: null, draws: 1 });
+  assert.equal(
+    await checkedPoster({ drawPoster: async () => png(1) }, 'prompt', board),
+    null,
+  );
 });

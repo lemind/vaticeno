@@ -110,3 +110,21 @@ export function racePostText(
     if (weightedLength(text) <= X_MAX_CHARS && !hasTagsOrLinks(text)) return text;
   return null;
 }
+
+// "Rest 16:1–38:1" and "rest 16:1 - 38:1" read the same: case, spaces and the kind of dash aside.
+const boardRow = (row: string) =>
+  row
+    .toLowerCase()
+    .replace(/[‐-―−]/g, '-')
+    .replace(/\s+/g, '');
+
+// The poster's board as read back is our board, row for row: nothing missing, repeated or misspelt (FR-025a).
+export function boardMatches(
+  drawn: readonly string[],
+  board: readonly string[],
+): boolean {
+  return (
+    drawn.length === board.length &&
+    drawn.every((row, i) => boardRow(row) === boardRow(board[i]!))
+  );
+}

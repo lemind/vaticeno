@@ -128,6 +128,9 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   `racePosterPrompt` in `src/content/event-image.ts`; the `race` feed job, Fri–Sat 14:13 UTC
   (`deploy/vaticeno-content-race.timer`). Stand-by horses are not runners; the short text is checked first, so a long field never stops the post (review). Tests: `src/content/race-post.test.ts`.
 
+- [x] T517m The race poster's board is read back and matched to ours before posting; one redraw, then the text post
+  (FR-025a, live 2026-12-25): `readPosterBoard` in `src/llm/image.ts`, `src/llm/instructions/poster-read.v1.md`,
+  `boardMatches` in `src/content/race-post.ts`, `checkedPoster` in `src/content/race-run.ts`. Tests: `src/content/race-post.test.ts`.
 ---
 
 ## Phase 6: Measure and keep it running (US6)
