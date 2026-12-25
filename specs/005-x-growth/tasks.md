@@ -123,14 +123,11 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   logo or real face (`src/content/event-image.ts`, FR-024).
 - [x] T517b [US3a] Tests: two agreeing pages post; one page, or disagreeing dates, do not; three failed topics post
   nothing; a repeat event is skipped; the text never carries a link, a handle or a hashtag.
-- [x] T517l The weekend's Hong Kong race (FR-025, owner 2026-11-13): `src/content/race-card.ts` (the Jockey Club's cards, read by the code),
+- [x] T517l The weekend's Hong Kong race (FR-025, owner 2026-11-13): `src/content/race-card.ts`, now `src/feeds/hkjc.ts` (the Jockey Club's cards, read by the code),
   `src/llm/instructions/race.v2.md` (prices only), `src/content/race-post.ts` (prices, the top five, the rest's range, the template), `src/content/race-run.ts`,
   `racePosterPrompt` in `src/content/event-image.ts`; the `race` feed job, Fri–Sat 14:13 UTC
   (`deploy/vaticeno-content-race.timer`). Stand-by horses are not runners; the short text is checked first, so a long field never stops the post (review). Tests: `src/content/race-post.test.ts`.
 
-- [x] T517m The race poster's board is read back and matched to ours before posting; one redraw, then the text post
-  (FR-025a, live 2026-12-25): `readPosterBoard` in `src/llm/image.ts`, `src/llm/instructions/poster-read.v1.md`,
-  `boardMatches` in `src/content/race-post.ts`, `checkedPoster` in `src/content/race-run.ts`. Tests: `src/content/race-post.test.ts`.
 ---
 
 ## Phase 6: Measure and keep it running (US6)
@@ -158,6 +155,10 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   (sports 3, crypto 2, money 1, politics, tech, space, awards 0.5), one `pickWeighted` for the event job and
   `content:topic`.
 
+- [x] T517m The race poster's text is read back and matched to ours before posting; one redraw, then the text post
+  (FR-025a, live 2026-12-25): `readPosterText` in `src/llm/image.ts`, `src/llm/instructions/poster-read.v2.md`,
+  `posterMatches` in `src/content/race-post.ts`, `checkedPoster` in `src/content/race-run.ts`; a failed upload sends
+  the odds in the text. Tests: `src/content/race-post.test.ts`.
 ---
 
 ## Dependencies

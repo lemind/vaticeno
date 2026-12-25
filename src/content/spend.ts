@@ -12,21 +12,44 @@ export type SpendDeps = { db: Db; dailyUsdCap: number };
 export async function overSpendCap(deps: SpendDeps, now: Date): Promise<boolean> {
   const spent = await feedSpentTodayUsd(deps.db, now);
   if (spent < deps.dailyUsdCap) return false;
-  log('warn', 'feed stopped for the day: spend cap', { event: 'feed.spend_cap', spent_usd: spent, cap_usd: deps.dailyUsdCap });
+  log('warn', 'feed stopped for the day: spend cap', {
+    event: 'feed.spend_cap',
+    spent_usd: spent,
+    cap_usd: deps.dailyUsdCap,
+  });
   return true;
 }
 
-export async function recordFeedPost(deps: SpendDeps, usdCost: number, units = 1): Promise<void> {
+export async function recordFeedPost(
+  deps: SpendDeps,
+  usdCost: number,
+  units = 1,
+): Promise<void> {
   await record(deps, 'feed_post', usdCost, units);
 }
 
-export async function recordFeedRead(deps: SpendDeps, usdCost: number, units: number): Promise<void> {
+export async function recordFeedRead(
+  deps: SpendDeps,
+  usdCost: number,
+  units: number,
+): Promise<void> {
   await record(deps, 'feed_read', usdCost, units);
 }
 
-async function record(deps: SpendDeps, operation: 'feed_read' | 'feed_post', usdCost: number, units: number): Promise<void> {
+async function record(
+  deps: SpendDeps,
+  operation: 'feed_read' | 'feed_post',
+  usdCost: number,
+  units: number,
+): Promise<void> {
   try {
-    await recordCost(deps.db, { claimId: null, provider: 'x', operation, units, usdCost });
+    await recordCost(deps.db, {
+      claimId: null,
+      provider: 'x',
+      operation,
+      units,
+      usdCost,
+    });
   } catch (error) {
     captureError(error, { event: 'feed.cost_failed', operation }); // never fails the run
   }

@@ -2,15 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { racePosterPrompt } from './event-image.js';
 import {
-  boardMatches,
   oddsRatio,
+  posterMatches,
   oddsText,
   priced,
   racePostText,
   restLine,
 } from './race-post.js';
 import { checkedPoster, weekendDays } from './race-run.js';
-import { findRace, parseCard, runnersOnCard } from './race-card.js';
+import {
+  cachedReader,
+  findRace,
+  namesRace,
+  parseCard,
+  runnersOnCard,
+} from '../feeds/hkjc.js';
 
 const RACE = {
   name: 'Hong Kong Gold Cup',
@@ -106,6 +112,7 @@ test('a race card gives the race, its prize and its horses; another day gives no
     date: '2026-11-14',
     course: 'Sha Tin',
     raceNo: 7,
+    start: '2026-11-14T08:00:00.000Z', // 16:00 in Hong Kong
     prize: 2_840_000,
     horses: ['Beauty Waves', 'On The Way'],
   });
@@ -113,30 +120,48 @@ test('a race card gives the race, its prize and its horses; another day gives no
   assert.equal(parseCard(html, '2026-11-14', 'HV'), null);
 });
 
-test('an odds answer finds its race on the card by name; another name finds none', async () => {
+test('an odds answer names a race by its words, a sponsor in front allowed; a word inside another name never', () => {
+  assert.ok(namesRace('Erica Handicap', 'Erica Handicap'));
+  assert.ok(namesRace('the Erica (Class 2)', 'Erica Handicap'));
+  assert.ok(namesRace('Hong Kong Cup', 'The Longines Hong Kong Cup'));
+  assert.ok(namesRace('Chairman’s Sprint Prize', "Chairman'S Sprint Prize"));
+  assert.ok(!namesRace('Justin Rose to win the Masters', 'Rose Handicap'));
+  assert.ok(!namesRace('Atlanta United MLS Cup', 'Lantau Handicap'));
+  assert.ok(!namesRace('Melbourne Cup', 'Melbourne Handicap'));
+  assert.ok(!namesRace('Cup', 'The Longines Hong Kong Cup'));
+  assert.ok(!namesRace('Sha Tin Race 3: the Erica Handicap', 'Sha Tin Handicap'));
+});
+
+test('a race is found on the card by name, the first meeting with it ends the reading, and pages are kept', async () => {
   const html =
     '<td>Race 3 - ERICA HANDICAP</td> <td>Saturday, December 26, 2026, Sha Tin, 13:30</td>' +
     '<td>Prize Money: $3,120,000</td><a href="Horse.aspx?horseid=HK_1">SERAPH GABRIEL</a>' +
-    '<a href="Horse.aspx?horseid=HK_2">ENSUED</a>';
-  const read = async (url: string) => {
+    '<a href="Horse.aspx?horseid=HK_2">D&#39;ARTAGNAN</a>';
+  const reads: string[] = [];
+  const read = cachedReader(async (url: string) => {
+    reads.push(url);
     if (url.includes('2026/12/26') && url.includes('Racecourse=ST')) return html;
     throw new Error('HTTP 404');
-  };
-  const days = ['2026-12-25', '2026-12-26'];
-  assert.equal((await findRace(read, days, 'Erica Handicap'))?.raceNo, 3);
-  assert.equal(
-    (await findRace(read, days, 'Sha Tin Race 3: the Erica Handicap'))?.raceNo,
-    3,
-  );
+  });
+  const days = ['2026-12-26', '2026-12-27'];
+  const race = await findRace(read, days, 'Erica Handicap');
+  assert.equal(race?.raceNo, 3);
+  assert.deepEqual(race?.horses, ['Seraph Gabriel', "D'Artagnan"]);
+  assert.equal(race?.start, '2026-12-26T05:30:00.000Z');
+  assert.equal(reads.length, 1, 'found at the first meeting: no other card read');
   assert.equal(await findRace(read, days, 'Panasonic Cup'), null);
-  assert.equal(await findRace(read, days, 'Race'), null);
+  assert.equal(
+    reads.filter((u) => u.includes('2026/12/26&Racecourse=ST')).length,
+    1,
+    'kept',
+  );
 });
 
 test('a race answer keeps card horses once each and reads nothing else', () => {
   const horses = ['Seraph Gabriel', 'Ensued'];
   assert.deepEqual(
     runnersOnCard(
-      '{"runners": [{"horse": "seraph gabriel", "odds": "1.5"}, {"horse": "Seraph Gabriel", "odds": "2.0"}, {"horse": "Nobody", "odds": "5/1"}]}',
+      'Here: {"runners": [{"horse": "seraph gabriel", "odds": "1.5"}, {"horse": "Seraph Gabriel", "odds": "2.0"}, {"horse": "Nobody", "odds": "5/1"}]}',
       horses,
     ),
     [{ horse: 'Seraph Gabriel', odds: '1.5' }],
@@ -146,39 +171,39 @@ test('a race answer keeps card horses once each and reads nothing else', () => {
 });
 
 // Live 2026-12-25: the Erica Handicap poster drew "Ensued 41:5" twice and "Rest 16:1--38-38:1".
-const board = ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Rest 16:1–38:1'];
+const expected = {
+  title: ['Erica Handicap', 'SAT 26 DEC', 'SHA TIN'],
+  board: ['Seraph Gabriel 3:5', "D'Artagnan 28:5", 'Rest 16:1–38:1'],
+};
 
-test('a poster board reads as ours with case, spaces and dashes aside; a repeat or a garble does not', () => {
+test('a poster reads as ours with case, spaces, quotes, dashes and columns aside; a repeat or a garble does not', () => {
+  const read = (board: string[], title = expected.title) =>
+    posterMatches({ title, board }, expected);
+  assert.ok(read(['seraph gabriel 3 / 5', 'D’Artagnan 28:5', 'Rest 16:1 - 38:1']));
   assert.ok(
-    boardMatches(
-      ['seraph gabriel 3 : 5', 'Bravefield 28:5', 'Rest 16:1 - 38:1'],
-      board,
-    ),
+    read(['Rest 16:1–38:1', 'Seraph Gabriel 3:5', 'DArtagnan 28:5']),
+    'two columns',
   );
   assert.ok(
-    !boardMatches(
-      ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Bravefield 28:5', 'Rest 16:1–38:1'],
-      board,
-    ),
+    read(expected.board, ['ERICA', 'HANDICAP', 'SAT 26 DEC SHA TIN']),
+    'lines broken otherwise',
+  );
+  assert.ok(!read([...expected.board, "D'Artagnan 28:5"]), 'repeated');
+  assert.ok(
+    !read(['Seraph Gabriel 3:5', "D'Artagnan 28:5", 'Rest 16:1--38-38:1']),
+    'garbled',
   );
   assert.ok(
-    !boardMatches(
-      ['Seraph Gabriel 3:5', 'Bravefield 28:5', 'Rest 16:1--38-38:1'],
-      board,
-    ),
-  );
-  assert.ok(
-    !boardMatches(
-      ['Bravefield 28:5', 'Seraph Gabriel 3:5', 'Rest 16:1–38:1'],
-      board,
-    ),
+    !read(expected.board, ['Erica Handicp', 'SAT 26 DEC', 'SHA TIN']),
+    'title misspelt',
   );
 });
 
 test('a wrong poster is redrawn once; wrong twice, unreadable or not drawn, the post goes out as text', async () => {
   const png = (n: number) => Buffer.from(`poster ${n}`);
+  const wrong = { title: expected.title, board: ['wrong'] };
   const run = async (
-    reads: Array<string[] | Error>,
+    reads: Array<typeof expected | Error>,
     drawn: Array<Buffer | null> = [png(1), png(2)],
   ) => {
     let draws = 0;
@@ -193,17 +218,17 @@ test('a wrong poster is redrawn once; wrong twice, unreadable or not drawn, the 
         },
       },
       'prompt',
-      board,
+      expected,
     );
     return { image: image?.toString() ?? null, draws };
   };
-  assert.deepEqual(await run([board]), { image: 'poster 1', draws: 1 });
-  assert.deepEqual(await run([['wrong'], board]), { image: 'poster 2', draws: 2 });
-  assert.deepEqual(await run([['wrong'], ['wrong']]), { image: null, draws: 2 });
+  assert.deepEqual(await run([expected]), { image: 'poster 1', draws: 1 });
+  assert.deepEqual(await run([wrong, expected]), { image: 'poster 2', draws: 2 });
+  assert.deepEqual(await run([wrong, wrong]), { image: null, draws: 2 });
   assert.deepEqual(await run([new Error('down')]), { image: null, draws: 1 });
   assert.deepEqual(await run([], [null]), { image: null, draws: 1 });
   assert.equal(
-    await checkedPoster({ drawPoster: async () => png(1) }, 'prompt', board),
+    await checkedPoster({ drawPoster: async () => png(1) }, 'prompt', expected),
     null,
   );
 });

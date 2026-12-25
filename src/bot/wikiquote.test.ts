@@ -5,7 +5,7 @@ import { quotesOn } from './wikiquote.js';
 test('Wikiquote: only sourced quotes before Misattributed, markup stripped', () => {
   const wikitext = [
     '== Quotes ==',
-    "* The gambling known as [[business]] looks with austere disfavor upon the business known as gambling.<ref>x</ref>",
+    '* The gambling known as [[business]] looks with austere disfavor upon the business known as gambling.<ref>x</ref>',
     "** [[Ambrose Bierce]], in ''Cosmopolitan'' (1905), Vol. 38, p. 444.",
     '* A quote without any source line underneath it at all.',
     '* Too short.',
@@ -14,12 +14,14 @@ test('Wikiquote: only sourced quotes before Misattributed, markup stripped', () 
     '* Never put money down unless you are sure in advance you will win.',
     '** Bugsy Siegel',
   ].join('\n');
-  assert.deepEqual(quotesOn(wikitext), [{
-    text: 'The gambling known as business looks with austere disfavor upon the business known as gambling.',
-    // The name alone: the rest of a Wikiquote source line is a publisher's citation, and cutting it to
-    // length left fragments in a real post (owner report 2026-10-05).
-    by: 'Ambrose Bierce',
-  }]);
+  assert.deepEqual(quotesOn(wikitext), [
+    {
+      text: 'The gambling known as business looks with austere disfavor upon the business known as gambling.',
+      // The name alone: the rest of a Wikiquote source line is a publisher's citation, and cutting it to
+      // length left fragments in a real post (owner report 2026-10-05).
+      by: 'Ambrose Bierce',
+    },
+  ]);
 });
 
 test('Wikiquote: w: links and {{w}} templates keep the name; translations, line-spanning refs and <br> handled', () => {
@@ -36,11 +38,16 @@ test('Wikiquote: w: links and {{w}} templates keep the name; translations, line-
     "** Original: ''Audentes fortuna iuvat''",
   ].join('\n');
   assert.deepEqual(quotesOn(wikitext), [
-    { text: 'Fortune favours the bold, and so do the odds when you count the cards.', by: 'Ambrose Bierce' },
-    { text: 'Luck is what happens when preparation meets opportunity, said the old coach.', by: 'Seneca' },
+    {
+      text: 'Fortune favours the bold, and so do the odds when you count the cards.',
+      by: 'Ambrose Bierce',
+    },
+    {
+      text: 'Luck is what happens when preparation meets opportunity, said the old coach.',
+      by: 'Seneca',
+    },
   ]);
 });
-
 
 test('Wikiquote: lyrics and dialogue are skipped, and a long citation never leaves a fragment', () => {
   const wikitext = [
@@ -53,7 +60,11 @@ test('Wikiquote: lyrics and dialogue are skipped, and a long citation never leav
   const quotes = quotesOn(wikitext);
   assert.equal(quotes.length, 1, 'the song lyric is skipped');
   assert.equal(quotes[0]!.by.length <= 48, true);
-  assert.equal(/[a-z]$/.test(quotes[0]!.by) || /\w$/.test(quotes[0]!.by), true, 'no fragment ending');
+  assert.equal(
+    /[a-z]$/.test(quotes[0]!.by) || /\w$/.test(quotes[0]!.by),
+    true,
+    'no fragment ending',
+  );
   assert.equal(quotes[0]!.by, 'Some Long Named Author Of A Very Long Scholarly');
 });
 
@@ -68,8 +79,19 @@ test('Wikiquote: a template that opens on the source line is never posted as mar
     '** Some Economist, in a lecture (1970)',
   ].join('\n');
   const quotes = quotesOn(wikitext);
-  assert.deepEqual(quotes.map((q) => q.by), ['Warren Buffett', 'Some Economist']);
+  assert.deepEqual(
+    quotes.map((q) => q.by),
+    ['Warren Buffett', 'Some Economist'],
+  );
   // Single [brackets] are fine in a quotation; wikitext is not.
-  for (const quote of quotes) assert.equal(/\{\{|\}\}|\[\[|\]\]|\||<ref/.test(`${quote.text} ${quote.by}`), false);
-  assert.match(quotes[0]!.text, /^\[bitcoin is\]/, 'an editorial insertion survives');
+  for (const quote of quotes)
+    assert.equal(
+      /\{\{|\}\}|\[\[|\]\]|\||<ref/.test(`${quote.text} ${quote.by}`),
+      false,
+    );
+  assert.match(
+    quotes[0]!.text,
+    /^\[bitcoin is\]/,
+    'an editorial insertion survives',
+  );
 });

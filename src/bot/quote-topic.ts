@@ -17,14 +17,121 @@ export type TopicStep = 'words' | 'model' | 'parent' | 'thread' | 'random';
 
 // Whole words only: "sats" must not fire on "satsang", and "bet" must not fire on "better".
 const WORDS: ReadonlyArray<[QuoteTopic, readonly string[]]> = [
-  ['Bitcoin', ['bitcoin', 'btc', 'sats', 'satoshi', 'crypto', 'ethereum', 'eth', 'altcoin', 'halving']],
-  ['Betting', ['bet', 'bets', 'betting', 'odds', 'wager', 'wagers', 'bookie', 'bookmaker', 'parlay', 'punt']],
-  ['Gambling', ['gambling', 'gamble', 'gambler', 'casino', 'poker', 'roulette', 'blackjack', 'lottery', 'jackpot']],
-  ['Forecasting', ['forecast', 'forecasts', 'forecasting', 'forecaster', 'model', 'models', 'poll', 'polls', 'polling', 'projection', 'projections']],
-  ['Speculation', ['speculation', 'speculate', 'speculative', 'bubble', 'mania', 'trade', 'trading', 'trader', 'investor', 'investors']],
-  ['Prediction', ['prediction', 'predictions', 'predict', 'predicts', 'predicted', 'prophecy', 'prophet', 'foresee', 'oracle']],
-  ['Risk', ['risk', 'risks', 'risky', 'hedge', 'exposure', 'downside', 'volatility', 'dangerous']],
-  ['Chance', ['chance', 'chances', 'probability', 'probable', 'probabilities', 'variance', 'coinflip', 'statistics', 'statistical']],
+  [
+    'Bitcoin',
+    [
+      'bitcoin',
+      'btc',
+      'sats',
+      'satoshi',
+      'crypto',
+      'ethereum',
+      'eth',
+      'altcoin',
+      'halving',
+    ],
+  ],
+  [
+    'Betting',
+    [
+      'bet',
+      'bets',
+      'betting',
+      'odds',
+      'wager',
+      'wagers',
+      'bookie',
+      'bookmaker',
+      'parlay',
+      'punt',
+    ],
+  ],
+  [
+    'Gambling',
+    [
+      'gambling',
+      'gamble',
+      'gambler',
+      'casino',
+      'poker',
+      'roulette',
+      'blackjack',
+      'lottery',
+      'jackpot',
+    ],
+  ],
+  [
+    'Forecasting',
+    [
+      'forecast',
+      'forecasts',
+      'forecasting',
+      'forecaster',
+      'model',
+      'models',
+      'poll',
+      'polls',
+      'polling',
+      'projection',
+      'projections',
+    ],
+  ],
+  [
+    'Speculation',
+    [
+      'speculation',
+      'speculate',
+      'speculative',
+      'bubble',
+      'mania',
+      'trade',
+      'trading',
+      'trader',
+      'investor',
+      'investors',
+    ],
+  ],
+  [
+    'Prediction',
+    [
+      'prediction',
+      'predictions',
+      'predict',
+      'predicts',
+      'predicted',
+      'prophecy',
+      'prophet',
+      'foresee',
+      'oracle',
+    ],
+  ],
+  [
+    'Risk',
+    [
+      'risk',
+      'risks',
+      'risky',
+      'hedge',
+      'exposure',
+      'downside',
+      'volatility',
+      'dangerous',
+    ],
+  ],
+  [
+    'Chance',
+    [
+      'chance',
+      'chances',
+      'probability',
+      'probable',
+      'probabilities',
+      'variance',
+      'coinflip',
+      'statistics',
+      'statistical',
+    ],
+  ],
   ['Luck', ['luck', 'lucky', 'unlucky', 'fortune', 'fortunate']],
 ];
 
@@ -41,7 +148,11 @@ export function topicFromWords(text: string): QuoteTopic | null {
 const TopicAnswer = z.object({ topic: z.enum(QUOTE_TOPICS).nullable() });
 
 // One flash-lite call. Any failure is a null, never an exception: the quote still goes out.
-export async function topicFromModel(deps: ExtrasDeps, text: string, context: readonly string[] = []): Promise<QuoteTopic | null> {
+export async function topicFromModel(
+  deps: ExtrasDeps,
+  text: string,
+  context: readonly string[] = [],
+): Promise<QuoteTopic | null> {
   const costs: CallCost[] = [];
   try {
     const { data, costs: callCosts } = await deps.llm.generateJson({
@@ -61,7 +172,10 @@ export async function topicFromModel(deps: ExtrasDeps, text: string, context: re
   } finally {
     if (costs.length > 0) {
       try {
-        await recordCosts(deps.db, costs.map((cost) => ({ ...cost, claimId: null })));
+        await recordCosts(
+          deps.db,
+          costs.map((cost) => ({ ...cost, claimId: null })),
+        );
       } catch (error) {
         captureError(error, { event: 'quote.topic_costs_failed' });
       }
@@ -98,6 +212,14 @@ export async function resolveQuoteTopic(
   return { topic: null, step: 'random' };
 }
 
-export function logTopic(tweetId: string, decided: { topic: QuoteTopic | null; step: TopicStep }): void {
-  log('info', 'quote topic chosen', { event: 'quote.topic', tweet_id: tweetId, topic: decided.topic, step: decided.step });
+export function logTopic(
+  tweetId: string,
+  decided: { topic: QuoteTopic | null; step: TopicStep },
+): void {
+  log('info', 'quote topic chosen', {
+    event: 'quote.topic',
+    tweet_id: tweetId,
+    topic: decided.topic,
+    step: decided.step,
+  });
 }

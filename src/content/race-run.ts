@@ -3,21 +3,21 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { feedPosts } from '../db/schema.js';
 import { type CallCost, LlmSchemaError } from '../llm/client.js';
-import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
 import { captureError, errorText } from '../observe.js';
 import { X_POST_CREATE_USD } from '../x/prices.js';
-import { racePosterPrompt } from './event-image.js';
+import { posterDate, racePosterPrompt } from './event-image.js';
 import type { EventDeps } from './event-run.js';
 import {
   biggestRace,
+  askRacePrices,
   readHtml,
-  runnersOnCard,
   type CardRace,
   type HtmlReader,
-} from './race-card.js';
+} from '../feeds/hkjc.js';
 import {
-  boardMatches,
+  posterMatches,
+  type PosterText,
   priced,
   racePostText,
   restLine,
@@ -33,8 +33,8 @@ import { overSpendCap, recordFeedPost } from './spend.js';
 export type RaceDeps = EventDeps & {
   // The poster from a finished prompt: null, or a throw, means the post goes out as text.
   drawPoster?: (prompt: string) => Promise<Buffer | null>;
-  // The board's rows as drawn on a poster, read back before it is posted (FR-025a); a throw means unchecked.
-  readPoster?: (png: Buffer) => Promise<string[]>;
+  // The poster's text as drawn, read back before it is posted (FR-025a); a throw means unchecked.
+  readPoster?: (png: Buffer) => Promise<PosterText>;
   readHtml?: HtmlReader; // the race cards; tests pass their own
 };
 export type RaceRunResult = {
@@ -102,7 +102,7 @@ export async function runRacePost(
     race,
     field,
     racePosterPrompt(race, board, random),
-    board,
+    { title: [race.name, posterDate(race.date), race.course.toUpperCase()], board },
     {
       topic: RACE_TOPIC,
       name: race.name,
@@ -120,18 +120,11 @@ function noRace(message: string, fields: Record<string, unknown>): RaceRunResult
 async function priceRace(deps: RaceDeps, card: CardRace): Promise<Runner[]> {
   const costs: CallCost[] = [];
   try {
-    const answer = await deps.llm.groundedAnswer({
-      model: deps.answerModel,
-      instructionVersion: 'race.v2',
-      system: loadInstruction('race.v2'),
-      input: JSON.stringify({
-        race: card.name,
-        date: card.date,
-        course: card.course,
-        race_no: card.raceNo,
-        horses: card.horses,
-      }),
-    });
+    const { answer, runners } = await askRacePrices(
+      deps.llm,
+      deps.answerModel,
+      card,
+    );
     costs.push(...answer.costs);
     // No search behind it: prices from the model's memory are never posted (spec 006 T620).
     if (!answer.searched) {
@@ -141,7 +134,7 @@ async function priceRace(deps: RaceDeps, card: CardRace): Promise<Runner[]> {
       });
       return [];
     }
-    return runnersOnCard(answer.text, card.horses);
+    return runners;
   } catch (error) {
     if (error instanceof LlmSchemaError) return [];
     throw error; // an outage fails the run; nothing is posted
@@ -158,7 +151,7 @@ async function publish(
   race: FoundRace,
   field: readonly PricedRunner[],
   prompt: string,
-  board: readonly string[],
+  expected: PosterText,
   payload: { topic: string; name: string; date: string },
 ): Promise<RaceRunResult> {
   if (deps.dryRun) {
@@ -174,13 +167,25 @@ async function publish(
     1,
   );
   if (!slot) return { done: 'already_posted' };
-  const image = await checkedPoster(deps, prompt, board);
+  const image = await checkedPoster(deps, prompt, expected);
   // With no poster the odds go in the text; if that does not fit, the short text goes out alone.
-  const text =
-    (!image && racePostText(race, field)) || racePostText(race, field, false)!;
+  const withOdds = racePostText(race, field);
+  // No poster, and the odds don't fit the text: nothing goes out that says "odds on the poster" without one.
+  if (!image && !withOdds) {
+    const error = new Error('no poster, and the odds do not fit the text');
+    await recordPostFailure(deps.db, slot.id, error);
+    log('info', 'race not posted: no poster and the odds do not fit', {
+      event: 'feed.race_no_poster',
+      ...payload,
+    });
+    return { done: 'failed', error: error.message };
+  }
+  const text = (!image && withOdds) || racePostText(race, field, false)!;
   let postedId: string;
   try {
-    postedId = (await deps.postText(text, image ?? undefined)).id;
+    // An upload that fails sends the odds in the text, never "on the poster" with no poster.
+    const textAlone = withOdds ?? undefined;
+    postedId = (await deps.postText(text, image ?? undefined, textAlone)).id;
   } catch (error) {
     await recordPostFailure(deps.db, slot.id, error);
     captureError(error, { event: 'feed.race_failed', ...payload });
@@ -196,14 +201,16 @@ async function publish(
   return { done: 'posted' };
 }
 
-const POSTER_DRAWS = 2; // one redraw when the board comes out wrong (FR-025a)
+const POSTER_DRAWS = 2; // one redraw when the poster comes out wrong (FR-025a)
 
-// A poster whose board reads back as ours, row for row; null (the post goes out as text) when two draws come out
-// wrong, or it cannot be drawn or read. Never a board that differs from the prices we found.
+// HACK(gemini-image): OBSERVED 2026-12-25 — the Erica Handicap poster drew "Ensued 41:5" twice and "Rest 16:1--38-38:1".
+// See specs/005-x-growth/spec.md FR-025a. REVISIT: when posters read back right for a season, or the image model changes.
+// A poster whose text reads back as ours; null (the post goes out as text) when two draws come out wrong, or it
+// cannot be drawn or read. Never odds that differ from the prices we found.
 export async function checkedPoster(
   deps: Pick<RaceDeps, 'drawPoster' | 'readPoster'>,
   prompt: string,
-  board: readonly string[],
+  expected: PosterText,
 ): Promise<Buffer | null> {
   if (!deps.drawPoster || !deps.readPoster) return null;
   try {
@@ -211,12 +218,12 @@ export async function checkedPoster(
       const image = await deps.drawPoster(prompt);
       if (!image) return null;
       const drawn = await deps.readPoster(image);
-      if (boardMatches(drawn, board)) return image;
-      log('info', 'poster board came out wrong', {
+      if (posterMatches(drawn, expected)) return image;
+      log('info', 'poster came out wrong', {
         event: 'feed.poster_mismatch',
         draw,
         drawn,
-        board,
+        expected,
       });
     }
   } catch (error) {

@@ -70,7 +70,12 @@
   billed; `odds.v6` carries `today` and `again`; the Friday race post skips prices with no search behind them.
 - [x] T620b Live 2026-12-25, "No odds" again for "Erica Handicap" while the race post had the Jockey Club's prices:
   a race on the Jockey Club's card is priced from the card the race post's way, one source per horse
-  (`src/bot/odds.ts`, `src/content/race-card.ts`).
+  (`src/bot/odds.ts`, `src/feeds/hkjc.ts`).
+- [x] T620c Review of T620b (2026-12-26): a race is named by its words, never a word inside another name; past the
+  card's post time it is never priced; no card prices fall through to the named search; an outage after a searched
+  first answer leaves it standing; exact fractions as on the poster; the card reader moved to `src/feeds/hkjc.ts`
+  (bot no longer imports content), cached, stops at the first meeting with the race, live mode only; constitution
+  2.14.0 and decision 009 amended.
 
 ## Dependencies
 

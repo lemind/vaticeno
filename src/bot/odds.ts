@@ -4,13 +4,18 @@
 // An answer counts only after a search: a status or prices from the model's memory are never replied (T620).
 import { z } from 'zod';
 import {
+  askRacePrices,
   findRace,
-  runnersOnCard,
+  oddsRatio,
   type CardRace,
   type HtmlReader,
-} from '../content/race-card.js';
-import { oddsRatio } from '../content/race-post.js';
-import { type CallCost, LlmUnavailable, jsonInText } from '../llm/client.js';
+} from '../feeds/hkjc.js';
+import {
+  type CallCost,
+  LlmSchemaError,
+  LlmUnavailable,
+  jsonInText,
+} from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
 import { averaged, oddsText } from './odds-format.js';
@@ -92,6 +97,7 @@ type Asked = {
 export async function lookUpOdds(
   deps: OddsDeps,
   input: OddsInput,
+  now: Date = new Date(),
 ): Promise<OddsLookup> {
   const first = await askOnce(deps, input);
   // HACK(gemini): OBSERVED 2026-11-21/28 — upcoming fights (Yousaf v Mitchell, Dubois v Parker, Susurkaev v Pinas)
@@ -99,16 +105,34 @@ export async function lookUpOdds(
   // REVISIT: if no-price answers stay as frequent with the named search.
   if (first.usable && !(first.lookup.outcome === 'no_prices' && first.upcoming))
     return first.lookup;
-  // A Hong Kong race is priced from the Jockey Club's card, as the race post is (owner 2026-12-25).
-  const card = await raceOnCard(deps, first.event, input.today);
+  let spent = first.lookup.costs;
+  // HACK(gemini): OBSERVED 2026-12-25 — search found no bookmaker for the Erica Handicap; the Jockey Club card and
+  // race.v2 did. See specs/006-odds-command/spec.md US2. REVISIT: if the named search starts finding Hong Kong races.
+  const card = await raceOnCard(deps, first.event, now);
   if (card) {
+    const started = card.start !== null && now.getTime() >= Date.parse(card.start);
+    if (started) {
+      // The card's post time, never the model's memory, says it is off: no in-play odds (owner 2026-11-21).
+      const running = now.getTime() < Date.parse(card.start!) + RACE_RUNNING_MS;
+      return running
+        ? { outcome: 'live', text: null, costs: spent }
+        : { outcome: 'no_prices', text: null, costs: spent };
+    }
     try {
       const race = await priceCard(deps, card);
-      return { ...race, costs: [...first.lookup.costs, ...race.costs] };
+      spent = [...spent, ...race.costs];
+      if (race.outcome === 'odds') return { ...race, costs: spent };
     } catch (error) {
-      if (!(error instanceof LlmUnavailable)) throw error;
-      throw new OddsUnavailable(String(error), first.lookup.costs);
+      if (error instanceof LlmSchemaError)
+        spent = [
+          ...spent,
+          ...error.costs.map((c) => ({ ...c, operation: 'odds' as const })),
+        ];
+      else if (!(error instanceof LlmUnavailable)) throw error;
+      else if (first.usable) return { ...first.lookup, costs: spent };
+      else throw new OddsUnavailable(String(error), spent);
     }
+    // No prices on the card's search: the named bookmaker search still runs.
   }
   let second: Asked;
   try {
@@ -119,10 +143,10 @@ export async function lookUpOdds(
     });
   } catch (error) {
     if (!(error instanceof LlmUnavailable)) throw error;
-    if (first.usable) return first.lookup; // a real first answer stands, its cost kept
-    throw new OddsUnavailable(String(error), first.lookup.costs);
+    if (first.usable) return { ...first.lookup, costs: spent }; // a real first answer stands, its cost kept
+    throw new OddsUnavailable(String(error), spent);
   }
-  const costs = [...first.lookup.costs, ...second.lookup.costs];
+  const costs = [...spent, ...second.lookup.costs];
   // "No event" after an answer that named one is not a reading of the conversation (live 2026-12-25).
   if (second.usable && !(second.noEvent && first.event))
     return { ...second.lookup, costs };
@@ -135,50 +159,45 @@ export async function lookUpOdds(
 }
 
 const DAY_MS = 86_400_000;
+const HK_UTC_OFFSET_MS = 8 * 3_600_000;
+const RACE_RUNNING_MS = 15 * 60_000; // past the post time a race is "live" this long, then over
 
-// The race on the next three days' Hong Kong cards that the event names; a match between two sides never is one.
+// The race on the Hong Kong cards of today and the next two days (Hong Kong dates) that the event names; a match
+// between two sides never is one.
 async function raceOnCard(
   deps: OddsDeps,
   event: string | undefined,
-  today: string,
+  now: Date,
 ): Promise<CardRace | null> {
   if (!deps.readHtml || !event || /\bv(s|\.)?\b/i.test(event)) return null;
-  const start = Date.parse(`${today}T00:00:00Z`);
+  const hkNow = now.getTime() + HK_UTC_OFFSET_MS;
   const days = [0, 1, 2].map((n) =>
-    new Date(start + n * DAY_MS).toISOString().slice(0, 10),
+    new Date(hkNow + n * DAY_MS).toISOString().slice(0, 10),
   );
   return findRace(deps.readHtml, days, event);
 }
 
-// The card's horses priced the race post's way (race.v2): one source, the Jockey Club's pool or a bookmaker.
+// The card's horses priced the race post's way (race.v2): one source, the Jockey Club's pool, a bookmaker or a
+// published forecast, as the race post takes them.
 async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
-  const answer = await deps.llm.groundedAnswer({
-    model: deps.answerModel,
-    instructionVersion: 'race.v2',
-    system: loadInstruction('race.v2'),
-    input: JSON.stringify({
-      race: card.name,
-      date: card.date,
-      course: card.course,
-      race_no: card.raceNo,
-      horses: card.horses,
-    }),
-  });
+  const { answer, runners } = await askRacePrices(deps.llm, deps.answerModel, card);
   const costs = answer.costs.map((cost) => ({
     ...cost,
     operation: 'odds' as const,
   }));
-  const runners = answer.searched ? runnersOnCard(answer.text, card.horses) : [];
   log('info', 'odds looked up on the race card', {
     event: 'odds.race',
     race: card.name,
     date: card.date,
     runners,
+    sources: answer.sites ?? [],
     searched: answer.searched,
+    pages: answer.urls.length,
+    queries: answer.queries ?? [],
     tool_tokens: answer.toolTokens ?? 0,
     prompt_tokens: answer.promptTokens ?? 0,
   });
-  // No search behind it: never prices from memory, never "no odds" (T620).
+  // No search behind it: never prices from memory (T620); the named search follows.
   if (!answer.searched) return { outcome: 'unchecked', text: null, costs };
   const lines = runners
     .flatMap((r) => {
@@ -188,7 +207,7 @@ async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
         : [{ name: r.horse, decimal: 1 + ratio, low: 1 + ratio, high: 1 + ratio }];
     })
     .sort((a, b) => a.decimal - b.decimal);
-  const text = oddsText(card.name, lines);
+  const text = oddsText(card.name, lines, true);
   return text
     ? { outcome: 'odds', text, costs }
     : { outcome: 'no_prices', text: null, costs };

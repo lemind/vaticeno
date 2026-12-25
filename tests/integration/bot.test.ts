@@ -2481,25 +2481,69 @@ describe('odds', () => {
     assert.equal(inputs[1]!.race_no, 3);
     assert.equal(
       replies[0]!.text,
-      'Erica Handicap: Seraph Gabriel 1:2 (1.50) · Bravefield 13:2 (7.40) · Ensued 8:1 (9.50)',
+      'Erica Handicap: Seraph Gabriel 1:2 (1.50) · Bravefield 32:5 (7.40) · Ensued 17:2 (9.50)',
     );
     assert.equal(await oddsCosts(), 4, 'both calls recorded');
   });
 
-  test('a card race priced with no search behind it gets the honest reply, never memory prices', async () => {
-    let calls = 0;
+  test('a card race priced with no search behind it falls back to the named search, never memory prices', async () => {
+    const inputs: Record<string, unknown>[] = [];
     const { deps, replies } = await bot([[mention('192', '@vaticeno odds')]]);
     deps.readHtml = cardReader;
-    answering(deps, async () =>
-      ++calls === 1
-        ? { text: memory('upcoming') }
-        : {
-            searched: false,
-            text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
-          },
-    );
+    answering(deps, async (input) => {
+      inputs.push(input);
+      if (inputs.length === 1) return { text: memory('upcoming') };
+      if (inputs.length === 2)
+        return {
+          searched: false,
+          text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
+        };
+      return { text: memory('upcoming') };
+    });
     await pollMentions(deps, NOW);
-    assert.match(replies[0]!.text, /^Couldn't check the bookmakers/);
+    assert.equal(inputs.length, 3);
+    assert.equal(inputs[2]!.searchFor, 'Erica Handicap odds');
+    assert.match(replies[0]!.text, /^No odds/);
+    assert.equal(await oddsCosts(), 6, 'all three calls recorded');
+  });
+
+  test('a race past its post time on the card is never priced: live for a while, then over', async () => {
+    const at = (time: string) => async (url: string) => {
+      if (!url.includes('2026/09/30') || !url.includes('Racecourse=HV'))
+        throw new Error('HTTP 404');
+      return ericaCard.replace(
+        'Thursday, October 1, 2026, Sha Tin, 13:30',
+        `Wednesday, September 30, 2026, Happy Valley, ${time}`,
+      );
+    };
+    for (const [id, time, reply] of [
+      ['194', '19:55', /^It's live now/], // 11:55 UTC, five minutes before NOW
+      ['195', '13:30', /^No odds/], // 05:30 UTC, long over
+    ] as const) {
+      let calls = 0;
+      const { deps, replies } = await bot([[mention(id, '@vaticeno odds')]]);
+      deps.readHtml = at(time);
+      answering(deps, async () => {
+        calls++;
+        return { searched: false, text: memory('upcoming') };
+      });
+      await pollMentions(deps, NOW);
+      assert.equal(calls, 1, 'the card says it is off: no more calls');
+      assert.match(replies[0]!.text, reply);
+    }
+  });
+
+  test('a card call that is down after a searched first answer leaves that answer standing', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('196', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async () => {
+      if (++calls === 2) throw new LlmUnavailable('search timed out');
+      return { text: memory('upcoming') };
+    });
+    await pollMentions(deps, NOW);
+    assert.match(replies[0]!.text, /^No odds/);
+    assert.equal(await oddsCosts(), 2);
   });
 
   test('a match between two sides never reads the race cards', async () => {

@@ -22,7 +22,7 @@ import { type ExtrasDeps, quoteReply, selfpromoReply } from './extras.js';
 import { logTopic, resolveQuoteTopic } from './quote-topic.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { type WagerDeps, wagerReply } from './wager.js';
-import type { HtmlReader } from '../content/race-card.js';
+import type { HtmlReader } from '../feeds/hkjc.js';
 import { OddsUnavailable, lookUpOdds } from './odds.js';
 import { alert, captureError } from '../observe.js';
 import {
@@ -369,12 +369,16 @@ async function runCommand(
       throw new Error('odds: the thread could not be read');
     let found;
     try {
-      found = await lookUpOdds(deps, {
-        prediction,
-        conversation: posts.map((post) => `${post.from}: ${post.text}`),
-        request: readPost(mention.text, 0, deps.botHandle).body,
-        today: now.toISOString().slice(0, 10),
-      });
+      found = await lookUpOdds(
+        deps,
+        {
+          prediction,
+          conversation: posts.map((post) => `${post.from}: ${post.text}`),
+          request: readPost(mention.text, 0, deps.botHandle).body,
+          today: now.toISOString().slice(0, 10),
+        },
+        now,
+      );
     } catch (error) {
       // The calls already made are paid for: recorded before the mention is retried (FR-007).
       if (error instanceof OddsUnavailable) await saveCosts(deps, error.costs);

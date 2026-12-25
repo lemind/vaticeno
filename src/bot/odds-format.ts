@@ -66,20 +66,38 @@ const clean = (text: string, max: number) =>
 
 // The bookmakers' range, as Grok and the tipsters give it (owner 2026-11-19): "2:1–9:4 (3.00–3.25)", one price if
 // they agree.
-function span(low: number, high: number, decimals: boolean): string {
-  const [a, b] = [fractional(low), fractional(high)];
+// One source's exact price as a fraction, as the race post writes it: 9.5 → "17:2", 7.4 → "32:5"; a price no small
+// fraction gives exactly falls back to the ladder.
+export function exactFraction(decimal: number): string {
+  const ratio = decimal - 1;
+  for (const den of [1, 2, 4, 5, 10]) {
+    const num = ratio * den;
+    if (num >= 1 && Math.abs(num - Math.round(num)) < 0.01)
+      return `${Math.round(num)}:${den}`;
+  }
+  return fractional(decimal);
+}
+
+function span(low: number, high: number, decimals: boolean, exact: boolean): string {
+  const write = exact ? exactFraction : fractional;
+  const [a, b] = [write(low), write(high)];
   const frac = a === b ? a : `${a}–${b}`;
   if (!decimals) return frac;
   const [x, y] = [low.toFixed(2), high.toFixed(2)];
   return `${frac} (${x === y ? x : `${x}–${y}`})`;
 }
 
-const priced = (line: OddsLine, max: number) =>
-  `${clean(line.name, max)} ${span(line.low, line.high, true)}`;
+const priced = (line: OddsLine, max: number, exact: boolean) =>
+  `${clean(line.name, max)} ${span(line.low, line.high, true, exact)}`;
 
 // The reply text, or null when fewer than two outcomes are priced by two bookmakers. Too long never means
 // "not priced": names are cut shorter, then a race names fewer runners, until it fits one post (FR-005).
-export function oddsText(event: string, found: readonly OddsLine[]): string | null {
+// `exact`: one source's prices (a Hong Kong race's card, T620b), written as exact fractions, never laddered.
+export function oddsText(
+  event: string,
+  found: readonly OddsLine[],
+  exact = false,
+): string | null {
   const lines = found.filter((line) => clean(line.name, 40)); // a name that was only a link says nothing
   if (lines.length < 2) return null;
   const race = lines.length > TOP + 1; // more than six outcomes: five named, a range for the rest
@@ -89,11 +107,11 @@ export function oddsText(event: string, found: readonly OddsLine[]): string | nu
     for (const count of counts) {
       const named = lines.slice(0, count);
       const rest = lines.slice(count);
-      const parts = named.map((line) => priced(line, max));
+      const parts = named.map((line) => priced(line, max, exact));
       if (rest.length > 0) {
         const low = Math.min(...rest.map((l) => l.low));
         const high = Math.max(...rest.map((l) => l.high));
-        parts.push(`rest ${span(low, high, false)}`);
+        parts.push(`rest ${span(low, high, false, exact)}`);
       }
       const body = parts.join(' · ');
       const head = clean(event, 60);

@@ -11,9 +11,9 @@ then the small ones together in one line; versions deployed while it was open sh
   that fails too, the bot says it couldn't check the bookmakers and asks to be tagged again, instead of "no odds".
 - `odds` judges whether an event is upcoming or finished against today's date.
 - `odds` on a Hong Kong race finds the race on the Jockey Club's card and prices its horses the way the Friday race
-  post does, taking the Jockey Club's own odds as the source.
-- The Friday race post skips prices that no search stands behind, and its poster's odds are read back before it goes
-  out: a poster with a wrong board is drawn again once, then the odds go out as text.
+  post does, with the same prices as the poster; a race already off gets "it's live" or "no odds", never prices.
+- The Friday race post skips prices that no search stands behind, and its poster is read back before it goes out:
+  a poster with a wrong title or odds board is drawn again once, then the odds go out as text.
 - Smaller fixes: the README and the deploy script no longer mention the withdrawn Monday post.
 
 ## 1.18.0 — 2026-12-15

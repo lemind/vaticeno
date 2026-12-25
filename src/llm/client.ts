@@ -368,7 +368,7 @@ function parseOutput<T>(schema: z.ZodType<T>, raw: unknown, costs: CallCost[]): 
   return parsed.data;
 }
 
-function usageOf(
+export function usageOf(
   meta:
     | {
         promptTokenCount?: number;
@@ -388,7 +388,7 @@ function usageOf(
   };
 }
 
-function modelCost(
+export function modelCost(
   model: string,
   operation: CallCost['operation'],
   usage: Usage,

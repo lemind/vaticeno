@@ -12,7 +12,12 @@ import { blockedSlugs } from './claim-guard.js';
 
 // `image`: an event post's poster (005 FR-024); a failed upload still posts the text.
 export type OriginalDeps = ContentDeps & {
-  postText: (text: string, image?: Buffer) => Promise<{ id: string }>;
+  // `textAlone`: what goes out instead when the image cannot be uploaded (a race post's odds, FR-025).
+  postText: (
+    text: string,
+    image?: Buffer,
+    textAlone?: string,
+  ) => Promise<{ id: string }>;
 };
 
 export type OriginalRunResult =

@@ -40,10 +40,14 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 
 **Independent Test**: twelve runners priced by two bookmakers give five named prices and one range, within one post.
 
-A Hong Kong race on the Jockey Club's card for today or the next two days is priced from that card, as the weekly
-race post is (owner 2026-12-25, "Erica Handicap": the bookmaker search found nothing while the race post priced it):
-the card's horses go to the search, and one source is enough, the Jockey Club's pool or a bookmaker. Each horse
-shows that one price (`Seraph Gabriel 1:2 (1.50)`). The answer still counts only with a search behind it.
+A Hong Kong race on the Jockey Club's card for today or the next two days (Hong Kong dates) is priced from that
+card, as the weekly race post is (owner 2026-12-25, "Erica Handicap": the bookmaker search found nothing while the
+race post priced it): the card's horses go to the search, and one source is enough, the Jockey Club's pool, a
+bookmaker or a published forecast, as the race post takes them. Each horse shows that one price as an exact fraction
+with its decimal (`Ensued 17:2 (9.50)`), as on the poster. The event names the race by the same words, or by the
+card's name with a sponsor in front ("Hong Kong Cup" for "The Longines Hong Kong Cup"), never by a word inside
+another name. Past the card's post time it is never priced: "live" for 15 minutes, then "no odds". No prices from
+the card falls through to the named search. The answer still counts only with a search behind it.
 
 ### User Story 3 - Found in help and on the site (Priority: P3)
 
@@ -114,7 +118,7 @@ shows that one price (`Seraph Gabriel 1:2 (1.50)`). The answer still counts only
 
 - **SC-001**: Every `odds` mention gets exactly one reply.
 - **SC-002**: No reply names a bookmaker, carries a link, or shows a price backed by fewer than two bookmakers,
-  except a Hong Kong race on the Jockey Club's card, priced by one source (US2).
+  except a Hong Kong race on the Jockey Club's card, priced by one source (US2, constitution 2.14.0).
 - **SC-003**: The cost per reply is measured in the first week: about 3 cents (2026-11-30, 15 lookups for $0.32;
   search counted one query per call until then, so it may be low; re-read after a week of per-query counts).
 
