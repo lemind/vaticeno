@@ -232,6 +232,9 @@ export function createLlmClient(options: {
     urls: string[];
     sites: string[];
     queries: string[];
+    searched: boolean; // the search tool ran, whether or not the model listed what it read
+    toolTokens: number; // tokens of search results fed back to the model; logged to tell a search from memory
+    promptTokens: number;
     costs: CallCost[];
   }> {
     const identity = {
@@ -243,12 +246,22 @@ export function createLlmClient(options: {
       const entry = await store.get('search', identity);
       if (entry.kind !== 'search')
         throw new LlmSchemaError('replay entry is not a search result');
-      return { text: '', urls: entry.urls, sites: [], queries: [], costs: [] };
+      return {
+        text: '',
+        urls: entry.urls,
+        sites: [],
+        queries: [],
+        searched: entry.urls.length > 0,
+        toolTokens: 0,
+        promptTokens: 0,
+        costs: [],
+      };
     }
     let text: string;
     let urls: string[];
     let sites: string[]; // the sources' site names: the URLs are search redirects that hide them
     let queries: string[]; // what the model searched for: an answer with no prices is read against these
+    let toolTokens: number;
     let usage: Usage;
     try {
       const response = await live().models.generateContent({
@@ -273,6 +286,7 @@ export function createLlmClient(options: {
         ),
       ];
       queries = grounding?.webSearchQueries ?? [];
+      toolTokens = response.usageMetadata?.toolUsePromptTokenCount ?? 0;
       usage = usageOf(response.usageMetadata);
     } catch (error) {
       throw new LlmUnavailable(`grounded answer failed: ${String(error)}`, {
@@ -289,7 +303,17 @@ export function createLlmClient(options: {
         usdCost: queries.length * SEARCH_QUERY_USD,
       });
     }
-    return { text, urls, sites, queries, costs };
+    // HACK(gemini): OBSERVED 2026-12-03, gemini-3.8-flash sent no groundingMetadata after a search, the results showing
+    // as prompt tokens (741 unsearched, 1.5k–10k searched); toolUsePromptTokenCount is SPECULATIVE. See specs/006-odds-command/spec.md.
+    // REVISIT: when the model returns groundingChunks again, or the odds.lookup logs show the token rule misjudging.
+    const ownTokens = (call.system.length + call.input.length) / 4;
+    const searched =
+      urls.length > 0 ||
+      queries.length > 0 ||
+      toolTokens > 0 ||
+      usage.input_tokens > ownTokens * 1.8;
+    const promptTokens = usage.input_tokens;
+    return { text, urls, sites, queries, searched, toolTokens, promptTokens, costs };
   }
 
   return { mode, generateJson, groundedSearch, groundedAnswer };

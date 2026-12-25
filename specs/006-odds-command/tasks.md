@@ -61,6 +61,9 @@
   search does (`src/llm/client.ts`).
 - [x] T619 2026-12-03/04: an odds answer is no longer dropped for listing no pages (the answer model never lists
   them); a post is answered only when its author typed @vaticeno, X's reply prefix aside (001 FR-008a, `src/bot/mentions.ts`).
+- [x] T620 Live 2026-12-25, "No odds" for "Erica Handicap": the first answer had no search behind it and the named
+  search timed out. An answer counts only after a search, told by pages, queries or tokens; one without, or unreadable,
+  is asked again, and twice is retried next run; every answer logs its search facts (`src/llm/client.ts`, `src/bot/odds.ts`).
 
 ## Dependencies
 

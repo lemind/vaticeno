@@ -4,6 +4,13 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.18.1 — 2026-12-25
+
+- `odds` no longer answers "no odds" from the model's memory: an answer counts only when a web search stands behind
+  it. One without a search, or one that can't be read, is searched again by the event's name; if that fails too, the
+  bot tries again over the next minutes instead of replying "no odds".
+- Smaller fixes: the README and the deploy script no longer mention the withdrawn Monday post.
+
 ## 1.18.0 — 2026-12-15
 
 Groundwork for running Vaticeno on more than one server; how the bot answers does not change.

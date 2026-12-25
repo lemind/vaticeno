@@ -1,5 +1,6 @@
 // The odds lookup (spec 006, ADR 009): one grounded call names the event and gives each outcome's price at several
 // bookmakers; code keeps outcomes two bookmakers price and averages them. An outage is thrown, never answered.
+// An answer counts only after a search: a status or prices from the model's memory are never replied (T620).
 import { z } from 'zod';
 import { type CallCost, LlmUnavailable } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
@@ -38,6 +39,9 @@ export type OddsDeps = {
       urls: string[];
       sites?: string[];
       queries?: string[];
+      searched: boolean;
+      toolTokens?: number;
+      promptTokens?: number;
       costs: CallCost[];
     }>;
   };
@@ -59,15 +63,22 @@ export async function lookUpOdds(
   // HACK(gemini): OBSERVED 2026-11-21/28 — upcoming fights (Yousaf v Mitchell, Dubois v Parker, Susurkaev v Pinas)
   // came back with no prices that other bots found; the second search names the event. See specs/006-odds-command/spec.md.
   // REVISIT: if no-price answers stay as frequent with the named search.
-  if (first.lookup.outcome !== 'no_prices' || !first.upcoming) return first.lookup;
+  // An answer with no search behind it, or none we can read, is asked again too (live 2026-12-25, "Erica Handicap").
+  if (first.usable && (first.lookup.outcome !== 'no_prices' || !first.upcoming))
+    return first.lookup;
   let second;
   try {
     const searchFor = first.event ? `${first.event} odds` : null;
     second = await askOnce(deps, { ...input, searchFor });
   } catch (error) {
-    // The first answer was a real one: it stands, and its cost is kept, rather than both being lost to a retry.
-    if (error instanceof LlmUnavailable) return first.lookup;
+    // A real first answer stands, and its cost is kept, rather than both being lost to a retry.
+    if (error instanceof LlmUnavailable && first.usable) return first.lookup;
     throw error;
+  }
+  // A searched first answer stands over an unsearched second; twice no search retries next run (INIT_SPEC §6.7).
+  if (!second.usable) {
+    if (first.usable) return first.lookup;
+    throw new LlmUnavailable('odds: no search behind the answer, twice');
   }
   return {
     ...second.lookup,
@@ -84,7 +95,12 @@ async function askOnce(
     request: string;
     searchFor?: string | null;
   },
-): Promise<{ lookup: OddsLookup; upcoming: boolean; event?: string }> {
+): Promise<{
+  lookup: OddsLookup;
+  upcoming: boolean;
+  event?: string;
+  usable: boolean; // read, and searched, unless it names no event, which needs no search
+}> {
   const answer = await deps.llm.groundedAnswer({
     model: deps.answerModel,
     instructionVersion: 'odds.v5',
@@ -112,9 +128,25 @@ async function askOnce(
     lookup: { outcome, text: null, costs },
     upcoming,
     event,
+    usable: answer.searched,
   });
-  if (!parsed.success) return none('no_prices');
-  if (!parsed.data.found) return none('no_event');
+  const searchFacts = {
+    searched: answer.searched,
+    tool_tokens: answer.toolTokens ?? 0,
+    prompt_tokens: answer.promptTokens ?? 0,
+    pages: answer.urls.length,
+    queries: answer.queries ?? [],
+  };
+  if (!parsed.success) {
+    // Logged too: an unreadable answer had left no trace (live 2026-12-25).
+    log('warn', 'odds answer unreadable', {
+      event: 'odds.unreadable',
+      ...searchFacts,
+      answer_chars: answer.text.length,
+    });
+    return { ...none('no_prices'), usable: false };
+  }
+  if (!parsed.data.found) return { ...none('no_event'), usable: true };
   const outcomes = parsed.data.outcomes.filter((o) => o !== null);
   // Every price the search gave and the sites it read: why our odds differ from someone else's is answered here.
   log('info', 'odds looked up', {
@@ -123,13 +155,13 @@ async function askOnce(
     status: parsed.data.status,
     outcomes: outcomes.map((o) => ({ name: o.name, prices: o.prices })),
     sources: answer.sites ?? [],
-    pages: answer.urls.length,
-    queries: answer.queries ?? [],
+    ...searchFacts,
   });
+  if (!answer.searched) return none('no_prices', true, parsed.data.event);
   if (parsed.data.status === 'live') return none('live');
   if (parsed.data.status === 'finished') return none('no_prices');
   const text = oddsText(parsed.data.event, averaged(outcomes));
   return text
-    ? { lookup: { outcome: 'odds', text, costs }, upcoming: true }
+    ? { lookup: { outcome: 'odds', text, costs }, upcoming: true, usable: true }
     : none('no_prices', true, parsed.data.event);
 }

@@ -55,6 +55,11 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 - A card named without a fight means its main event (2026-11-28, Oliveira v Lopes under a UFC 335 poster). An
   answer is not dropped for listing no pages: the answer model lists none even when it searched (2026-12-03, Abu
   Dhabi Grand Prix: every reply since 11-28 had been "no odds").
+- An answer counts only after a search (2026-12-25, "Erica Handicap": no search, the named search timed out, and
+  "no odds" was posted). A search is told by the pages or queries listed, the search results' tokens, or prompt
+  tokens near 2× our own text. An answer with none, or one that cannot be read, is asked again by name; a second
+  such answer, or an outage after one, retries the mention next run, never "no odds". Every answer is logged with
+  its search facts.
 - An upcoming event with no prices on the first search is searched once more before "no prices", this time for
   the event by name with "odds": fights other bots priced came back empty (2026-11-21 Shoaib Yousaf v John
   Mitchell; 2026-11-28 Baisangur Susurkaev v Damian Pinas). Each lookup logs what it searched for.

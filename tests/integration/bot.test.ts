@@ -2173,12 +2173,13 @@ describe('a refusal is not a dead end (FR-033)', () => {
 describe('odds', () => {
   const answering = (
     deps: BotDeps,
-    answer: () => Promise<{ text: string; urls?: string[] }>,
+    answer: () => Promise<{ text: string; urls?: string[]; searched?: boolean }>,
   ) => {
     deps.llm = {
       ...deps.llm,
       groundedAnswer: async () => ({
         urls: ['https://odds.example/fight'],
+        searched: true,
         ...(await answer()),
         costs: [
           { provider: 'gemini', operation: 'search', units: 1, usdCost: 0.01 },
@@ -2344,6 +2345,76 @@ describe('odds', () => {
     const [odds] =
       await t.sql`select count(*)::int as n from cost_events where operation = 'odds'`;
     assert.equal(odds!.n, 2, 'the first search, model and search rows');
+  });
+
+  // Live 2026-12-25: "Erica Handicap" from memory (no search), the named search timed out, and "no odds" was posted.
+  test('an answer with no search behind it is asked again by name; twice none, or an outage, is retried, never answered', async () => {
+    const searchedFor: (string | null)[] = [];
+    const again = await bot([[mention('149', '@vaticeno odds')]]);
+    answering(again.deps, async () => {
+      searchedFor.push(searchedFor.length === 0 ? null : 'named');
+      return searchedFor.length === 1
+        ? {
+            searched: false,
+            text: '{"found": true, "event": "Erica Handicap", "status": "finished", "outcomes": []}',
+          }
+        : {
+            text: JSON.stringify({
+              found: true,
+              event: 'Erica Handicap',
+              status: 'upcoming',
+              outcomes: [
+                { name: 'Win A', prices: [2.5, 2.5] },
+                { name: 'Win B', prices: [3.0, 3.0] },
+              ],
+            }),
+          };
+    });
+    await pollMentions(again.deps, NOW);
+    assert.equal(searchedFor.length, 2, 'asked once more');
+    assert.match(again.replies[0]!.text, /^Erica Handicap: /);
+
+    const never = await bot([[mention('150', '@vaticeno odds')]]);
+    answering(never.deps, async () => ({
+      searched: false,
+      text: '{"found": true, "event": "Erica Handicap", "status": "upcoming", "outcomes": []}',
+    }));
+    await pollMentions(never.deps, NOW);
+    assert.equal(never.replies.length, 0, 'twice from memory: retried next run');
+
+    let calls = 0;
+    const down = await bot([[mention('151', '@vaticeno odds')]]);
+    answering(down.deps, async () => {
+      if (++calls === 2) throw new LlmUnavailable('search timed out');
+      return {
+        searched: false,
+        text: '{"found": true, "event": "Erica Handicap", "status": "upcoming", "outcomes": []}',
+      };
+    });
+    await pollMentions(down.deps, NOW);
+    assert.equal(down.replies.length, 0, 'no "no odds" from a memory answer');
+  });
+
+  test('an unreadable answer is asked again, not answered "no odds"', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('152', '@vaticeno odds')]]);
+    answering(deps, async () =>
+      ++calls === 1
+        ? { text: 'Sorry, I could not find that.' }
+        : {
+            text: JSON.stringify({
+              found: true,
+              event: 'X v Y',
+              outcomes: [
+                { name: 'X', prices: [1.5, 1.5] },
+                { name: 'Y', prices: [2.5, 2.5] },
+              ],
+            }),
+          },
+    );
+    await pollMentions(deps, NOW);
+    assert.equal(calls, 2);
+    assert.match(replies[0]!.text, /^X v Y: /);
   });
 
   test('under a recorded prediction its contract names the event: no posts are read', async () => {
