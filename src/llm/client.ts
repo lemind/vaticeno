@@ -262,6 +262,7 @@ export function createLlmClient(options: {
     let sites: string[]; // the sources' site names: the URLs are search redirects that hide them
     let queries: string[]; // what the model searched for: an answer with no prices is read against these
     let toolTokens: number;
+    let promptTokens: number;
     let usage: Usage;
     try {
       const response = await live().models.generateContent({
@@ -287,32 +288,33 @@ export function createLlmClient(options: {
       ];
       queries = grounding?.webSearchQueries ?? [];
       toolTokens = response.usageMetadata?.toolUsePromptTokenCount ?? 0;
+      promptTokens = response.usageMetadata?.promptTokenCount ?? 0;
       usage = usageOf(response.usageMetadata);
     } catch (error) {
       throw new LlmUnavailable(`grounded answer failed: ${String(error)}`, {
         cause: error,
       });
     }
+    // HACK(gemini): OBSERVED 2026-12-03, no groundingMetadata after a search; results show as tokens. See specs/006-odds-command/spec.md.
+    // REVISIT: when the model returns groundingChunks again, or odds.lookup logs show this rule misjudging.
+    const searched = searchRan({
+      pages: urls.length,
+      queries: queries.length,
+      toolTokens,
+      promptTokens,
+      ownText: call.system + call.input,
+    });
     const costs: CallCost[] = [modelCost(call.model, 'search', usage)];
-    // Billed per query the model ran, as groundedSearch records it; no query, no search charge.
-    if (queries.length > 0) {
+    // Billed per query the model ran; a search that listed none is charged as one (UNRECONCILED: the real count).
+    const searchUnits = queries.length || (searched ? 1 : 0);
+    if (searchUnits > 0) {
       costs.push({
         provider: 'google_search',
         operation: 'search',
-        units: queries.length,
-        usdCost: queries.length * SEARCH_QUERY_USD,
+        units: searchUnits,
+        usdCost: searchUnits * SEARCH_QUERY_USD,
       });
     }
-    // HACK(gemini): OBSERVED 2026-12-03, gemini-3.8-flash sent no groundingMetadata after a search, the results showing
-    // as prompt tokens (741 unsearched, 1.5k–10k searched); toolUsePromptTokenCount is SPECULATIVE. See specs/006-odds-command/spec.md.
-    // REVISIT: when the model returns groundingChunks again, or the odds.lookup logs show the token rule misjudging.
-    const ownTokens = (call.system.length + call.input.length) / 4;
-    const searched =
-      urls.length > 0 ||
-      queries.length > 0 ||
-      toolTokens > 0 ||
-      usage.input_tokens > ownTokens * 1.8;
-    const promptTokens = usage.input_tokens;
     return { text, urls, sites, queries, searched, toolTokens, promptTokens, costs };
   }
 
@@ -321,8 +323,34 @@ export function createLlmClient(options: {
 
 export type LlmClient = ReturnType<typeof createLlmClient>;
 
+// Search results add at least ~760 tokens (1.5k searched vs 741 unsearched, 2026-12-03); half that is the margin.
+const SEARCH_MARGIN_TOKENS = 400;
+
+// Our own text's tokens, overestimated for safety: 4 ASCII characters a token, any other character a token each.
+function ownTokens(text: string): number {
+  let ascii = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 128) ascii++;
+  return ascii / 4 + (text.length - ascii);
+}
+
+// A search ran: it listed pages or queries, results came back as tool tokens, or the prompt outgrew our own text.
+export function searchRan(facts: {
+  pages: number;
+  queries: number;
+  toolTokens: number;
+  promptTokens: number;
+  ownText: string;
+}): boolean {
+  return (
+    facts.pages > 0 ||
+    facts.queries > 0 ||
+    facts.toolTokens > 0 ||
+    facts.promptTokens - ownTokens(facts.ownText) > SEARCH_MARGIN_TOKENS
+  );
+}
+
 // The JSON object in a free-text answer (it may be wrapped in a code fence or a sentence).
-function jsonInText(text: string): string {
+export function jsonInText(text: string): string {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   return start >= 0 && end > start ? text.slice(start, end + 1) : text;
@@ -344,13 +372,16 @@ function usageOf(
   meta:
     | {
         promptTokenCount?: number;
+        toolUsePromptTokenCount?: number;
         candidatesTokenCount?: number;
         thoughtsTokenCount?: number;
       }
     | undefined,
 ): Usage {
   return {
-    input_tokens: meta?.promptTokenCount ?? 0,
+    // Search results fed back to the model are input too; the SDK counts them outside promptTokenCount.
+    input_tokens:
+      (meta?.promptTokenCount ?? 0) + (meta?.toolUsePromptTokenCount ?? 0),
     // Thinking tokens are billed as output.
     output_tokens:
       (meta?.candidatesTokenCount ?? 0) + (meta?.thoughtsTokenCount ?? 0),

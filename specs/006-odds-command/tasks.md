@@ -54,7 +54,7 @@
   with "odds"; each lookup logs its queries and pages read (`odds.v4`, `src/llm/client.ts`).
 - [x] T616 Live 2026-11-28, invented odds under a UFC 335 poster (Oliveira v Lopes, no page read): prices or a status
   only from pages the search read, else searched again, then none; a card with no fight named means its main event
-  (`odds.v5`, `src/bot/odds.ts`). Test: `tests/integration/bot.test.ts`.
+  (`odds.v5`, now `odds.v6`, `src/bot/odds.ts`). Test: `tests/integration/bot.test.ts`.
 - [x] T617 Tagged means answered (owner 2026-11-26, 001 FR-008a): T613's conversation memory is removed; every
   mention is answered, Grok's excepted, and `odds` anywhere in a short post is the command.
 - [x] T618 Review 2026-11-28: a grounded answer records one search charge per query the model ran, as a grounded
@@ -63,7 +63,11 @@
   them); a post is answered only when its author typed @vaticeno, X's reply prefix aside (001 FR-008a, `src/bot/mentions.ts`).
 - [x] T620 Live 2026-12-25, "No odds" for "Erica Handicap": the first answer had no search behind it and the named
   search timed out. An answer counts only after a search, told by pages, queries or tokens; one without, or unreadable,
-  is asked again, and twice is retried next run; every answer logs its search facts (`src/llm/client.ts`, `src/bot/odds.ts`).
+  is asked again; every answer logs its search facts (`src/llm/client.ts`, `src/bot/odds.ts`).
+- [x] T620a Review of T620 (2026-12-25): twice no search gets the honest "couldn't check" reply, never a stuck retry
+  queue; the search rule adds a margin instead of multiplying (non-ASCII counted a token a character, `searchRan`,
+  unit-tested); "no event" after a named event is not taken; costs recorded on every path, search-result tokens
+  billed; `odds.v6` carries `today` and `again`; the Friday race post skips prices with no search behind them.
 
 ## Dependencies
 

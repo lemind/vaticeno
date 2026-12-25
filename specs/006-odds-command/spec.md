@@ -51,15 +51,19 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 - Prices that disagree wildly between bookmakers show as a wide range.
 - An event already finished: no bookmaker prices it → the "no prices" reply.
 - An event under way (owner, 2026-11-21): no in-play odds, ever → "It's live now — I don't give in-play odds."
-  The search says whether the event is upcoming, live or finished (instruction `odds.v5`).
+  The search says whether the event is upcoming, live or finished (instruction `odds.v6`).
 - A card named without a fight means its main event (2026-11-28, Oliveira v Lopes under a UFC 335 poster). An
   answer is not dropped for listing no pages: the answer model lists none even when it searched (2026-12-03, Abu
   Dhabi Grand Prix: every reply since 11-28 had been "no odds").
 - An answer counts only after a search (2026-12-25, "Erica Handicap": no search, the named search timed out, and
-  "no odds" was posted). A search is told by the pages or queries listed, the search results' tokens, or prompt
-  tokens near 2× our own text. An answer with none, or one that cannot be read, is asked again by name; a second
-  such answer, or an outage after one, retries the mention next run, never "no odds". Every answer is logged with
-  its search facts.
+  "no odds" was posted). A search is told by the pages or queries listed, the search results' tool tokens, or a
+  prompt at least 400 tokens over our own text (2026-12-03: 741 tokens unsearched, 1.5k–10k searched, under
+  `odds.v4`; the margin is UNRECONCILED until the lookup logs confirm it). An answer with none, or one that cannot be
+  read, is asked again: by the event's name when it named one, and told to search the web now. A second such
+  answer gets "Couldn't check the bookmakers just now — tag me with odds again in a few minutes.", never "no odds"
+  or prices from memory. "No event" after an answer that named one is not taken; twice "no event" is. An outage on
+  the second call after a first with no search retries the mention; the first call's cost is recorded. Every answer
+  is logged with its search facts. The input carries today's date, so the status is judged against it (`odds.v6`).
 - An upcoming event with no prices on the first search is searched once more before "no prices", this time for
   the event by name with "odds": fights other bots priced came back empty (2026-11-21 Shoaib Yousaf v John
   Mitchell; 2026-11-28 Baisangur Susurkaev v Damian Pinas). Each lookup logs what it searched for.
@@ -70,7 +74,7 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
   is an idiom ("against all odds", "beat the odds") or the post quotes a price ("Kabayel 1/16"): that is talk.
 - `odds` is answered wherever its author typed @vaticeno (001 FR-008a, 2026-12-04), under the bot's own answer too.
 - The search is down: no reply that run; the mention is retried, never answered twice (INIT_SPEC §6.7). An outage
-  is never answered "no bookmaker prices it"; only an answer that came back and gave fewer than two prices is.
+  is never answered "no bookmaker prices it"; only an answer that came back, with a search behind it, and gave fewer than two prices is.
 
 ## Requirements *(mandatory)*
 

@@ -26,12 +26,14 @@ the weekly race post's top-five-and-range code.
   post it quotes and the whole conversation (`contextAround`).
 - `src/bot/odds.ts` (new): `lookUpOdds(deps, input)` — one `groundedAnswer` with
   instruction `odds.v1`. Its answer is text: the JSON is cut out and `safeParse`d against `{ event, outcomes: [{ name,
-  prices: number[] }] }` (decimal prices), as `src/content/race-run.ts` does. A parse or schema failure → "no prices";
+  prices: number[] }] }` (decimal prices), as `src/content/race-run.ts` does. A parse or schema failure was "no prices" until T620: now it is asked again;
   an outage (`LlmUnavailable`) is thrown, so the mention is retried and never answered with a guess.
   Keep outcomes with ≥2 prices; show their range (fractional, decimals beside); log the prices and source sites
   (`groundedAnswer` returns the sources' site names, since its URLs are search redirects). Instruction `odds.v2`:
-  the main market and the latest prices only. Now `odds.v5`: always search, a card means its main event. No page
-  read → the prices are memory: none. "No prices" for an upcoming event → one second search that names it
+  the main market and the latest prices only. `odds.v5`: always search, a card means its main event. Now `odds.v6`
+  (T620): the input carries `today`, and `again` when an earlier answer had no search behind it; an answer counts
+  only after a search (`searched` from `groundedAnswer`: pages, queries, tool tokens or prompt tokens over our own
+  text), twice none → the honest "couldn't check" reply. "No prices" for an upcoming event → one second search that names it
   (`searchFor: "<event> odds"`); each lookup logs its queries and pages read (T615-T616).
 - `src/bot/odds-format.ts` (new, pure): decimal → nearest price on the common fractional ladder (its own ladder, not
   race-post's `oddsText`, which keeps prices like 27:10), plus the decimal to two places; the reply text; the race

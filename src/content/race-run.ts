@@ -128,6 +128,14 @@ async function priceRace(deps: RaceDeps, card: CardRace): Promise<Runner[]> {
       }),
     });
     costs.push(...answer.costs);
+    // No search behind it: prices from the model's memory are never posted (spec 006 T620).
+    if (!answer.searched) {
+      log('info', 'race prices had no search', {
+        event: 'feed.race_unsearched',
+        race: card.name,
+      });
+      return [];
+    }
     const start = answer.text.indexOf('{');
     const end = answer.text.lastIndexOf('}');
     const parsed = Answer.safeParse(

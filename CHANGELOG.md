@@ -7,8 +7,10 @@ then the small ones together in one line; versions deployed while it was open sh
 ## 1.18.1 — 2026-12-25
 
 - `odds` no longer answers "no odds" from the model's memory: an answer counts only when a web search stands behind
-  it. One without a search, or one that can't be read, is searched again by the event's name; if that fails too, the
-  bot tries again over the next minutes instead of replying "no odds".
+  it. One without a search, or one that can't be read, is searched again, by the event's name when it has one. If
+  that fails too, the bot says it couldn't check the bookmakers and asks to be tagged again, instead of "no odds".
+- `odds` judges whether an event is upcoming or finished against today's date.
+- The Friday race post skips prices that no search stands behind.
 - Smaller fixes: the README and the deploy script no longer mention the withdrawn Monday post.
 
 ## 1.18.0 — 2026-12-15

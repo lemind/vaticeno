@@ -2,7 +2,7 @@
 // bookmakers; code keeps outcomes two bookmakers price and averages them. An outage is thrown, never answered.
 // An answer counts only after a search: a status or prices from the model's memory are never replied (T620).
 import { z } from 'zod';
-import { type CallCost, LlmUnavailable } from '../llm/client.js';
+import { type CallCost, LlmUnavailable, jsonInText } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
 import { averaged, oddsText } from './odds-format.js';
@@ -49,104 +49,126 @@ export type OddsDeps = {
 
 export type OddsLookup = {
   // `odds`: the reply; `no_prices`: an answer came back without two bookmakers; `no_event`: nothing named one;
-  // `live`: it has started, and in-play odds are never given (owner 2026-11-21).
-  outcome: 'odds' | 'no_prices' | 'no_event' | 'live';
+  // `live`: it has started, and in-play odds are never given (owner 2026-11-21); `unchecked`: twice no search (T620).
+  outcome: 'odds' | 'no_prices' | 'no_event' | 'live' | 'unchecked';
   text: string | null;
   costs: CallCost[]; // recorded as `odds` (FR-007)
 };
 
+export type OddsInput = {
+  prediction: string | null;
+  conversation: string[];
+  request: string;
+  today: string; // YYYY-MM-DD, UTC: the status is judged against it (odds.v6)
+};
+
+// The second call was down after the first was spent: the caller records these costs, then the mention is retried.
+export class OddsUnavailable extends LlmUnavailable {
+  constructor(
+    message: string,
+    readonly costs: CallCost[],
+  ) {
+    super(message);
+  }
+}
+
+type Asked = {
+  lookup: OddsLookup;
+  usable: boolean; // read, with a search behind it
+  noEvent: boolean; // it read the conversation as naming no event
+  upcoming: boolean;
+  event?: string;
+};
+
 export async function lookUpOdds(
   deps: OddsDeps,
-  input: { prediction: string | null; conversation: string[]; request: string },
+  input: OddsInput,
 ): Promise<OddsLookup> {
   const first = await askOnce(deps, input);
   // HACK(gemini): OBSERVED 2026-11-21/28 — upcoming fights (Yousaf v Mitchell, Dubois v Parker, Susurkaev v Pinas)
   // came back with no prices that other bots found; the second search names the event. See specs/006-odds-command/spec.md.
   // REVISIT: if no-price answers stay as frequent with the named search.
-  // An answer with no search behind it, or none we can read, is asked again too (live 2026-12-25, "Erica Handicap").
-  if (first.usable && (first.lookup.outcome !== 'no_prices' || !first.upcoming))
+  if (first.usable && !(first.lookup.outcome === 'no_prices' && first.upcoming))
     return first.lookup;
-  let second;
+  let second: Asked;
   try {
-    const searchFor = first.event ? `${first.event} odds` : null;
-    second = await askOnce(deps, { ...input, searchFor });
+    second = await askOnce(deps, {
+      ...input,
+      searchFor: first.event ? `${first.event} odds` : null,
+      again: !first.usable, // no search behind the first, or unreadable: told to search now
+    });
   } catch (error) {
-    // A real first answer stands, and its cost is kept, rather than both being lost to a retry.
-    if (error instanceof LlmUnavailable && first.usable) return first.lookup;
-    throw error;
+    if (!(error instanceof LlmUnavailable)) throw error;
+    if (first.usable) return first.lookup; // a real first answer stands, its cost kept
+    throw new OddsUnavailable(String(error), first.lookup.costs);
   }
-  // A searched first answer stands over an unsearched second; twice no search retries next run (INIT_SPEC §6.7).
-  if (!second.usable) {
-    if (first.usable) return first.lookup;
-    throw new LlmUnavailable('odds: no search behind the answer, twice');
-  }
-  return {
-    ...second.lookup,
-    costs: [...first.lookup.costs, ...second.lookup.costs],
-  };
+  const costs = [...first.lookup.costs, ...second.lookup.costs];
+  // "No event" after an answer that named one is not a reading of the conversation (live 2026-12-25).
+  if (second.usable && !(second.noEvent && first.event))
+    return { ...second.lookup, costs };
+  if (first.usable) return { ...first.lookup, costs };
+  // Both read the conversation as naming no event: that needs no search.
+  if (first.noEvent && second.noEvent)
+    return { outcome: 'no_event', text: null, costs };
+  // Twice no search, or unreadable: an honest reply, never "no odds" or prices from memory, never a stuck queue.
+  return { outcome: 'unchecked', text: null, costs };
 }
 
-// LlmUnavailable propagates: the mention is retried next run, never answered "no prices" (INIT_SPEC §6.7).
 async function askOnce(
   deps: OddsDeps,
-  input: {
-    prediction: string | null;
-    conversation: string[];
-    request: string;
-    searchFor?: string | null;
-  },
-): Promise<{
-  lookup: OddsLookup;
-  upcoming: boolean;
-  event?: string;
-  usable: boolean; // read, and searched, unless it names no event, which needs no search
-}> {
+  input: OddsInput & { searchFor?: string | null; again?: boolean },
+): Promise<Asked> {
   const answer = await deps.llm.groundedAnswer({
     model: deps.answerModel,
-    instructionVersion: 'odds.v5',
-    system: loadInstruction('odds.v5'),
+    instructionVersion: 'odds.v6',
+    system: loadInstruction('odds.v6'),
     input: JSON.stringify(input),
   });
   const costs = answer.costs.map((cost) => ({
     ...cost,
     operation: 'odds' as const,
   }));
-  const start = answer.text.indexOf('{');
-  const end = answer.text.lastIndexOf('}');
   let raw: unknown = null;
   try {
-    raw = start >= 0 ? JSON.parse(answer.text.slice(start, end + 1)) : null;
+    raw = JSON.parse(jsonInText(answer.text));
   } catch {
-    raw = null; // a malformed answer is "no prices", as one with no prices is
+    raw = null; // unreadable: asked again, never taken for "no prices" (T620)
   }
   const parsed = Answer.safeParse(raw);
-  const none = (
-    outcome: OddsLookup['outcome'],
-    upcoming = false,
-    event?: string,
-  ) => ({
-    lookup: { outcome, text: null, costs },
-    upcoming,
-    event,
-    usable: answer.searched,
-  });
+  const searched = answer.searched;
   const searchFacts = {
-    searched: answer.searched,
+    searched,
     tool_tokens: answer.toolTokens ?? 0,
     prompt_tokens: answer.promptTokens ?? 0,
     pages: answer.urls.length,
     queries: answer.queries ?? [],
   };
+  const asked = (
+    outcome: OddsLookup['outcome'],
+    extra: Partial<Asked> = {},
+  ): Asked => ({
+    lookup: { outcome, text: null, costs },
+    usable: searched,
+    noEvent: false,
+    upcoming: false,
+    ...extra,
+  });
   if (!parsed.success) {
-    // Logged too: an unreadable answer had left no trace (live 2026-12-25).
     log('warn', 'odds answer unreadable', {
       event: 'odds.unreadable',
       ...searchFacts,
       answer_chars: answer.text.length,
     });
-    return { ...none('no_prices'), usable: false };
+    return asked('no_prices', { usable: false });
   }
-  if (!parsed.data.found) return { ...none('no_event'), usable: true };
+  if (!parsed.data.found) {
+    log('info', 'odds looked up', {
+      event: 'odds.lookup',
+      found: false,
+      ...searchFacts,
+    });
+    return asked('no_event', { noEvent: true });
+  }
   const outcomes = parsed.data.outcomes.filter((o) => o !== null);
   // Every price the search gave and the sites it read: why our odds differ from someone else's is answered here.
   log('info', 'odds looked up', {
@@ -157,11 +179,17 @@ async function askOnce(
     sources: answer.sites ?? [],
     ...searchFacts,
   });
-  if (!answer.searched) return none('no_prices', true, parsed.data.event);
-  if (parsed.data.status === 'live') return none('live');
-  if (parsed.data.status === 'finished') return none('no_prices');
-  const text = oddsText(parsed.data.event, averaged(outcomes));
+  const event = parsed.data.event || undefined;
+  if (parsed.data.status === 'live') return asked('live', { event });
+  if (parsed.data.status === 'finished') return asked('no_prices', { event });
+  const text = searched ? oddsText(parsed.data.event, averaged(outcomes)) : null;
   return text
-    ? { lookup: { outcome: 'odds', text, costs }, upcoming: true, usable: true }
-    : none('no_prices', true, parsed.data.event);
+    ? {
+        lookup: { outcome: 'odds', text, costs },
+        usable: true,
+        noEvent: false,
+        upcoming: true,
+        event,
+      }
+    : asked('no_prices', { upcoming: true, event });
 }

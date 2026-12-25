@@ -22,7 +22,7 @@ import { type ExtrasDeps, quoteReply, selfpromoReply } from './extras.js';
 import { logTopic, resolveQuoteTopic } from './quote-topic.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { type WagerDeps, wagerReply } from './wager.js';
-import { lookUpOdds } from './odds.js';
+import { OddsUnavailable, lookUpOdds } from './odds.js';
 import { alert, captureError } from '../observe.js';
 import {
   HELP_REPLY,
@@ -30,6 +30,7 @@ import {
   ODDS_LIVE_REPLY,
   ODDS_NO_EVENT_REPLY,
   ODDS_NO_PRICES_REPLY,
+  ODDS_UNCHECKED_REPLY,
   STOPPED_REPLY,
   THIRD_PARTY_REPLY,
   weightedLength,
@@ -364,15 +365,25 @@ async function runCommand(
     // A reply or a quote always has a post to read: none means X failed, so retry, never answer (INIT_SPEC §6.7).
     if (!prediction && posts.length === 0 && (repliedTo || quotedId(mention)))
       throw new Error('odds: the thread could not be read');
-    const found = await lookUpOdds(deps, {
-      prediction,
-      conversation: posts.map((post) => `${post.from}: ${post.text}`),
-      request: readPost(mention.text, 0, deps.botHandle).body,
-    });
+    let found;
+    try {
+      found = await lookUpOdds(deps, {
+        prediction,
+        conversation: posts.map((post) => `${post.from}: ${post.text}`),
+        request: readPost(mention.text, 0, deps.botHandle).body,
+        today: now.toISOString().slice(0, 10),
+      });
+    } catch (error) {
+      // The calls already made are paid for: recorded before the mention is retried (FR-007).
+      if (error instanceof OddsUnavailable) await saveCosts(deps, error.costs);
+      throw error;
+    }
     await saveCosts(deps, found.costs);
     if (found.outcome === 'odds') return { action: 'odds', reply: found.text };
     if (found.outcome === 'live')
       return { action: 'odds_live', reply: ODDS_LIVE_REPLY };
+    if (found.outcome === 'unchecked')
+      return { action: 'odds_unchecked', reply: ODDS_UNCHECKED_REPLY };
     return found.outcome === 'no_event'
       ? { action: 'odds_no_event', reply: ODDS_NO_EVENT_REPLY }
       : { action: 'odds_no_prices', reply: ODDS_NO_PRICES_REPLY };
