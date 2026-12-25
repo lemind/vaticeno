@@ -9,6 +9,7 @@ import { withBlockingLock } from '../jobs/lock.js';
 import { getValidAccessToken } from '../x/oauth.js';
 import type { BotDeps } from './mentions.js';
 import { createXSourceReader } from './x-source-reader.js';
+import { readHtml } from '../content/race-card.js';
 
 export function buildBotDeps(claimDeps: ExtrasDeps): BotDeps {
   const config = loadConfig();
@@ -28,6 +29,7 @@ export function buildBotDeps(claimDeps: ExtrasDeps): BotDeps {
     ...claimDeps,
     x,
     reader: createXSourceReader(x),
+    readHtml, // odds on a Hong Kong race read the Jockey Club's card (spec 006 T620b)
     botUserId: config.X_BOT_USER_ID,
     botHandle: config.X_BOT_HANDLE,
     allowAuthor: (authorId) => allow.has('*') || allow.has(authorId),

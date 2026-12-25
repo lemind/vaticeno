@@ -34,7 +34,10 @@ the weekly race post's top-five-and-range code.
   (T620): the input carries `today`, and `again` when an earlier answer had no search behind it; an answer counts
   only after a search (`searched` from `groundedAnswer`: pages, queries, tool tokens or prompt tokens over our own
   text), twice none → the honest "couldn't check" reply. "No prices" for an upcoming event → one second search that names it
-  (`searchFor: "<event> odds"`); each lookup logs its queries and pages read (T615-T616).
+  (`searchFor: "<event> odds"`); each lookup logs its queries and pages read (T615-T616). T620b: a first answer
+  with no prices whose event (not "A v B") names a race on the Jockey Club's cards for today and the next two days
+  (`findRace` in `src/content/race-card.ts`, the card reader the race post uses, wired as `readHtml`) is priced from
+  that card with the race post's `race.v2` and `runnersOnCard`, one price per horse, logged as `odds.race`.
 - `src/bot/odds-format.ts` (new, pure): decimal → nearest price on the common fractional ladder (its own ladder, not
   race-post's `oddsText`, which keeps prices like 27:10), plus the decimal to two places; the reply text; the race
   shape (five shortest + a range, both ends on the ladder), with its own `TOP = 5`; names are shortened, then a race names fewer runners, until the reply fits.

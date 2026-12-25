@@ -1,6 +1,8 @@
 // The weekend's biggest Hong Kong race, read by the code from the Jockey Club's own race cards (spec 005 FR-025):
 // every race of each meeting, its prize money and runners. The model only prices horses this card names.
+import { z } from 'zod';
 import { log } from '../log.js';
+import type { Runner } from './race-post.js';
 
 export type CardRace = {
   name: string;
@@ -86,6 +88,39 @@ export async function biggestRace(
   readHtml: HtmlReader,
   days: readonly string[],
 ): Promise<CardRace | null> {
+  const races = await racesOn(readHtml, days);
+  return races.sort((a, b) => b.prize - a.prize)[0] ?? null;
+}
+
+// "The Erica Handicap" and "erica handicap" → "erica": what is left once the race's class words go.
+const raceKey = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/\b(the|handicap|hcp|race)\b/g, '')
+    .replace(/[^a-z0-9]/g, '');
+
+// The card race an odds answer's event names ("Erica Handicap"); null when no meeting of those days has it.
+export async function findRace(
+  readHtml: HtmlReader,
+  days: readonly string[],
+  event: string,
+): Promise<CardRace | null> {
+  const key = raceKey(event);
+  if (key.length < 4) return null;
+  const races = await racesOn(readHtml, days);
+  return (
+    races.find((race) => {
+      const own = raceKey(race.name);
+      return own.length >= 4 && (own === key || key.includes(own));
+    }) ?? null
+  );
+}
+
+// Every race of those days' meetings at both courses; a card that can't be read is skipped.
+async function racesOn(
+  readHtml: HtmlReader,
+  days: readonly string[],
+): Promise<CardRace[]> {
   const races: CardRace[] = [];
   for (const date of days)
     for (const course of Object.keys(COURSES) as Array<keyof typeof COURSES>) {
@@ -97,7 +132,39 @@ export async function biggestRace(
         if (card) races.push(card.race);
       }
     }
-  return races.sort((a, b) => b.prize - a.prize)[0] ?? null;
+  return races;
+}
+
+const RaceAnswer = z.object({
+  runners: z
+    .array(z.object({ horse: z.string().max(40), odds: z.string().max(12) }))
+    .max(20),
+});
+
+// The prices a race answer (race.v2) gives for horses the card names, each once; [] when it can't be read.
+export function runnersOnCard(text: string, horses: readonly string[]): Runner[] {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  let raw: unknown = null;
+  try {
+    raw = start >= 0 ? JSON.parse(text.slice(start, end + 1)) : null;
+  } catch {
+    log('info', 'race answer not JSON', {
+      event: 'race.unreadable',
+      answer_chars: text.length,
+    });
+    return []; // no prices, as the race post has always read it
+  }
+  const parsed = RaceAnswer.safeParse(raw);
+  if (!parsed.success) return [];
+  const byName = new Map(horses.map((h) => [h.toLowerCase(), h]));
+  const seen = new Set<string>();
+  return parsed.data.runners.flatMap((r) => {
+    const horse = byName.get(r.horse.trim().toLowerCase());
+    if (!horse || seen.has(horse)) return [];
+    seen.add(horse);
+    return [{ horse, odds: r.odds }];
+  });
 }
 
 async function readCard(

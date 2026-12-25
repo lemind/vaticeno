@@ -1,7 +1,6 @@
 // The weekly Hong Kong race post (spec 005 FR-025, owner 2026-11-13): every weekend's biggest race at Sha Tin or
 // Happy Valley, with the five shortest prices and a range for the rest. Friday, Saturday as the retry; once a weekend.
 import { and, eq, sql } from 'drizzle-orm';
-import { z } from 'zod';
 import { feedPosts } from '../db/schema.js';
 import { type CallCost, LlmSchemaError } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
@@ -13,6 +12,7 @@ import type { EventDeps } from './event-run.js';
 import {
   biggestRace,
   readHtml,
+  runnersOnCard,
   type CardRace,
   type HtmlReader,
 } from './race-card.js';
@@ -43,12 +43,6 @@ export type RaceRunResult = {
 
 export const RACE_TOPIC = 'hk-racing';
 const DAY_MS = 86_400_000;
-
-const Answer = z.object({
-  runners: z
-    .array(z.object({ horse: z.string().max(40), odds: z.string().max(12) }))
-    .max(20),
-});
 
 // The coming Saturday and Sunday, at most three days ahead: Friday → both, Saturday → Sunday.
 export function weekendDays(now: Date): string[] {
@@ -136,22 +130,9 @@ async function priceRace(deps: RaceDeps, card: CardRace): Promise<Runner[]> {
       });
       return [];
     }
-    const start = answer.text.indexOf('{');
-    const end = answer.text.lastIndexOf('}');
-    const parsed = Answer.safeParse(
-      start >= 0 ? JSON.parse(answer.text.slice(start, end + 1)) : null,
-    );
-    if (!parsed.success) return [];
-    const byName = new Map(card.horses.map((h) => [h.toLowerCase(), h]));
-    const seen = new Set<string>();
-    return parsed.data.runners.flatMap((r) => {
-      const horse = byName.get(r.horse.trim().toLowerCase());
-      if (!horse || seen.has(horse)) return [];
-      seen.add(horse);
-      return [{ horse, odds: r.odds }];
-    });
+    return runnersOnCard(answer.text, card.horses);
   } catch (error) {
-    if (error instanceof SyntaxError || error instanceof LlmSchemaError) return [];
+    if (error instanceof LlmSchemaError) return [];
     throw error; // an outage fails the run; nothing is posted
   } finally {
     await saveCosts(deps, costs);

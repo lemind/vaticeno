@@ -40,6 +40,11 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 
 **Independent Test**: twelve runners priced by two bookmakers give five named prices and one range, within one post.
 
+A Hong Kong race on the Jockey Club's card for today or the next two days is priced from that card, as the weekly
+race post is (owner 2026-12-25, "Erica Handicap": the bookmaker search found nothing while the race post priced it):
+the card's horses go to the search, and one source is enough, the Jockey Club's pool or a bookmaker. Each horse
+shows that one price (`Seraph Gabriel 1:2 (1.50)`). The answer still counts only with a search behind it.
+
 ### User Story 3 - Found in help and on the site (Priority: P3)
 
 `@vaticeno help` and the site's command table list `odds`.
@@ -85,7 +90,8 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
   (read once, as for predictions); asked only when nothing in it names one (US1 scenario 4).
 - **FR-003**: One web search per command asks for the latest prices of each outcome in the main market (result,
   fight winner, race win) at three bookmakers when found, at least two; the answer is structured and validated; code keeps outcomes
-  priced by at least two bookmakers and shows their range, shortest to longest (one price when they agree). Every
+  priced by at least two bookmakers and shows their range, shortest to longest (one price when they agree); a Hong
+  Kong race on the Jockey Club's card is priced from that card, one source per horse (US2). Every
   lookup logs its prices and source sites (owner 2026-11-19: our odds differed from another answer's).
 - **FR-004**: Each price is shown in classic fractional form, rounded to the nearest common price, with its decimal
   odds beside it to two places (`2:1 (3.00)`); the race's range is fractional only. No American odds.
@@ -107,7 +113,8 @@ Under a post about a race, `@vaticeno odds` gets the five shortest prices and on
 ## Success Criteria *(mandatory)*
 
 - **SC-001**: Every `odds` mention gets exactly one reply.
-- **SC-002**: No reply names a bookmaker, carries a link, or shows a price backed by fewer than two bookmakers.
+- **SC-002**: No reply names a bookmaker, carries a link, or shows a price backed by fewer than two bookmakers,
+  except a Hong Kong race on the Jockey Club's card, priced by one source (US2).
 - **SC-003**: The cost per reply is measured in the first week: about 3 cents (2026-11-30, 15 lookups for $0.32;
   search counted one query per call until then, so it may be low; re-read after a week of per-query counts).
 

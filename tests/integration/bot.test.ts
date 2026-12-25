@@ -2452,6 +2452,71 @@ describe('odds', () => {
     assert.match(none.replies[0]!.text, /^Which event\?/);
   });
 
+  // Live 2026-12-25: the odds search found no bookmakers for the Erica Handicap while the race post priced it.
+  const ericaCard =
+    '<td>Race 3 - ERICA HANDICAP</td> <td>Thursday, October 1, 2026, Sha Tin, 13:30</td>' +
+    '<td>Prize Money: $3,120,000</td><a href="Horse.aspx?horseid=HK_1">SERAPH GABRIEL</a>' +
+    '<a href="Horse.aspx?horseid=HK_2">ENSUED</a><a href="Horse.aspx?horseid=HK_3">BRAVEFIELD</a>';
+  const cardReader = async (url: string) => {
+    if (url.includes('2026/10/01') && url.includes('Racecourse=ST'))
+      return ericaCard;
+    throw new Error('HTTP 404');
+  };
+
+  test("a Hong Kong race on the card is priced from the card, one source, the race post's way", async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const { deps, replies } = await bot([[mention('191', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async (input) => {
+      inputs.push(input);
+      return inputs.length === 1
+        ? { text: memory('upcoming') }
+        : {
+            text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Seraph Gabriel", "odds": "1.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
+          };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(inputs.length, 2, 'the odds search, then the card');
+    assert.deepEqual(inputs[1]!.horses, ['Seraph Gabriel', 'Ensued', 'Bravefield']);
+    assert.equal(inputs[1]!.race_no, 3);
+    assert.equal(
+      replies[0]!.text,
+      'Erica Handicap: Seraph Gabriel 1:2 (1.50) · Bravefield 13:2 (7.40) · Ensued 8:1 (9.50)',
+    );
+    assert.equal(await oddsCosts(), 4, 'both calls recorded');
+  });
+
+  test('a card race priced with no search behind it gets the honest reply, never memory prices', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('192', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async () =>
+      ++calls === 1
+        ? { text: memory('upcoming') }
+        : {
+            searched: false,
+            text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
+          },
+    );
+    await pollMentions(deps, NOW);
+    assert.match(replies[0]!.text, /^Couldn't check the bookmakers/);
+  });
+
+  test('a match between two sides never reads the race cards', async () => {
+    let read = 0;
+    const { deps, replies } = await bot([[mention('193', '@vaticeno odds')]]);
+    deps.readHtml = async () => {
+      read++;
+      return '';
+    };
+    answering(deps, async () => ({
+      text: '{"found": true, "event": "Erica v Handicap", "status": "upcoming", "outcomes": []}',
+    }));
+    await pollMentions(deps, NOW);
+    assert.equal(read, 0);
+    assert.match(replies[0]!.text, /^No odds/);
+  });
+
   test('an unreadable answer is asked again and told to search, not answered "no odds"', async () => {
     const inputs: Record<string, unknown>[] = [];
     const { deps, replies } = await bot([[mention('152', '@vaticeno odds')]]);

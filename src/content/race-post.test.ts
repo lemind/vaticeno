@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { racePosterPrompt } from './event-image.js';
 import { oddsRatio, oddsText, priced, racePostText, restLine } from './race-post.js';
 import { weekendDays } from './race-run.js';
-import { parseCard } from './race-card.js';
+import { findRace, parseCard, runnersOnCard } from './race-card.js';
 
 const RACE = {
   name: 'Hong Kong Gold Cup',
@@ -104,4 +104,36 @@ test('a race card gives the race, its prize and its horses; another day gives no
   });
   assert.equal(parseCard(html, '2026-11-15', 'ST'), null);
   assert.equal(parseCard(html, '2026-11-14', 'HV'), null);
+});
+
+test('an odds answer finds its race on the card by name; another name finds none', async () => {
+  const html =
+    '<td>Race 3 - ERICA HANDICAP</td> <td>Saturday, December 26, 2026, Sha Tin, 13:30</td>' +
+    '<td>Prize Money: $3,120,000</td><a href="Horse.aspx?horseid=HK_1">SERAPH GABRIEL</a>' +
+    '<a href="Horse.aspx?horseid=HK_2">ENSUED</a>';
+  const read = async (url: string) => {
+    if (url.includes('2026/12/26') && url.includes('Racecourse=ST')) return html;
+    throw new Error('HTTP 404');
+  };
+  const days = ['2026-12-25', '2026-12-26'];
+  assert.equal((await findRace(read, days, 'Erica Handicap'))?.raceNo, 3);
+  assert.equal(
+    (await findRace(read, days, 'Sha Tin Race 3: the Erica Handicap'))?.raceNo,
+    3,
+  );
+  assert.equal(await findRace(read, days, 'Panasonic Cup'), null);
+  assert.equal(await findRace(read, days, 'Race'), null);
+});
+
+test('a race answer keeps card horses once each and reads nothing else', () => {
+  const horses = ['Seraph Gabriel', 'Ensued'];
+  assert.deepEqual(
+    runnersOnCard(
+      '{"runners": [{"horse": "seraph gabriel", "odds": "1.5"}, {"horse": "Seraph Gabriel", "odds": "2.0"}, {"horse": "Nobody", "odds": "5/1"}]}',
+      horses,
+    ),
+    [{ horse: 'Seraph Gabriel', odds: '1.5' }],
+  );
+  assert.deepEqual(runnersOnCard('no prices yet', horses), []);
+  assert.deepEqual(runnersOnCard('{"runners": [', horses), []);
 });

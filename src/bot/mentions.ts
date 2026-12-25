@@ -22,6 +22,7 @@ import { type ExtrasDeps, quoteReply, selfpromoReply } from './extras.js';
 import { logTopic, resolveQuoteTopic } from './quote-topic.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { type WagerDeps, wagerReply } from './wager.js';
+import type { HtmlReader } from '../content/race-card.js';
 import { OddsUnavailable, lookUpOdds } from './odds.js';
 import { alert, captureError } from '../observe.js';
 import {
@@ -50,6 +51,7 @@ export type BotDeps = ExtrasDeps &
     allowAuthor: (authorId: string) => boolean; // pre-launch gate: REPLY_ALLOWLIST_USER_IDS ('*' = anyone)
     caps: { perAuthorPerHour: number; perDay: number };
     statePath?: string;
+    readHtml?: HtmlReader; // the Jockey Club's race cards, for odds on a Hong Kong race
   };
 
 // slug: the claim this mention belongs to. quoteTopic: the page a deferred quote should try first, so a

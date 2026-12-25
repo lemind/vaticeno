@@ -10,6 +10,8 @@ then the small ones together in one line; versions deployed while it was open sh
   it. One without a search, or one that can't be read, is searched again, by the event's name when it has one. If
   that fails too, the bot says it couldn't check the bookmakers and asks to be tagged again, instead of "no odds".
 - `odds` judges whether an event is upcoming or finished against today's date.
+- `odds` on a Hong Kong race finds the race on the Jockey Club's card and prices its horses the way the Friday race
+  post does, taking the Jockey Club's own odds as the source.
 - The Friday race post skips prices that no search stands behind.
 - Smaller fixes: the README and the deploy script no longer mention the withdrawn Monday post.
 

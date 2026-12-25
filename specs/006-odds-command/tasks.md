@@ -68,6 +68,9 @@
   queue; the search rule adds a margin instead of multiplying (non-ASCII counted a token a character, `searchRan`,
   unit-tested); "no event" after a named event is not taken; costs recorded on every path, search-result tokens
   billed; `odds.v6` carries `today` and `again`; the Friday race post skips prices with no search behind them.
+- [x] T620b Live 2026-12-25, "No odds" again for "Erica Handicap" while the race post had the Jockey Club's prices:
+  a race on the Jockey Club's card is priced from the card the race post's way, one source per horse
+  (`src/bot/odds.ts`, `src/content/race-card.ts`).
 
 ## Dependencies
 
