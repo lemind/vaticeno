@@ -161,7 +161,8 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   the odds in the text. Tests: `src/content/race-post.test.ts`.
 - [x] T517n An event post only with odds (FR-021a, owner 2026-12-26; the Tokyo Daishoten went out unpriced): `eventOdds`
   in `src/content/event-run.ts` runs `lookUpOdds` (`src/bot/odds.ts`, which now returns the priced lines), and
-  `eventPostText` in `src/content/event-post.ts` writes them in the room left (`oddsText`'s `max`). Tests:
+  `eventPostText` in `src/content/event-post.ts` writes them in the room left (`oddsText`'s `max`). Topics bookmakers
+  never price (crypto, central banks, economic data, earnings, tech, space) left `src/content/topics.ts`. Tests:
   `src/content/event-check.test.ts`, `tests/integration/content.test.ts`.
 ---
 

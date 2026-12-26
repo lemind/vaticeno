@@ -7,7 +7,8 @@ then the small ones together in one line; versions deployed while it was open sh
 ## 1.19.0 — 2026-12-26
 
 - The bot's own event post goes out only for an event bookmakers take bets on, and shows their odds in the post.
-  An event with no prices is skipped, and the bot tries another topic.
+  An event with no prices is skipped, and the bot tries another topic. Topics bookmakers never price (crypto,
+  central banks, economic data, company earnings, tech and space) are no longer drawn.
 
 ## 1.18.1 — 2026-12-25
 
