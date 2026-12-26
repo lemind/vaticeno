@@ -717,10 +717,12 @@ type Grounded = (call: { instructionVersion: string }) => Promise<unknown>;
 const withOdds =
   (event: Grounded, odds: Record<string, unknown> = PRICED, calls?: string[]) =>
   async (call: { instructionVersion: string }) => {
-    if (call.instructionVersion !== 'odds.v6') return event(call);
+    if (call.instructionVersion !== 'odds.v7') return event(call);
     calls?.push(call.instructionVersion);
+    const json = JSON.stringify(odds);
     return {
-      text: JSON.stringify(odds),
+      // The sentences odds.v7 writes before its JSON, stating every price (owner 2026-12-26).
+      text: `The search found ${(json.match(/\d+(?:\.\d+)?/g) ?? []).join(', ')}.\n${json}`,
       urls: ['https://odds.example/a'],
       searched: true,
       costs: [ODDS_COST],
@@ -936,7 +938,7 @@ test('odds for another event, a finished one or an unrun search: not posted, the
   const unsearched = eventDeps(FOUND, TWO_SITES, {
     llm: {
       groundedAnswer: async (call: { instructionVersion: string }) =>
-        call.instructionVersion === 'odds.v6'
+        call.instructionVersion === 'odds.v7'
           ? { text: JSON.stringify(PRICED), urls: [], searched: false, costs: [] }
           : { text: JSON.stringify(FOUND), urls: Object.keys(TWO_SITES), costs: [] },
       groundedSearch: async () => ({ queries: [], urls: [], costs: [] }),

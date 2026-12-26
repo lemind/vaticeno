@@ -232,7 +232,7 @@ export function createLlmClient(options: {
     urls: string[];
     sites: string[];
     queries: string[];
-    searched: boolean; // the search tool ran, whether or not the model listed what it read
+    searched: boolean; // proven: the answer lists the pages it read or the queries it ran (owner 2026-12-26)
     toolTokens: number; // tokens of search results fed back to the model; logged to tell a search from memory
     promptTokens: number;
     costs: CallCost[];
@@ -295,9 +295,13 @@ export function createLlmClient(options: {
         cause: error,
       });
     }
-    // HACK(gemini): OBSERVED 2026-12-03, no groundingMetadata after a search; results show as tokens. See specs/006-odds-command/spec.md.
-    // REVISIT: when the model returns groundingChunks again, or odds.lookup logs show this rule misjudging.
-    const searched = searchRan({
+    // Only a listed page or query proves a search; an answer without one may be the model's memory (owner
+    // 2026-12-26). Our odds and race prompts ask for sentences before the JSON, which brings the list back.
+    const searched = urls.length > 0 || queries.length > 0;
+    // HACK(gemini): OBSERVED 2026-12-26 (12 probe calls, specs/006-odds-command/spec.md): a JSON-only answer comes
+    // back with no groundingMetadata even when it searched. Used for the bill alone, never as proof.
+    // REVISIT: when JSON-only answers list their searches again.
+    const ranUnlisted = searchRan({
       pages: urls.length,
       queries: queries.length,
       toolTokens,
@@ -306,7 +310,7 @@ export function createLlmClient(options: {
     });
     const costs: CallCost[] = [modelCost(call.model, 'search', usage)];
     // Billed per query the model ran; a search that listed none is charged as one (UNRECONCILED: the real count).
-    const searchUnits = queries.length || (searched ? 1 : 0);
+    const searchUnits = queries.length || (ranUnlisted ? 1 : 0);
     if (searchUnits > 0) {
       costs.push({
         provider: 'google_search',
@@ -333,7 +337,8 @@ function ownTokens(text: string): number {
   return ascii / 4 + (text.length - ascii);
 }
 
-// A search ran: it listed pages or queries, results came back as tool tokens, or the prompt outgrew our own text.
+// A search probably ran: it listed pages or queries, results came back as tool tokens, or the prompt outgrew our
+// own text. For the bill only; the proof of a search is a listed page or query.
 export function searchRan(facts: {
   pages: number;
   queries: number;
@@ -347,6 +352,26 @@ export function searchRan(facts: {
     facts.toolTokens > 0 ||
     facts.promptTokens - ownTokens(facts.ownText) > SEARCH_MARGIN_TOKENS
   );
+}
+
+// The sentences an answer writes before its JSON (odds.v7, race.v3): what the search found, in the model's words.
+export function sentencesOf(text: string): string {
+  const start = text.indexOf('{');
+  return start >= 0 ? text.slice(0, start) : text;
+}
+
+// A decimal price the sentences state, as a decimal ("7.50") or a fraction ("13/2" is 7.5); a price the model put
+// in its JSON but never wrote in its sentences is not one the search found (owner 2026-12-26).
+export function statesPrice(sentences: string, decimal: number): boolean {
+  const said = [
+    ...[...sentences.matchAll(/(\d+)\s*\/\s*(\d+)/g)].map(
+      (m) => Number(m[1]) / Number(m[2]) + 1,
+    ),
+    ...[...sentences.replace(/\d+\s*\/\s*\d+/g, ' ').matchAll(/\d+(?:\.\d+)?/g)].map(
+      (m) => Number(m[0]),
+    ),
+  ];
+  return said.some((n) => Math.abs(n - decimal) < 0.011);
 }
 
 // The JSON object in a free-text answer (it may be wrapped in a code fence or a sentence).

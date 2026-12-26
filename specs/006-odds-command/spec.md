@@ -61,14 +61,14 @@ the card falls through to the named search. The answer still counts only with a 
 - An event already finished: no bookmaker prices it → the "no prices" reply.
 - An event under way (owner, 2026-11-21): no in-play odds, ever → "It's live now — I don't give in-play odds."
   The search says whether the event is upcoming, live or finished (instruction `odds.v6`).
-- A card named without a fight means its main event (2026-11-28, Oliveira v Lopes under a UFC 335 poster). An
-  answer is not dropped for listing no pages: the answer model lists none even when it searched (2026-12-03, Abu
-  Dhabi Grand Prix: every reply since 11-28 had been "no odds").
+- A card named without a fight means its main event (2026-11-28, Oliveira v Lopes under a UFC 335 poster).
 - An answer counts only after a search (2026-12-25, "Erica Handicap": no search, the named search timed out, and
-  "no odds" was posted). A search is told by the pages or queries listed, the search results' tool tokens, or a
-  prompt at least 400 tokens over our own text (2026-12-03: 741 tokens unsearched, 1.5k–10k searched, under
-  `odds.v4`; the margin is UNRECONCILED until the lookup logs confirm it). An answer with none, or one that cannot be
-  read, is asked again: by the event's name when it named one, and told to search the web now. A second such
+  "no odds" was posted). Proof of a search is the pages or queries the answer lists, nothing else (owner
+  2026-12-26): over the month before, all 21 logged answers listed none, and 12 probe calls showed why — an answer
+  in bare JSON comes back with no list even when it searched, while one that first writes what it found in plain
+  sentences lists its searches (`odds.v7`, `race.v3`). So the answer writes its sentences, naming each bookmaker's
+  price, then the JSON, and a price in the JSON that the sentences never state is dropped. An answer with no list, or
+  one that cannot be read, is asked again: by the event's name when it named one, and told to search the web now. A second such
   answer gets "Couldn't check the bookmakers just now — tag me with odds again in a few minutes.", never "no odds"
   or prices from memory. "No event" after an answer that named one is not taken; twice "no event" is. An outage on
   the second call after a first with no search retries the mention; the first call's cost is recorded. Every answer

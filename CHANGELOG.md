@@ -11,6 +11,9 @@ then the small ones together in one line; versions deployed while it was open sh
   central banks, economic data, company earnings, tech and space) are no longer drawn.
 - The odds in an event post must be for that very event and from at least two bookmakers. An event nobody prices
   is not looked up again for three days, and the owner's email says why each event was skipped.
+- Odds count only with proof: the bot uses a price only when the search behind it is listed and the model's own
+  account of what it found states that price. Prices the model may have remembered are never shown, in `odds`
+  replies, event posts or the Friday race post.
 
 ## 1.18.1 — 2026-12-25
 

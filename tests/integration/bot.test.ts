@@ -2171,6 +2171,11 @@ describe('a refusal is not a dead end (FR-033)', () => {
 
 // Spec 006: approximate bookmaker odds on request.
 describe('odds', () => {
+  // The sentences odds.v7 and race.v3 write before their JSON, stating every number in it (owner 2026-12-26).
+  const stated = (text: string) =>
+    text.includes('{')
+      ? `The search found ${(text.match(/\d+(?:\.\d+)?/g) ?? []).join(', ')}.\n${text}`
+      : text;
   const answering = (
     deps: BotDeps,
     answer: (
@@ -2188,6 +2193,7 @@ describe('odds', () => {
           urls: given.searched === false ? [] : ['https://odds.example/fight'],
           searched: true,
           ...given,
+          text: stated(given.text),
           costs: [
             { provider: 'gemini', operation: 'search', units: 1, usdCost: 0.01 },
             {
@@ -2275,21 +2281,34 @@ describe('odds', () => {
     );
   });
 
-  test('an answer is not dropped for listing no pages: the answer model never lists them', async () => {
+  test("a price the answer's sentences never state is dropped: the JSON alone may be memory (2026-12-26)", async () => {
     const { deps, replies } = await bot([[mention('148', '@vaticeno give odds')]]);
-    answering(deps, async () => ({
-      urls: [],
-      text: JSON.stringify({
-        found: true,
-        event: 'Abu Dhabi Grand Prix',
-        outcomes: [
-          { name: 'Verstappen', prices: [2.5, 2.75] },
-          { name: 'Antonelli', prices: [3, 2.8] },
-        ],
+    deps.llm = {
+      ...deps.llm,
+      groundedAnswer: async () => ({
+        urls: ['https://odds.example/f1'],
+        searched: true,
+        costs: [],
+        text:
+          'Verstappen is 2.50 at one bookmaker and 11/4 at another; Antonelli 3.00 at both.\n' +
+          JSON.stringify({
+            found: true,
+            event: 'Abu Dhabi Grand Prix',
+            status: 'upcoming',
+            outcomes: [
+              { name: 'Verstappen', prices: [2.5, 3.75] },
+              { name: 'Antonelli', prices: [3, 3] },
+              { name: 'Norris', prices: [4.5, 4.6] },
+            ],
+          }),
       }),
-    }));
+    } as unknown as BotDeps['llm'];
     await pollMentions(deps, NOW);
-    assert.match(replies[0]!.text, /Verstappen/);
+    // Norris's prices were never said, so Norris is dropped; 11/4 is Verstappen's 3.75.
+    assert.equal(
+      replies[0]!.text,
+      'Abu Dhabi Grand Prix: Antonelli 2:1 (3.00) · Verstappen 6:4–11:4 (2.50–3.75)',
+    );
   });
 
   test('a live event gets the in-play reply; an upcoming one with no prices is searched once more', async () => {
