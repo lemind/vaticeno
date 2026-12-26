@@ -1,8 +1,9 @@
 // The bot's own event post (spec 005 US3a): a topic drawn by weight, in season, a model with web search proposes the nearest
-// big event, two pages the code reads confirm it, and a fixed template says it. Every day, only in a free own-post
-// slot; at most three topics, then nothing that day.
+// big event, two pages the code reads confirm it, bookmakers price it (FR-021a), and a fixed template says it. Every
+// day, only in a free own-post slot; at most three topics, then nothing that day.
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
+import { lookUpOdds, OddsUnavailable } from '../bot/odds.js';
 import { feedPosts } from '../db/schema.js';
 import { type CallCost, LlmSchemaError } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
@@ -16,7 +17,7 @@ import {
   type FoundEvent,
   type ReadPage,
 } from './event-check.js';
-import { eventPostText } from './event-post.js';
+import { eventPostText, type EventOdds } from './event-post.js';
 import type { OriginalDeps } from './original-run.js';
 import { saveCosts } from './quote.js';
 import { markPosted, recordPostFailure, reserveSlot, utcDay } from './slots.js';
@@ -136,7 +137,13 @@ export async function runEventPost(
       );
       continue;
     }
-    const text = eventPostText(event, random);
+    // An event nobody takes bets on is not posted: there is nothing to stake on it (owner 2026-12-26).
+    const odds = await eventOdds(deps, event, now);
+    if (!odds) {
+      why.push(`${named}: no bookmaker prices it`);
+      continue;
+    }
+    const text = eventPostText(event, odds, random);
     if (!text) {
       why.push(`${named}: too long for the post template`);
       continue;
@@ -196,6 +203,45 @@ async function findEvent(
     throw error; // an outage fails the run; nothing is posted
   } finally {
     await saveCosts(deps, costs);
+  }
+}
+
+// The odds command's lookup (spec 006) for the event, its cost a feed cost (FR-023). An outage fails the run, as
+// in findEvent; no prices, a finished or a live event is null.
+async function eventOdds(
+  deps: EventDeps,
+  event: FoundEvent,
+  now: Date,
+): Promise<EventOdds | null> {
+  let costs: CallCost[] = [];
+  try {
+    const where = event.place ? ` at ${event.place}` : '';
+    const found = await lookUpOdds(
+      deps,
+      {
+        prediction: null,
+        conversation: [`user: ${event.name}, ${event.date}${where}`],
+        request: 'odds',
+        today: utcDay(now),
+      },
+      now,
+    );
+    costs = found.costs;
+    log('info', 'event odds looked up', {
+      event: 'feed.event_odds',
+      name: event.name,
+      date: event.date,
+      outcome: found.outcome,
+    });
+    return found.outcome === 'odds' && found.priced ? found.priced : null;
+  } catch (error) {
+    if (error instanceof OddsUnavailable) costs = error.costs;
+    throw error;
+  } finally {
+    await saveCosts(
+      deps,
+      costs.map((cost) => ({ ...cost, operation: 'feed_model' as const })),
+    );
   }
 }
 

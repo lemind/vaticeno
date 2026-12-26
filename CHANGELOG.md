@@ -4,6 +4,11 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.19.0 — 2026-12-26
+
+- The bot's own event post goes out only for an event bookmakers take bets on, and shows their odds in the post.
+  An event with no prices is skipped, and the bot tries another topic.
+
 ## 1.18.1 — 2026-12-25
 
 - `odds` no longer answers "no odds" from the model's memory: an answer counts only when a web search stands behind

@@ -1,6 +1,6 @@
 {
   "name": "vaticeno",
-  "version": "1.18.1",
+  "version": "1.19.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings",

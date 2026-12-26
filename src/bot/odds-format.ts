@@ -93,21 +93,23 @@ const priced = (line: OddsLine, max: number, exact: boolean) =>
 // The reply text, or null when fewer than two outcomes are priced by two bookmakers. Too long never means
 // "not priced": names are cut shorter, then a race names fewer runners, until it fits one post (FR-005).
 // `exact`: one source's prices (a Hong Kong race's card, T620b), written as exact fractions, never laddered.
+// `max`: the room left, when the odds share a post (the event post, 005 FR-021a); null when they cannot fit it.
 export function oddsText(
   event: string,
   found: readonly OddsLine[],
   exact = false,
+  max = X_MAX_CHARS,
 ): string | null {
   const lines = found.filter((line) => clean(line.name, 40)); // a name that was only a link says nothing
   if (lines.length < 2) return null;
   const race = lines.length > TOP + 1; // more than six outcomes: five named, a range for the rest
   const counts = race ? [TOP, 4, 3, 2] : [lines.length];
   let text = '';
-  for (const max of [40, 20, 12])
+  for (const nameMax of [40, 20, 12])
     for (const count of counts) {
       const named = lines.slice(0, count);
       const rest = lines.slice(count);
-      const parts = named.map((line) => priced(line, max, exact));
+      const parts = named.map((line) => priced(line, nameMax, exact));
       if (rest.length > 0) {
         const low = Math.min(...rest.map((l) => l.low));
         const high = Math.max(...rest.map((l) => l.high));
@@ -116,7 +118,7 @@ export function oddsText(
       const body = parts.join(' · ');
       const head = clean(event, 60);
       for (text of head ? [`${head}: ${body}`, `${body}`] : [`${body}`])
-        if (weightedLength(text) <= X_MAX_CHARS) return text;
+        if (weightedLength(text) <= max) return text;
     }
-  return text; // twelve-letter names and two runners always fit; kept for the type
+  return null; // in a whole post, twelve-letter names and two runners always fit
 }

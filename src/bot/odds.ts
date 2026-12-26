@@ -18,7 +18,7 @@ import {
 } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
-import { averaged, oddsText } from './odds-format.js';
+import { averaged, oddsText, type OddsLine } from './odds-format.js';
 
 // Lenient on purpose: one odd row (a price as "2.5", a null, a long name) is dropped, never the whole answer.
 const Answer = z.union([
@@ -67,6 +67,8 @@ export type OddsLookup = {
   outcome: 'odds' | 'no_prices' | 'no_event' | 'live' | 'unchecked';
   text: string | null;
   costs: CallCost[]; // recorded as `odds` (FR-007)
+  // With `odds`: the prices behind the text, for a post that writes them in its own room (005 FR-021a).
+  priced?: { lines: OddsLine[]; exact: boolean };
 };
 
 export type OddsInput = {
@@ -209,7 +211,7 @@ async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
     .sort((a, b) => a.decimal - b.decimal);
   const text = oddsText(card.name, lines, true);
   return text
-    ? { outcome: 'odds', text, costs }
+    ? { outcome: 'odds', text, costs, priced: { lines, exact: true } }
     : { outcome: 'no_prices', text: null, costs };
 }
 
@@ -281,10 +283,11 @@ async function askOnce(
   const event = parsed.data.event || undefined;
   if (parsed.data.status === 'live') return asked('live', { event });
   if (parsed.data.status === 'finished') return asked('no_prices', { event });
-  const text = searched ? oddsText(parsed.data.event, averaged(outcomes)) : null;
+  const lines = averaged(outcomes);
+  const text = searched ? oddsText(parsed.data.event, lines) : null;
   return text
     ? {
-        lookup: { outcome: 'odds', text, costs },
+        lookup: { outcome: 'odds', text, costs, priced: { lines, exact: false } },
         usable: true,
         noEvent: false,
         upcoming: true,

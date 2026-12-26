@@ -159,6 +159,10 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   (FR-025a, live 2026-12-25): `readPosterText` in `src/llm/image.ts`, `src/llm/instructions/poster-read.v2.md`,
   `posterMatches` in `src/content/race-post.ts`, `checkedPoster` in `src/content/race-run.ts`; a failed upload sends
   the odds in the text. Tests: `src/content/race-post.test.ts`.
+- [x] T517n An event post only with odds (FR-021a, owner 2026-12-26; the Tokyo Daishoten went out unpriced): `eventOdds`
+  in `src/content/event-run.ts` runs `lookUpOdds` (`src/bot/odds.ts`, which now returns the priced lines), and
+  `eventPostText` in `src/content/event-post.ts` writes them in the room left (`oddsText`'s `max`). Tests:
+  `src/content/event-check.test.ts`, `tests/integration/content.test.ts`.
 ---
 
 ## Dependencies

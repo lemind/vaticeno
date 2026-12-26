@@ -286,6 +286,12 @@ best — and changes next week's mix from it.
 - **FR-021**: The text is a fixed template with three slots — event, date, place — and one of a few fixed closing
   lines ("Have a call? Tag Vaticeno before it starts."). No free model text, no link, no @mention, no hashtag, no
   prediction; "scheduled for", never "will". Checked like every own-feed post.
+- **FR-021a**: An event is posted only when bookmakers price it (owner, 2026-12-26: an event nobody takes bets on
+  gives nothing to stake). After the two pages confirm it, the odds command's lookup (spec 006) runs on it; unless it
+  finds the event upcoming with at least two outcomes priced by two bookmakers, the topic is given up like an
+  unconfirmed one. The post carries those odds on their own line, "Odds: …", written as the odds reply writes them,
+  between the sentence and the closing line; names are cut shorter and a race names fewer runners until the whole
+  post fits. The odds are the bookmakers', not a prediction of ours. Their calls are feed costs, under the cap.
 - **FR-022**: The same event is never posted twice; its name and date are kept as the post's payload (our own
   derived data, not page text: constitution V).
 - **FR-023**: Every model, search and page read is cost-logged; the feed's daily spend cap covers them. Event posts

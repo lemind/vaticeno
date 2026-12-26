@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { confirmedBy, keyWords } from './event-check.js';
+import { averaged } from '../bot/odds-format.js';
+import { weightedLength, X_MAX_CHARS } from '../replies/templates.js';
 import { eventPostText } from './event-post.js';
 import { posterPrompt } from './event-image.js';
 
@@ -38,13 +40,40 @@ test('an event counts only when two different sites give its name and its date',
   );
 });
 
-test('the event post is the template, and refuses a slot carrying a link or a handle', () => {
+test('the event post is the template with the odds, and refuses a slot carrying a link or a handle', () => {
+  const odds = {
+    lines: averaged([
+      { name: 'Crystal Palace', prices: [4, 4] },
+      { name: 'Liverpool', prices: [2, 2] },
+      { name: 'Draw', prices: [3.5, 3.5] },
+    ]),
+    exact: false,
+  };
   assert.equal(
-    eventPostText(EVENT, () => 0),
-    'Crystal Palace vs Liverpool is scheduled for Sun 8 Nov at Selhurst Park, London.\n\nHave a call? Tag Vaticeno before it starts.',
+    eventPostText(EVENT, odds, () => 0),
+    'Crystal Palace vs Liverpool is scheduled for Sun 8 Nov at Selhurst Park, London.\n\n' +
+      'Odds: Liverpool 1:1 (2.00) · Draw 5:2 (3.50) · Crystal Palace 3:1 (4.00)\n\n' +
+      'Have a call? Tag Vaticeno before it starts.',
   );
-  assert.equal(eventPostText({ ...EVENT, name: 'Final @UEFA' }), null);
-  assert.equal(eventPostText({ ...EVENT, place: 'see bbc.com' }), null);
+  assert.equal(eventPostText({ ...EVENT, name: 'Final @UEFA' }, odds), null);
+  assert.equal(eventPostText({ ...EVENT, place: 'see bbc.com' }, odds), null);
+  assert.equal(
+    eventPostText(EVENT, { lines: odds.lines.slice(0, 1), exact: false }),
+    null,
+    'one priced outcome is no odds',
+  );
+  // A full field still fits the one post: fewer runners named, shorter names.
+  const field = averaged(
+    Array.from({ length: 14 }, (_, i) => ({
+      name: `Runner With A Long Name ${i}`,
+      prices: [3 + i, 3.2 + i],
+    })),
+  );
+  const race = eventPostText(
+    { name: 'Tokyo Daishoten', date: '2026-12-29', place: 'Oi Racecourse, Tokyo' },
+    { lines: field, exact: false },
+  );
+  assert.ok(race && weightedLength(race) <= X_MAX_CHARS && /rest /.test(race));
 });
 
 test('the poster sells the event: its name, date and place, flags or colours, no crest or real face', () => {
