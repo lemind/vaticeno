@@ -164,6 +164,11 @@ done by the owner in the X app; their drafts live in `specs/005-x-growth/content
   `eventPostText` in `src/content/event-post.ts` writes them in the room left (`oddsText`'s `max`). Topics bookmakers
   never price (crypto, central banks, economic data, earnings, tech, space) left `src/content/topics.ts`. Tests:
   `src/content/event-check.test.ts`, `tests/integration/content.test.ts`.
+- [x] T517o Review of T517n (2026-12-26): the odds must be for the confirmed event (`sameEvent`) and from two
+  bookmakers; the slots checked before any paid call (`eventSentence`); each skip says its reason; an unpriced
+  event kept as `skipped` for three days (`drizzle/0037_feed_skipped.sql`); five or six outcomes fit (fewer named,
+  the rest as a range), every closing line tried; constitution 2.15.0, decision 009, spec 006 FR-006/FR-007 and
+  `docs/content-rules.md` amended.
 ---
 
 ## Dependencies

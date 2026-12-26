@@ -871,7 +871,7 @@ test('a day whose own-post slot is taken costs no search', async () => {
   assert.equal(deps.searches.length, 0);
 });
 
-test('an event no bookmaker prices is not posted: the next topic is tried, then nothing (owner 2026-12-26)', async () => {
+test('an event no bookmaker prices is not posted, and is not looked up again for three days (owner 2026-12-26)', async () => {
   const sent: string[] = [];
   const unpriced = { ...PRICED, outcomes: [] };
   const deps = eventDeps(
@@ -886,22 +886,66 @@ test('an event no bookmaker prices is not posted: the next topic is tried, then 
     unpriced,
   );
   const run = await runEventPost(deps, TUESDAY, () => 0);
-  assert.equal(run.done, 'no_event');
-  assert.ok(
-    run.done === 'no_event' && run.why.some((w) => /no bookmaker prices it/.test(w)),
-  );
   assert.deepEqual(sent, []);
-  // The named search ran once after the first unpriced answer (spec 006): two calls for the first topic.
-  assert.equal(deps.oddsCalls.length >= 2, true);
-  // A finished event is no odds either.
-  const over = eventDeps(
-    FOUND,
-    TWO_SITES,
-    {},
-    { ...PRICED, status: 'finished', outcomes: [] },
+  assert.ok(run.done === 'no_event');
+  // The first topic pays for the lookup and its named second search (spec 006); the next two find the same event
+  // and are told it has no odds, at no cost.
+  assert.deepEqual(run.why, [
+    'football: Crystal Palace vs Liverpool (2026-11-08): no bookmaker prices it',
+    'american-football: Crystal Palace vs Liverpool (2026-11-08): already found without odds',
+    'basketball: Crystal Palace vs Liverpool (2026-11-08): already found without odds',
+  ]);
+  assert.equal(deps.oddsCalls.length, 2);
+  const rows = await t.sql`select status, slot from feed_posts`;
+  assert.deepEqual(
+    rows.map((r) => [r.status, r.slot]),
+    [['skipped', null]],
+    'kept, holding no slot',
   );
-  assert.equal((await runEventPost(over, TUESDAY, () => 0)).done, 'no_event');
-  assert.equal((await t.sql`select count(*)::int as n from feed_posts`)[0]!.n, 0);
+  // Wednesday: not priced again.
+  const again = eventDeps(FOUND, TWO_SITES, {}, unpriced);
+  assert.equal(
+    (await runEventPost(again, new Date('2026-11-04T15:11:00Z'), () => 0)).done,
+    'no_event',
+  );
+  assert.equal(again.oddsCalls.length, 0);
+});
+
+test('odds for another event, a finished one or an unrun search: not posted, the reason told', async () => {
+  const cases: Array<[Record<string, unknown>, RegExp, number]> = [
+    [
+      { ...PRICED, event: 'Liverpool v Arsenal' },
+      /the odds found are for "Liverpool v Arsenal"/,
+      0,
+    ],
+    [{ ...PRICED, status: 'finished', outcomes: [] }, /no bookmaker prices it/, 1],
+  ];
+  for (const [odds, reason, skipped] of cases) {
+    await t.sql`delete from feed_posts`;
+    const run = await runEventPost(
+      eventDeps(FOUND, TWO_SITES, {}, odds),
+      TUESDAY,
+      () => 0,
+    );
+    assert.ok(run.done === 'no_event' && reason.test(run.why[0]!), String(reason));
+    const [row] =
+      await t.sql`select count(*)::int as n from feed_posts where status = 'skipped'`;
+    assert.equal(row!.n, skipped);
+  }
+  await t.sql`delete from feed_posts`;
+  const unsearched = eventDeps(FOUND, TWO_SITES, {
+    llm: {
+      groundedAnswer: async (call: { instructionVersion: string }) =>
+        call.instructionVersion === 'odds.v6'
+          ? { text: JSON.stringify(PRICED), urls: [], searched: false, costs: [] }
+          : { text: JSON.stringify(FOUND), urls: Object.keys(TWO_SITES), costs: [] },
+      groundedSearch: async () => ({ queries: [], urls: [], costs: [] }),
+    },
+  } as unknown as Partial<EventDeps>);
+  const run = await runEventPost(unsearched, TUESDAY, () => 0);
+  assert.ok(
+    run.done === 'no_event' && /the odds search did not run/.test(run.why[0]!),
+  );
 });
 
 test('an event post carries its poster; a failed poster still posts the text', async () => {

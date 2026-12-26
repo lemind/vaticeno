@@ -67,8 +67,9 @@ export type OddsLookup = {
   outcome: 'odds' | 'no_prices' | 'no_event' | 'live' | 'unchecked';
   text: string | null;
   costs: CallCost[]; // recorded as `odds` (FR-007)
-  // With `odds`: the prices behind the text, for a post that writes them in its own room (005 FR-021a).
-  priced?: { lines: OddsLine[]; exact: boolean };
+  // With `odds`: the event priced and its prices, for a post that checks the event and writes them in its own room
+  // (005 FR-021a). `exact`: one source, a Hong Kong race's card.
+  priced?: { event: string; lines: OddsLine[]; exact: boolean };
 };
 
 export type OddsInput = {
@@ -211,7 +212,12 @@ async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
     .sort((a, b) => a.decimal - b.decimal);
   const text = oddsText(card.name, lines, true);
   return text
-    ? { outcome: 'odds', text, costs, priced: { lines, exact: true } }
+    ? {
+        outcome: 'odds',
+        text,
+        costs,
+        priced: { event: card.name, lines, exact: true },
+      }
     : { outcome: 'no_prices', text: null, costs };
 }
 
@@ -287,7 +293,12 @@ async function askOnce(
   const text = searched ? oddsText(parsed.data.event, lines) : null;
   return text
     ? {
-        lookup: { outcome: 'odds', text, costs, priced: { lines, exact: false } },
+        lookup: {
+          outcome: 'odds',
+          text,
+          costs,
+          priced: { event: parsed.data.event, lines, exact: false },
+        },
         usable: true,
         noEvent: false,
         upcoming: true,

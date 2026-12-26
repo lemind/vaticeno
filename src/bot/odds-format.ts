@@ -91,7 +91,7 @@ const priced = (line: OddsLine, max: number, exact: boolean) =>
   `${clean(line.name, max)} ${span(line.low, line.high, true, exact)}`;
 
 // The reply text, or null when fewer than two outcomes are priced by two bookmakers. Too long never means
-// "not priced": names are cut shorter, then a race names fewer runners, until it fits one post (FR-005).
+// "not priced": names are cut shorter, then fewer outcomes named and the rest given as one range (FR-005).
 // `exact`: one source's prices (a Hong Kong race's card, T620b), written as exact fractions, never laddered.
 // `max`: the room left, when the odds share a post (the event post, 005 FR-021a); null when they cannot fit it.
 export function oddsText(
@@ -103,22 +103,28 @@ export function oddsText(
   const lines = found.filter((line) => clean(line.name, 40)); // a name that was only a link says nothing
   if (lines.length < 2) return null;
   const race = lines.length > TOP + 1; // more than six outcomes: five named, a range for the rest
-  const counts = race ? [TOP, 4, 3, 2] : [lines.length];
+  const most = race ? TOP : lines.length;
+  const counts = Array.from({ length: most - 1 }, (_, i) => most - i);
+  const widths = [40, 20, 12];
+  // A race names fewer runners before it cuts names; a match or a field of six cuts names first, and names fewer
+  // only when even twelve letters do not fit (the event post's room, 005 FR-021a).
+  const tries = race
+    ? widths.flatMap((nameMax) => counts.map((count) => ({ nameMax, count })))
+    : counts.flatMap((count) => widths.map((nameMax) => ({ nameMax, count })));
   let text = '';
-  for (const nameMax of [40, 20, 12])
-    for (const count of counts) {
-      const named = lines.slice(0, count);
-      const rest = lines.slice(count);
-      const parts = named.map((line) => priced(line, nameMax, exact));
-      if (rest.length > 0) {
-        const low = Math.min(...rest.map((l) => l.low));
-        const high = Math.max(...rest.map((l) => l.high));
-        parts.push(`rest ${span(low, high, false, exact)}`);
-      }
-      const body = parts.join(' · ');
-      const head = clean(event, 60);
-      for (text of head ? [`${head}: ${body}`, `${body}`] : [`${body}`])
-        if (weightedLength(text) <= max) return text;
+  for (const { nameMax, count } of tries) {
+    const named = lines.slice(0, count);
+    const rest = lines.slice(count);
+    const parts = named.map((line) => priced(line, nameMax, exact));
+    if (rest.length > 0) {
+      const low = Math.min(...rest.map((l) => l.low));
+      const high = Math.max(...rest.map((l) => l.high));
+      parts.push(`rest ${span(low, high, false, exact)}`);
     }
-  return null; // in a whole post, twelve-letter names and two runners always fit
+    const body = parts.join(' · ');
+    const head = clean(event, 60);
+    for (text of head ? [`${head}: ${body}`, `${body}`] : [`${body}`])
+      if (weightedLength(text) <= max) return text;
+  }
+  return null; // only a room too small for two runners with twelve-letter names
 }

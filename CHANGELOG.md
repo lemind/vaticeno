@@ -9,6 +9,8 @@ then the small ones together in one line; versions deployed while it was open sh
 - The bot's own event post goes out only for an event bookmakers take bets on, and shows their odds in the post.
   An event with no prices is skipped, and the bot tries another topic. Topics bookmakers never price (crypto,
   central banks, economic data, company earnings, tech and space) are no longer drawn.
+- The odds in an event post must be for that very event and from at least two bookmakers. An event nobody prices
+  is not looked up again for three days, and the owner's email says why each event was skipped.
 
 ## 1.18.1 — 2026-12-25
 

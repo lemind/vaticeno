@@ -108,7 +108,13 @@ export const FEED_KINDS = [
   'event',
 ] as const;
 // dry_run: the pick the owner reviews before posting is switched on — recorded, but it holds no slot.
-export const FEED_STATUSES = ['reserved', 'posted', 'failed', 'dry_run'] as const;
+export const FEED_STATUSES = [
+  'reserved',
+  'posted',
+  'failed',
+  'dry_run',
+  'skipped',
+] as const;
 
 // `col IN ('a','b')` for a CHECK constraint; values are our own constants, never user input.
 function oneOf(column: AnyPgColumn, values: readonly string[]) {
@@ -441,7 +447,7 @@ export const feedPosts = pgTable(
     // A dry-run pick never held a slot at all.
     check(
       'feed_posts_slot_check',
-      sql`(${t.status} in ('failed', 'dry_run')) = (${t.slot} is null) and (${t.slot} is null or ${t.slot} >= 1)`,
+      sql`(${t.status} in ('failed', 'dry_run', 'skipped')) = (${t.slot} is null) and (${t.slot} is null or ${t.slot} >= 1)`,
     ),
     // A repost (a pool one, or a receipt of our verdict reply) creates no post of ours, so it has no posted id.
     check(

@@ -100,13 +100,14 @@ the card falls through to the named search. The answer still counts only with a 
 - **FR-004**: Each price is shown in classic fractional form, rounded to the nearest common price, with its decimal
   odds beside it to two places (`2:1 (3.00)`); the race's range is fractional only. No American odds.
 - **FR-005**: A race (more than six outcomes) shows the five shortest prices and one range for the rest; the reply
-  fits one post — names are shortened, then fewer runners named, never "no prices" for being too long.
+  fits one post — names are shortened, then fewer runners named (fewer outcomes, the rest as one range, when a
+  match shares a post: 005 FR-021a), never "no prices" for being too long.
 - **FR-006**: The reply is the odds alone (no "about, from N bookmakers", owner 2026-11-19); it names no bookmaker,
   carries no link, never a tip or
-  "bet now"; these odds appear nowhere else — not in the feed, a verdict or a wager page. The weekly race post's
-  own odds (005 FR-025) are unchanged.
+  "bet now"; these odds appear nowhere else — not in a verdict or a wager page, and in the feed only on the event
+  post's odds line (005 FR-021a, 2026-12-26). The weekly race post's own odds (005 FR-025) are unchanged.
 - **FR-007**: No daily cap; every call's cost is recorded under its own operation, `odds`; existing per-author reply
-  limits and STOP apply.
+  limits and STOP apply. The event post's lookups are feed costs (`feed_model`), under the feed's cap (005 FR-021a).
 - **FR-008**: Nothing is stored but the cost row and the mention's answered id.
 - **FR-009**: `odds` is listed in the help reply and in the front page's command table.
 
