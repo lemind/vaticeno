@@ -1,9 +1,9 @@
 // The rule that tells a grounded answer's search from the model's memory (spec 006 T620).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { searchRan } from './client.js';
+import { searchRan, sentencesOf, statesPrice } from './client.js';
 
-const english = 'x'.repeat(2800); // ~700 tokens of our own text, as odds.v6 plus a short request
+const english = 'x'.repeat(2800); // ~700 tokens of our own text, as odds.v7 plus a short request
 const none = { pages: 0, queries: 0, toolTokens: 0 };
 
 test('listed pages, queries or tool tokens are a search', () => {
@@ -35,4 +35,20 @@ test('a long thread does not hide a search: the margin is added, not multiplied'
 test('a thread in Japanese is not taken for a search: other characters count a token each', () => {
   const japanese = english + 'エリカ賞'.repeat(400); // 1,600 characters, ~1,600 tokens
   assert.equal(searchRan({ ...none, promptTokens: 2300, ownText: japanese }), false);
+});
+
+test('a price counts only when the sentences before the JSON state it, as a decimal or a fraction', () => {
+  const said = sentencesOf(
+    'Paddy Power has Palace at 7.00 and Arsenal 4/9; bwin has the draw at 5.\n{"prices": [9.9]}',
+  );
+  assert.ok(!said.includes('9.9'), 'the JSON is not the sentences');
+  assert.ok(statesPrice(said, 7));
+  assert.ok(statesPrice(said, 1.44), '4/9 is 1.44');
+  assert.ok(statesPrice(said, 5));
+  assert.ok(!statesPrice(said, 9.9));
+  assert.ok(!statesPrice(said, 4), 'the 4 of 4/9 is no price');
+  assert.ok(
+    !statesPrice(sentencesOf('{"prices": [2.5]}'), 2.5),
+    'no sentences, nothing stated',
+  );
 });

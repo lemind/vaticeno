@@ -49,13 +49,14 @@ and queues it: `npm run content:queue -- add "…" [--on YYYY-MM-DD]`.
 
 Direct, a little playful, sceptical of vague predictions, neutral about teams, parties and market direction.
 Never a tip, odds, "bet now", "to the moon", fake urgency or a prediction of Vaticeno's own. English. (Odds appear
-only in a reply to `@vaticeno odds`, and in the weekly race post — spec 006, ADR 009.)
+only in a reply to `@vaticeno odds`, on the event post's odds line and in the weekly race post — spec 006, ADR 009,
+spec 005 FR-021a.)
 
 ## Event posts
 
 Topics: `src/content/topics.ts` — ten sports (football, American football, basketball, tennis, F1, horse racing,
-cricket, baseball, combat sports, golf) and eight others (crypto, central banks, economic data, earnings,
-politics, tech, space, awards), all alike. `npm run content:topic` draws one by hand. A poster image (an abstract
+cricket, baseball, combat sports, golf), politics and awards: only what bookmakers price, since an event post goes
+out only with two bookmakers' odds (spec 005 FR-021a). `npm run content:topic` draws one by hand. A poster image (an abstract
 picture of the sport, no text, no "Vaticeno") follows once the bot's X login can upload media.
 
 ## Every Friday (20–30 minutes)

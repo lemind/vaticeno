@@ -696,19 +696,62 @@ test('the quiet-week alert: a Friday after two own posts alerts, after three it 
 });
 
 // Spec 005 US3a: the bot's event post, with the search and the pages stubbed.
+const PRICED = {
+  found: true,
+  event: 'Crystal Palace v Liverpool',
+  status: 'upcoming',
+  outcomes: [
+    { name: 'Liverpool', prices: [2, 2] },
+    { name: 'Draw', prices: [3.5, 3.5] },
+    { name: 'Crystal Palace', prices: [4, 4] },
+  ],
+};
+const ODDS_COST = {
+  provider: 'gemini',
+  operation: 'search',
+  units: 1,
+  usdCost: 0.002,
+};
+type Grounded = (call: { instructionVersion: string }) => Promise<unknown>;
+// The odds lookup's calls (FR-021a) answered from `odds`; every other call goes to `event`.
+const withOdds =
+  (event: Grounded, odds: Record<string, unknown> = PRICED, calls?: string[]) =>
+  async (call: { instructionVersion: string }) => {
+    if (call.instructionVersion !== 'odds.v7') return event(call);
+    calls?.push(call.instructionVersion);
+    const json = JSON.stringify(odds);
+    return {
+      // The sentences odds.v7 writes before its JSON, stating every price (owner 2026-12-26).
+      text: `The search found ${(json.match(/\d+(?:\.\d+)?/g) ?? []).join(', ')}.\n${json}`,
+      urls: ['https://odds.example/a'],
+      searched: true,
+      costs: [ODDS_COST],
+    };
+  };
+
 function eventDeps(
   answer: Record<string, unknown>,
   pages: Record<string, string>,
   over: Partial<EventDeps> = {},
-): EventDeps & { searches: number[] } {
+  odds: Record<string, unknown> = PRICED,
+): EventDeps & { searches: number[]; oddsCalls: string[] } {
   const searches: number[] = [];
+  const oddsCalls: string[] = [];
   const deps = {
     ...originalDeps(),
     llm: {
-      groundedAnswer: async () => {
-        searches.push(1);
-        return { text: JSON.stringify(answer), urls: Object.keys(pages), costs: [] };
-      },
+      groundedAnswer: withOdds(
+        async () => {
+          searches.push(1);
+          return {
+            text: JSON.stringify(answer),
+            urls: Object.keys(pages),
+            costs: [],
+          };
+        },
+        odds,
+        oddsCalls,
+      ),
       groundedSearch: async () => ({ queries: [], urls: [], costs: [] }),
     },
     fetchPage: async (url: string) => {
@@ -716,9 +759,10 @@ function eventDeps(
       return { url, text: pages[url]! };
     },
     searches,
+    oddsCalls,
     ...over,
   };
-  return deps as unknown as EventDeps & { searches: number[] };
+  return deps as unknown as EventDeps & { searches: number[]; oddsCalls: string[] };
 }
 
 const TUESDAY = new Date('2026-11-03T15:11:00Z');
@@ -744,7 +788,13 @@ test('an event two sites confirm posts once from the template, and never again',
   assert.equal((await runEventPost(deps, TUESDAY, () => 0)).done, 'posted');
   assert.match(
     sent[0]!,
-    /^Crystal Palace vs Liverpool is scheduled for Sun 8 Nov at Selhurst Park, London\./,
+    /^Crystal Palace vs Liverpool is scheduled for Sun 8 Nov at Selhurst Park, London\.\n\nOdds: Liverpool 1:1 \(2\.00\) · Draw 5:2 \(3\.50\) · Crystal Palace 3:1 \(4\.00\)\n\n/,
+  );
+  const odds = await t.sql`select operation from cost_events where usd_cost = 0.002`;
+  assert.deepEqual(
+    odds.map((r) => r.operation),
+    ['feed_model'],
+    'the odds call is a feed cost, under the daily cap',
   );
   const [row] = await t.sql`select payload from feed_posts where kind = 'event'`;
   assert.equal((row!.payload as { name: string }).name, FOUND.name);
@@ -778,11 +828,11 @@ test('an answer without links: our own search finds the two pages', async () => 
   const deps = eventDeps(FOUND, TWO_SITES);
   const sourced = eventDeps(FOUND, {}, {
     llm: {
-      groundedAnswer: async () => ({
+      groundedAnswer: withOdds(async () => ({
         text: JSON.stringify(FOUND),
         urls: [],
         costs: [],
-      }),
+      })),
       groundedSearch: async () => ({
         queries: ['q'],
         urls: Object.keys(TWO_SITES),
@@ -801,11 +851,11 @@ test('links that fail to confirm: one search of our own finds the second page (2
   let searched = 0;
   const deps = eventDeps(FOUND, TWO_SITES, {
     llm: {
-      groundedAnswer: async () => ({
+      groundedAnswer: withOdds(async () => ({
         text: JSON.stringify(FOUND),
         urls: [bbc, redirect],
         costs: [],
-      }),
+      })),
       groundedSearch: async () => {
         searched++;
         return { queries: ['q'], urls: [bbc, sky], costs: [] };
@@ -821,6 +871,83 @@ test('a day whose own-post slot is taken costs no search', async () => {
   const deps = eventDeps(FOUND, TWO_SITES);
   assert.equal((await runEventPost(deps, TUESDAY, () => 0)).done, 'slot_taken');
   assert.equal(deps.searches.length, 0);
+});
+
+test('an event no bookmaker prices is not posted, and is not looked up again for three days (owner 2026-12-26)', async () => {
+  const sent: string[] = [];
+  const unpriced = { ...PRICED, outcomes: [] };
+  const deps = eventDeps(
+    FOUND,
+    TWO_SITES,
+    {
+      postText: async (text: string) => {
+        sent.push(text);
+        return { id: 'ev1' };
+      },
+    } as Partial<EventDeps>,
+    unpriced,
+  );
+  const run = await runEventPost(deps, TUESDAY, () => 0);
+  assert.deepEqual(sent, []);
+  assert.ok(run.done === 'no_event');
+  // The first topic pays for the lookup and its named second search (spec 006); the next two find the same event
+  // and are told it has no odds, at no cost.
+  assert.deepEqual(run.why, [
+    'football: Crystal Palace vs Liverpool (2026-11-08): no bookmaker prices it',
+    'american-football: Crystal Palace vs Liverpool (2026-11-08): already found without odds',
+    'basketball: Crystal Palace vs Liverpool (2026-11-08): already found without odds',
+  ]);
+  assert.equal(deps.oddsCalls.length, 2);
+  const rows = await t.sql`select status, slot from feed_posts`;
+  assert.deepEqual(
+    rows.map((r) => [r.status, r.slot]),
+    [['skipped', null]],
+    'kept, holding no slot',
+  );
+  // Wednesday: not priced again.
+  const again = eventDeps(FOUND, TWO_SITES, {}, unpriced);
+  assert.equal(
+    (await runEventPost(again, new Date('2026-11-04T15:11:00Z'), () => 0)).done,
+    'no_event',
+  );
+  assert.equal(again.oddsCalls.length, 0);
+});
+
+test('odds for another event, a finished one or an unrun search: not posted, the reason told', async () => {
+  const cases: Array<[Record<string, unknown>, RegExp, number]> = [
+    [
+      { ...PRICED, event: 'Liverpool v Arsenal' },
+      /the odds found are for "Liverpool v Arsenal"/,
+      0,
+    ],
+    [{ ...PRICED, status: 'finished', outcomes: [] }, /no bookmaker prices it/, 1],
+  ];
+  for (const [odds, reason, skipped] of cases) {
+    await t.sql`delete from feed_posts`;
+    const run = await runEventPost(
+      eventDeps(FOUND, TWO_SITES, {}, odds),
+      TUESDAY,
+      () => 0,
+    );
+    assert.ok(run.done === 'no_event' && reason.test(run.why[0]!), String(reason));
+    const [row] =
+      await t.sql`select count(*)::int as n from feed_posts where status = 'skipped'`;
+    assert.equal(row!.n, skipped);
+  }
+  await t.sql`delete from feed_posts`;
+  const unsearched = eventDeps(FOUND, TWO_SITES, {
+    llm: {
+      groundedAnswer: async (call: { instructionVersion: string }) =>
+        call.instructionVersion === 'odds.v7'
+          ? { text: JSON.stringify(PRICED), urls: [], searched: false, costs: [] }
+          : { text: JSON.stringify(FOUND), urls: Object.keys(TWO_SITES), costs: [] },
+      groundedSearch: async () => ({ queries: [], urls: [], costs: [] }),
+    },
+  } as unknown as Partial<EventDeps>);
+  const run = await runEventPost(unsearched, TUESDAY, () => 0);
+  assert.ok(
+    run.done === 'no_event' && /the odds search did not run/.test(run.why[0]!),
+  );
 });
 
 test('an event post carries its poster; a failed poster still posts the text', async () => {

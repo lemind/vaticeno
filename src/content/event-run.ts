@@ -1,10 +1,12 @@
 // The bot's own event post (spec 005 US3a): a topic drawn by weight, in season, a model with web search proposes the nearest
-// big event, two pages the code reads confirm it, and a fixed template says it. Every day, only in a free own-post
-// slot; at most three topics, then nothing that day.
+// big event, two pages the code reads confirm it, bookmakers price it (FR-021a), and a fixed template says it. Every
+// day, only in a free own-post slot; at most three topics, then nothing that day.
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
+import { lookUpOdds, type OddsLookup, OddsUnavailable } from '../bot/odds.js';
 import { feedPosts } from '../db/schema.js';
 import { type CallCost, LlmSchemaError } from '../llm/client.js';
+import { keyWords } from './event-check.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
 import { captureError, errorText } from '../observe.js';
@@ -16,7 +18,7 @@ import {
   type FoundEvent,
   type ReadPage,
 } from './event-check.js';
-import { eventPostText } from './event-post.js';
+import { eventPostText, eventSentence, type EventOdds } from './event-post.js';
 import type { OriginalDeps } from './original-run.js';
 import { saveCosts } from './quote.js';
 import { markPosted, recordPostFailure, reserveSlot, utcDay } from './slots.js';
@@ -42,6 +44,8 @@ const DAY_MS = 86_400_000;
 // The event's window: 3 to 10 days ahead (FR-019).
 const FROM_DAYS = 3;
 const TO_DAYS = 10;
+// An event found without odds is not looked up again for this long (FR-021a).
+const SKIP_DAYS = 3;
 
 const Answer = z.union([
   z.object({ found: z.literal(false) }),
@@ -77,15 +81,31 @@ export async function runEventPost(
   if (taken) return { done: 'slot_taken' };
 
   const past = await deps.db
-    .select({ payload: feedPosts.payload })
+    .select({
+      payload: feedPosts.payload,
+      status: feedPosts.status,
+      createdAt: feedPosts.createdAt,
+    })
     .from(feedPosts)
     .where(eq(feedPosts.kind, 'event'))
     .orderBy(desc(feedPosts.createdAt));
-  const posted = past
-    .map((r) => r.payload as EventPayload | null)
-    .filter((p): p is EventPayload => !!p && p.topic !== RACE_TOPIC); // the weekly race is not a drawn topic
-  const seen = new Set(posted.map((p) => `${p.name.toLowerCase()}|${p.date}`));
-  const tried = new Set<string>(posted[0] ? [posted[0].topic] : []); // never the last topic again
+  const rows = past.flatMap((r) => {
+    const payload = r.payload as EventPayload | null;
+    // The weekly race is not a drawn topic.
+    return payload && payload.topic !== RACE_TOPIC ? [{ ...r, payload }] : [];
+  });
+  const key = (p: { name: string; date: string }) =>
+    `${p.name.toLowerCase()}|${p.date}`;
+  // Posted, or given up for want of odds in the last few days (FR-021a): not searched and priced again. Bookmakers
+  // may open a market later, so an unpriced event is looked at again once SKIP_DAYS have passed.
+  const skipSince = now.getTime() - SKIP_DAYS * DAY_MS;
+  const seen = new Map(
+    rows
+      .filter((r) => r.status !== 'skipped' || r.createdAt.getTime() >= skipSince)
+      .map((r) => [key(r.payload), r.status] as const),
+  );
+  const last = rows.find((r) => r.status !== 'skipped');
+  const tried = new Set<string>(last ? [last.payload.topic] : []); // never the last topic again
 
   const why: string[] = [];
   for (let i = 0; i < MAX_TOPICS; i++) {
@@ -102,8 +122,15 @@ export async function runEventPost(
     }
     const { event, urls, searched } = found;
     const named = `${topic.id}: ${event.name} (${event.date})`;
-    if (seen.has(`${event.name.toLowerCase()}|${event.date}`)) {
-      why.push(`${named}: already posted`);
+    if (seen.has(key(event))) {
+      why.push(
+        `${named}: ${seen.get(key(event)) === 'skipped' ? 'already found without odds' : 'already posted'}`,
+      );
+      continue;
+    }
+    // The free checks before any page read or paid call: a slot with a link or a handle is never posted.
+    if (!eventSentence(event)) {
+      why.push(`${named}: a slot the post template refuses`);
       continue;
     }
     let { pages, unread } = await readPages(deps, urls);
@@ -136,7 +163,21 @@ export async function runEventPost(
       );
       continue;
     }
-    const text = eventPostText(event, random);
+    // An event nobody takes bets on is not posted: there is nothing to stake on it (owner 2026-12-26).
+    const odds = await eventOdds(deps, event, now);
+    if ('why' in odds) {
+      why.push(`${named}: ${odds.why}`);
+      if (odds.remember) {
+        await skipEvent(deps, now, {
+          topic: topic.id,
+          name: event.name,
+          date: event.date,
+        });
+        seen.set(key(event), 'skipped');
+      }
+      continue;
+    }
+    const text = eventPostText(event, odds, random);
     if (!text) {
       why.push(`${named}: too long for the post template`);
       continue;
@@ -197,6 +238,100 @@ async function findEvent(
   } finally {
     await saveCosts(deps, costs);
   }
+}
+
+// The odds command's lookup (spec 006) for the event, its cost a feed cost (FR-023). An outage fails the run, as
+// in findEvent. Anything but two bookmakers' prices for this very event is a reason; `remember`: no bookmaker
+// prices it, so it is never looked up again (FR-021a).
+async function eventOdds(
+  deps: EventDeps,
+  event: FoundEvent,
+  now: Date,
+): Promise<EventOdds | { why: string; remember: boolean }> {
+  let costs: CallCost[] = [];
+  try {
+    const where = event.place ? ` at ${event.place}` : '';
+    const found = await lookUpOdds(
+      deps,
+      {
+        prediction: null,
+        conversation: [`user: ${event.name}, ${event.date}${where}`],
+        request: 'odds',
+        today: utcDay(now),
+      },
+      now,
+    );
+    costs = found.costs;
+    log('info', 'event odds looked up', {
+      event: 'feed.event_odds',
+      name: event.name,
+      date: event.date,
+      outcome: found.outcome,
+      priced_event: found.priced?.event ?? null,
+    });
+    if (found.outcome === 'odds') {
+      if (!found.priced) return ODDS_REASONS.no_prices;
+      if (found.priced.exact)
+        return {
+          why: 'one source prices it, two bookmakers needed',
+          remember: false,
+        };
+      if (!sameEvent(event.name, found.priced.event))
+        return {
+          why: `the odds found are for "${found.priced.event}"`,
+          remember: false,
+        };
+      return found.priced;
+    }
+    return ODDS_REASONS[found.outcome];
+  } catch (error) {
+    if (error instanceof OddsUnavailable) costs = error.costs;
+    if (error instanceof LlmSchemaError) {
+      costs = error.costs; // a malformed answer gives the topic up, as in findEvent
+      return { why: 'the odds answer could not be read', remember: false };
+    }
+    throw error;
+  } finally {
+    await saveCosts(
+      deps,
+      costs.map((cost) => ({ ...cost, operation: 'feed_model' as const })),
+    );
+  }
+}
+
+const ODDS_REASONS: Record<
+  Exclude<OddsLookup['outcome'], 'odds'>,
+  { why: string; remember: boolean }
+> = {
+  no_prices: { why: 'no bookmaker prices it', remember: true },
+  live: { why: 'already under way', remember: true },
+  unchecked: { why: 'the odds search did not run', remember: false },
+  no_event: { why: 'the odds search named no event', remember: false },
+};
+
+// The odds are for the confirmed event: every key word of one name begins a word of the other ("Man City" and
+// "Manchester City"), either way round.
+export function sameEvent(confirmed: string, priced: string): boolean {
+  const a = keyWords(confirmed);
+  const b = keyWords(priced);
+  const within = (xs: string[], ys: string[]) =>
+    xs.every((x) => ys.some((y) => y.startsWith(x) || x.startsWith(y)));
+  return a.length > 0 && b.length > 0 && (within(a, b) || within(b, a));
+}
+
+// An event given up for want of odds, kept so it is never searched and priced again; it holds no slot.
+async function skipEvent(
+  deps: EventDeps,
+  now: Date,
+  payload: EventPayload,
+): Promise<void> {
+  await deps.db.insert(feedPosts).values({
+    kind: 'event',
+    status: 'skipped',
+    day: utcDay(now),
+    slot: null,
+    payload,
+  });
 }
 
 // Our own grounded search for pages about one event; its cost is saved here, whatever happens.

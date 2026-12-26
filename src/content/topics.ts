@@ -1,7 +1,8 @@
-// The topics an event post is drawn from (spec 005 FR-019), weighted toward sports (owner, 2026-11-28).
+// The topics an event post is drawn from (spec 005 FR-019), weighted toward sports (owner, 2026-11-28); only
+// what bookmakers price (FR-021a, owner 2026-12-26).
 export type Topic = {
   id: string;
-  // Relative chance of being drawn: sports 3, crypto 2, money 1, politics, tech, space and awards 0.5.
+  // Relative chance of being drawn: sports 3, politics and awards 0.5.
   weight: number;
   name: string;
   events: string;
@@ -103,43 +104,6 @@ export const TOPICS: readonly Topic[] = [
     ],
   },
   {
-    id: 'crypto',
-    weight: 2,
-    name: 'Crypto',
-    events:
-      'BTC and ETH price levels by a date, network upgrades, token unlocks, fund approvals',
-    months: ALL_YEAR,
-    sources: ['https://ethereum.org', 'https://www.sec.gov'],
-  },
-  {
-    id: 'central-banks',
-    weight: 1,
-    name: 'Central banks',
-    events: 'Fed, ECB and Bank of England meetings and rate decisions',
-    months: ALL_YEAR,
-    sources: [
-      'https://www.federalreserve.gov',
-      'https://www.ecb.europa.eu',
-      'https://www.bankofengland.co.uk',
-    ],
-  },
-  {
-    id: 'economic-data',
-    weight: 1,
-    name: 'Economic data',
-    events: 'US inflation (CPI), jobs report, GDP',
-    months: ALL_YEAR,
-    sources: ['https://www.bls.gov/schedule/', 'https://www.bea.gov'],
-  },
-  {
-    id: 'earnings',
-    weight: 1,
-    name: 'Company earnings',
-    events: 'quarterly results of the largest companies',
-    months: [1, 2, 4, 5, 7, 8, 10, 11],
-    sources: ['the company’s investor-relations page'],
-  },
-  {
     id: 'politics',
     weight: 0.5,
     name: 'Politics and elections',
@@ -150,22 +114,6 @@ export const TOPICS: readonly Topic[] = [
       'https://apnews.com',
       'https://www.supremecourt.gov',
     ],
-  },
-  {
-    id: 'tech',
-    weight: 0.5,
-    name: 'Tech',
-    events: 'product launches, keynotes, AI model releases',
-    months: ALL_YEAR,
-    sources: ['the company’s own announcement'],
-  },
-  {
-    id: 'space',
-    weight: 0.5,
-    name: 'Space and science',
-    events: 'launches, missions, landings',
-    months: ALL_YEAR,
-    sources: ['https://www.nasa.gov', 'https://www.spacex.com'],
   },
   {
     id: 'awards',

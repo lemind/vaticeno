@@ -14,14 +14,7 @@ const SCENES: Record<string, string> = {
   baseball: 'a baseball leaving a bat under stadium lights, an abstract hitter',
   'combat-sports': 'an empty octagon under spotlights, abstract gloved fists',
   golf: 'a golf ball on a tee before a sweeping fairway at dawn',
-  crypto: 'an abstract glowing chart line rising and falling over a dark grid',
-  'central-banks':
-    'an abstract grand columned building with a rising and falling line',
-  'economic-data': 'abstract bar charts and a pulse line on a calm background',
-  earnings: 'an abstract skyline with charts reflected in glass',
   politics: 'an abstract ballot box and a crowd of silhouettes',
-  tech: 'an abstract glowing device on a stage under a spotlight',
-  space: 'an abstract rocket lifting off into a deep blue sky',
   awards: 'an abstract golden statuette under a spotlight on a stage',
 };
 

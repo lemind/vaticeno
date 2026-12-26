@@ -1,6 +1,10 @@
 <!--
 Sync Impact Report
-- Version change: 2.13.0 → 2.14.0 (2026-12-26, MINOR): VI — the `odds` reply on a Hong Kong race on the Jockey
+- Version change: 2.14.0 → 2.15.0 (2026-12-26, MINOR): VI — an automated event post goes out only for an event
+  two or more bookmakers price, and carries their odds on one line beside the template's slots, as the `odds`
+  reply writes them, none named, no link (owner 2026-12-26: an event nobody takes bets on gives nothing to stake).
+  Spec 005 FR-021a, decision 009. CLAUDE.md version line updated.
+- Earlier: 2.13.0 → 2.14.0 (2026-12-26, MINOR): VI — the `odds` reply on a Hong Kong race on the Jockey
   Club's card gives each horse's one price from one source, as the weekly race post does (owner 2026-12-25: the
   bookmaker search found nothing for a race the race post priced). Spec 006 T620b, decision 009. CLAUDE.md version
   line updated.
@@ -209,7 +213,8 @@ entire class of problems, and it is what X's terms require.
   owner-chosen pool, and owner-written originals. Also automated event posts (owner decision 2026-11-06, spec
   005): an upcoming scheduled event with a public outcome, found by a model with web search, accepted only when
   the code itself reads at least two independent pages that give the same event and date, and written from a
-  fixed template — the model fills slots (event, date, place), never free text. The feed MUST NOT republish a verdict: it is told once,
+  fixed template — the model fills slots (event, date, place), never free text — and only when two or more
+  bookmakers price it: their odds go on one line, as the `odds` reply writes them (owner 2026-12-26). The feed MUST NOT republish a verdict: it is told once,
   in the claim's thread, because a hit or a miss belongs to its author (owner decision 2026-10-07). One exception
   (owner decision 2026-11-06, `docs/decisions/008-x-growth.md`): a claim whose author has given the account
   permission — for now, an author on the owner's list in configuration, which holds the accounts the owner names — MAY be
@@ -237,7 +242,8 @@ entire class of problems, and it is what X's terms require.
   (owner decision 2026-11-19, `docs/decisions/009-odds-command.md`): the range of two or more bookmakers, none
   named, no link, the odds alone; a Hong Kong race on the Jockey Club's card gives each horse's one price from one
   source, as the weekly race post does (owner 2026-12-25). These are the market's prices, not a prediction of the bot's own; they never
-  appear in an own-feed post, a verdict or a wager page. The weekly race post's odds (spec 005 FR-025) are unchanged.
+  appear in a verdict or a wager page, nor in an own-feed post except the event post's odds line (two or more
+  bookmakers, owner 2026-12-26). The weekly race post's odds (spec 005 FR-025) are unchanged.
 - There are no topic exclusions, but content the bot republishes MUST comply with X's rules. X allows
   automated reposts and quote posts that are not bulk, aggressive or spammy (X's automation rules).
 - Behavior that depends on X's answers (third-party recording) MUST be configuration, not code, and MUST
@@ -309,4 +315,4 @@ Rationale: a one-person proto survives on code it can read in one sitting.
 - Every plan passes the Constitution Check before design and again after it. A justified violation
   is recorded in the plan's Complexity Tracking table; an unjustified one blocks the work.
 
-**Version**: 2.14.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-26
+**Version**: 2.15.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-26

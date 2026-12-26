@@ -35,8 +35,10 @@ say, and its rules forbid odds anywhere ("never a tip, odds…", 005 FR-016).
 
 Verdicts rest on pages our code reads itself. These odds do not: bookmaker sites block servers and draw their prices
 with scripts, so the numbers come from the search's answer. That is why the reply shows the range of several
-bookmakers, and why these odds never touch a verdict, a wager or the own feed (the weekly race post keeps its
-own odds, read from the Jockey Club's cards and priced as 005 FR-025 says).
+bookmakers, and why these odds never touch a verdict or a wager. The own feed shows them in one place only: the
+event post, which goes out only for an event two or more bookmakers price, with their odds on one line (amended
+2026-12-26, 005 FR-021a). The weekly race post keeps its own odds, read from the Jockey Club's cards and priced as
+005 FR-025 says.
 
 ## Why not
 

@@ -76,6 +76,11 @@
   first answer leaves it standing; exact fractions as on the poster; the card reader moved to `src/feeds/hkjc.ts`
   (bot no longer imports content), cached, stops at the first meeting with the race, live mode only; constitution
   2.14.0 and decision 009 amended.
+- [x] T620d Odds count only with proof (owner 2026-12-26): a search is proven by the pages or queries listed
+  (`groundedAnswer` in `src/llm/client.ts`; the token rule now only bills), `odds.v7` and `race.v3` write sentences
+  before the JSON so the list comes back, and `statesPrice` drops a JSON price the sentences never give (in
+  `src/bot/odds.ts` and `askRacePrices`, `src/feeds/hkjc.ts`). Tests: `src/llm/search-ran.test.ts`,
+  `tests/integration/bot.test.ts`.
 
 ## Dependencies
 

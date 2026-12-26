@@ -1,8 +1,13 @@
 // The Hong Kong Jockey Club's race cards, read by the code (spec 005 FR-025, spec 006 T620b): every race of each
-// meeting, its post time, prize money and runners; and the one call that prices a card's horses (race.v2). Used by
+// meeting, its post time, prize money and runners; and the one call that prices a card's horses (race.v3). Used by
 // the weekly race post and by `odds`; the model only prices horses a card names.
 import { z } from 'zod';
-import { type CallCost, jsonInText } from '../llm/client.js';
+import {
+  type CallCost,
+  jsonInText,
+  sentencesOf,
+  statesPrice,
+} from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
 
@@ -194,7 +199,7 @@ const RaceAnswer = z.object({
     .max(20),
 });
 
-// The prices a race answer (race.v2) gives for horses the card names, each once; [] when it can't be read.
+// The prices a race answer (race.v3) gives for horses the card names, each once; [] when it can't be read.
 export function runnersOnCard(
   text: string,
   horses: readonly string[],
@@ -242,13 +247,13 @@ export type RacePricer = {
   }>;
 };
 
-// One grounded call (race.v2) for a card's horses: the race post's and `odds`'s one way to price a race.
+// One grounded call (race.v3) for a card's horses: the race post's and `odds`'s one way to price a race.
 // `runners` is empty when no search stands behind the answer: prices from memory are never used (spec 006 T620).
 export async function askRacePrices(llm: RacePricer, model: string, card: CardRace) {
   const answer = await llm.groundedAnswer({
     model,
-    instructionVersion: 'race.v2',
-    system: loadInstruction('race.v2'),
+    instructionVersion: 'race.v3',
+    system: loadInstruction('race.v3'),
     input: JSON.stringify({
       race: card.name,
       date: card.date,
@@ -257,10 +262,17 @@ export async function askRacePrices(llm: RacePricer, model: string, card: CardRa
       horses: card.horses,
     }),
   });
-  return {
-    answer,
-    runners: answer.searched ? runnersOnCard(answer.text, card.horses) : [],
-  };
+  // A price counts only if the answer's own sentences state it: the JSON alone may be memory (owner 2026-12-26).
+  const said = sentencesOf(answer.text);
+  const runners = answer.searched
+    ? runnersOnCard(answer.text, card.horses).filter((r) => {
+        const ratio = oddsRatio(r.odds);
+        return (
+          ratio !== null && (said.includes(r.odds) || statesPrice(said, 1 + ratio))
+        );
+      })
+    : [];
+  return { answer, runners };
 }
 
 async function readCard(

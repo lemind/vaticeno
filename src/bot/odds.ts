@@ -15,10 +15,12 @@ import {
   LlmSchemaError,
   LlmUnavailable,
   jsonInText,
+  sentencesOf,
+  statesPrice,
 } from '../llm/client.js';
 import { loadInstruction } from '../llm/instructions.js';
 import { log } from '../log.js';
-import { averaged, oddsText } from './odds-format.js';
+import { averaged, oddsText, type OddsLine } from './odds-format.js';
 
 // Lenient on purpose: one odd row (a price as "2.5", a null, a long name) is dropped, never the whole answer.
 const Answer = z.union([
@@ -67,13 +69,16 @@ export type OddsLookup = {
   outcome: 'odds' | 'no_prices' | 'no_event' | 'live' | 'unchecked';
   text: string | null;
   costs: CallCost[]; // recorded as `odds` (FR-007)
+  // With `odds`: the event priced and its prices, for a post that checks the event and writes them in its own room
+  // (005 FR-021a). `exact`: one source, a Hong Kong race's card.
+  priced?: { event: string; lines: OddsLine[]; exact: boolean };
 };
 
 export type OddsInput = {
   prediction: string | null;
   conversation: string[];
   request: string;
-  today: string; // YYYY-MM-DD, UTC: the status is judged against it (odds.v6)
+  today: string; // YYYY-MM-DD, UTC: the status is judged against it (odds.v7)
 };
 
 // The second call was down after the first was spent: the caller records these costs, then the mention is retried.
@@ -107,7 +112,7 @@ export async function lookUpOdds(
     return first.lookup;
   let spent = first.lookup.costs;
   // HACK(gemini): OBSERVED 2026-12-25 — search found no bookmaker for the Erica Handicap; the Jockey Club card and
-  // race.v2 did. See specs/006-odds-command/spec.md US2. REVISIT: if the named search starts finding Hong Kong races.
+  // race.v3 did. See specs/006-odds-command/spec.md US2. REVISIT: if the named search starts finding Hong Kong races.
   const card = await raceOnCard(deps, first.event, now);
   if (card) {
     const started = card.start !== null && now.getTime() >= Date.parse(card.start);
@@ -177,7 +182,7 @@ async function raceOnCard(
   return findRace(deps.readHtml, days, event);
 }
 
-// The card's horses priced the race post's way (race.v2): one source, the Jockey Club's pool, a bookmaker or a
+// The card's horses priced the race post's way (race.v3): one source, the Jockey Club's pool, a bookmaker or a
 // published forecast, as the race post takes them.
 async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
   const { answer, runners } = await askRacePrices(deps.llm, deps.answerModel, card);
@@ -209,7 +214,12 @@ async function priceCard(deps: OddsDeps, card: CardRace): Promise<OddsLookup> {
     .sort((a, b) => a.decimal - b.decimal);
   const text = oddsText(card.name, lines, true);
   return text
-    ? { outcome: 'odds', text, costs }
+    ? {
+        outcome: 'odds',
+        text,
+        costs,
+        priced: { event: card.name, lines, exact: true },
+      }
     : { outcome: 'no_prices', text: null, costs };
 }
 
@@ -219,8 +229,8 @@ async function askOnce(
 ): Promise<Asked> {
   const answer = await deps.llm.groundedAnswer({
     model: deps.answerModel,
-    instructionVersion: 'odds.v6',
-    system: loadInstruction('odds.v6'),
+    instructionVersion: 'odds.v7',
+    system: loadInstruction('odds.v7'),
     input: JSON.stringify(input),
   });
   const costs = answer.costs.map((cost) => ({
@@ -268,23 +278,39 @@ async function askOnce(
     });
     return asked('no_event', { noEvent: true });
   }
-  const outcomes = parsed.data.outcomes.filter((o) => o !== null);
+  // A price counts only if the answer's own sentences state it: the JSON alone may be memory (owner 2026-12-26).
+  const said = sentencesOf(answer.text);
+  const given = parsed.data.outcomes.filter((o) => o !== null);
+  const outcomes = given.map((o) => ({
+    name: o.name,
+    prices: o.prices.filter((p) => statesPrice(said, p)),
+  }));
+  const unstated =
+    given.reduce((n, o) => n + o.prices.length, 0) -
+    outcomes.reduce((n, o) => n + o.prices.length, 0);
   // Every price the search gave and the sites it read: why our odds differ from someone else's is answered here.
   log('info', 'odds looked up', {
     event: 'odds.lookup',
     match: parsed.data.event,
     status: parsed.data.status,
     outcomes: outcomes.map((o) => ({ name: o.name, prices: o.prices })),
+    unstated, // prices in the JSON its sentences never gave: dropped
     sources: answer.sites ?? [],
     ...searchFacts,
   });
   const event = parsed.data.event || undefined;
   if (parsed.data.status === 'live') return asked('live', { event });
   if (parsed.data.status === 'finished') return asked('no_prices', { event });
-  const text = searched ? oddsText(parsed.data.event, averaged(outcomes)) : null;
+  const lines = averaged(outcomes);
+  const text = searched ? oddsText(parsed.data.event, lines) : null;
   return text
     ? {
-        lookup: { outcome: 'odds', text, costs },
+        lookup: {
+          outcome: 'odds',
+          text,
+          costs,
+          priced: { event: parsed.data.event, lines, exact: false },
+        },
         usable: true,
         noEvent: false,
         upcoming: true,
