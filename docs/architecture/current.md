@@ -96,17 +96,17 @@ flowchart TB
     db[db/ schema · client · costs]
     llm[llm/ client · instructions]
     xapi[x/ client · oauth]
-    feeds[feeds/coinbase]
+    feeds[feeds/coinbase · hkjc]
     state[ingest/state.ts]
   end
   server --> webP & sched
   sched --> bot & lifecycle & resolve
   cliM --> lifecycle & resolve & bot
   contentJob --> content
-  bot --> lifecycle & resolve & state & xapi & llm & db
+  bot --> lifecycle & resolve & state & xapi & llm & db & feeds
   lifecycle --> contract & llm & db & feeds
   resolve --> gates & llm & db & contract
-  content --> bot & xapi & llm & db
+  content --> bot & xapi & llm & db & feeds
   webP --> db & contract
   contract -. "x-profile.ts imports" .-> resolve
 ```

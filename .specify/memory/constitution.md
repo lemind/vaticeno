@@ -1,6 +1,10 @@
 <!--
 Sync Impact Report
-- Version change: 2.12.0 → 2.13.0 (2026-12-08, MINOR): VII — Kafka and a Kubernetes cluster allowed on the
+- Version change: 2.13.0 → 2.14.0 (2026-12-26, MINOR): VI — the `odds` reply on a Hong Kong race on the Jockey
+  Club's card gives each horse's one price from one source, as the weekly race post does (owner 2026-12-25: the
+  bookmaker search found nothing for a race the race post priced). Spec 006 T620b, decision 009. CLAUDE.md version
+  line updated.
+- Earlier: 2.12.0 → 2.13.0 (2026-12-08, MINOR): VII — Kafka and a Kubernetes cluster allowed on the
   same terms as Redis, RabbitMQ and WebSocket; the event log is a permitted integration between runtimes, since
   every event originates in Postgres; posting stays in TypeScript and goes through the reservation and daily caps
   whatever the number of processes; the second runtime may lock a claim row only with a bounded lock. V — a
@@ -231,7 +235,8 @@ entire class of problems, and it is what X's terms require.
   link, in any reply.
 - A reply to an explicit `odds` command MAY give approximate bookmaker odds for the event the thread is about
   (owner decision 2026-11-19, `docs/decisions/009-odds-command.md`): the range of two or more bookmakers, none
-  named, no link, the odds alone. These are the bookmakers' prices, not a prediction of the bot's own; they never
+  named, no link, the odds alone; a Hong Kong race on the Jockey Club's card gives each horse's one price from one
+  source, as the weekly race post does (owner 2026-12-25). These are the market's prices, not a prediction of the bot's own; they never
   appear in an own-feed post, a verdict or a wager page. The weekly race post's odds (spec 005 FR-025) are unchanged.
 - There are no topic exclusions, but content the bot republishes MUST comply with X's rules. X allows
   automated reposts and quote posts that are not bulk, aggressive or spammy (X's automation rules).
@@ -304,4 +309,4 @@ Rationale: a one-person proto survives on code it can read in one sitting.
 - Every plan passes the Constitution Check before design and again after it. A justified violation
   is recorded in the plan's Complexity Tracking table; an unjustified one blocks the work.
 
-**Version**: 2.13.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-08
+**Version**: 2.14.0 | **Ratified**: 2026-09-28 | **Last Amended**: 2026-12-26

@@ -24,6 +24,9 @@ say, and its rules forbid odds anywhere ("never a tip, odds…", 005 FR-016).
    2026-11-19) — and never names a bookmaker: we refer, we do not promote. The search is asked for three bookmakers
    per outcome, at least two; one search either way, so three cost no more. No link, as for every reply (constitution VI).
 5. **Races.** The five shortest prices, then one range for the rest (the same shape as the weekly race post, 005 FR-025).
+   Amended 2026-12-25 (owner): a Hong Kong race on the Jockey Club's card is priced from that card, the race post's
+   way — one source per horse (the Jockey Club's pool, a bookmaker or a published forecast), written as an exact
+   fraction with its decimal — because the bookmaker search found nothing for a race the race post had priced.
 6. **No daily cap for now.** The usual one reply per mention and per-author limits apply. Every call's cost is recorded
    under its own operation, `odds`, so the cost per reply can be read (owner: all costs are written).
 7. **Nothing stored.** The odds are said once and never kept; only the cost row is.

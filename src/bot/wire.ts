@@ -1,5 +1,5 @@
 // Builds the X side of the bot from the X env (src/config.ts loadConfig): client, post reader, reply poster.
-import { loadConfig } from '../config.js';
+import { loadConfig, loadCoreConfig } from '../config.js';
 import type { ExtrasDeps } from './extras.js';
 import { log } from '../log.js';
 import { createXClient, PostNotSent, postReply, XApiError } from '../x/client.js';
@@ -9,6 +9,7 @@ import { withBlockingLock } from '../jobs/lock.js';
 import { getValidAccessToken } from '../x/oauth.js';
 import type { BotDeps } from './mentions.js';
 import { createXSourceReader } from './x-source-reader.js';
+import { cachedReader, readHtml } from '../feeds/hkjc.js';
 
 export function buildBotDeps(claimDeps: ExtrasDeps): BotDeps {
   const config = loadConfig();
@@ -28,6 +29,10 @@ export function buildBotDeps(claimDeps: ExtrasDeps): BotDeps {
     ...claimDeps,
     x,
     reader: createXSourceReader(x),
+    // Odds on a Hong Kong race read the Jockey Club's card (spec 006 T620b); replay and record stay offline.
+    ...(loadCoreConfig().LLM_MODE === 'live'
+      ? { readHtml: cachedReader(readHtml) }
+      : {}),
     botUserId: config.X_BOT_USER_ID,
     botHandle: config.X_BOT_HANDLE,
     allowAuthor: (authorId) => allow.has('*') || allow.has(authorId),

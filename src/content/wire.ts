@@ -14,7 +14,8 @@ import {
 } from '../x/client.js';
 import { oauth1Header, type OAuth1Keys } from '../x/oauth1.js';
 import { recordCost } from '../db/costs.js';
-import { generateImage } from '../llm/image.js';
+import { generateImage, readPosterText } from '../llm/image.js';
+import type { PosterText } from './race-post.js';
 import type { CallCost } from '../llm/client.js';
 import { X_MEDIA_UPLOAD_USD } from '../x/prices.js';
 import { posterPrompt } from './event-image.js';
@@ -30,7 +31,11 @@ export function buildContentDeps(
   quoteDeps: QuoteDeps & { fetchPage: PageFetcher },
   core: CoreConfig,
 ): ContentDeps & {
-  postText: (text: string, image?: Buffer) => Promise<{ id: string }>;
+  postText: (
+    text: string,
+    image?: Buffer,
+    textAlone?: string,
+  ) => Promise<{ id: string }>;
   fetchPage: PageFetcher;
   makePoster?: (topicId: string, event: FoundEvent) => Promise<Buffer | null>;
   drawPoster?: (prompt: string) => Promise<Buffer | null>;
@@ -90,9 +95,10 @@ export function buildContentDeps(
         (token) => quotePost(token, postId, text),
         'feed.quote_token_refresh',
       ),
-    postText: (text, image) =>
+    postText: (text, image, textAlone) =>
       withToken(async (token) => {
         const mediaIds: string[] = [];
+        let posted = text;
         if (image) {
           // A failed upload never stops the post: it goes out as text (005 FR-024).
           try {
@@ -111,9 +117,10 @@ export function buildContentDeps(
               event: 'feed.poster_upload_failed',
               error: String(error),
             });
+            posted = textAlone ?? text;
           }
         }
-        return postStandalone(token, text, mediaIds);
+        return postStandalone(token, posted, mediaIds);
       }, 'feed.post_token_refresh'),
     dryRun: core.FEED_DRY_RUN,
     dailyUsdCap: core.FEED_DAILY_USD_CAP,
@@ -154,8 +161,24 @@ function posterMakers(deps: QuoteDeps, apiKey: string, hasOAuth1: boolean) {
       throw error;
     }
   };
+  // The race poster's text read back by the answer model (FR-025a); its cost recorded either way.
+  const readPoster = async (png: Buffer): Promise<PosterText> => {
+    try {
+      const { title, board, costs } = await readPosterText(
+        apiKey,
+        deps.answerModel,
+        png,
+      );
+      await saveCosts(deps, costs);
+      return { title, board };
+    } catch (error) {
+      await saveCosts(deps, (error as { costs?: CallCost[] }).costs ?? []);
+      throw error;
+    }
+  };
   return {
     drawPoster,
+    readPoster,
     makePoster: (topicId: string, event: FoundEvent) =>
       drawPoster(posterPrompt(topicId, event)),
   };

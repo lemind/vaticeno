@@ -21,7 +21,7 @@ closing price, or the score in one line. A VOID waits for a person to check it f
 Spec and tasks: [spec](specs/001-stage0-contract-core/spec.md),
 [tasks](specs/001-stage0-contract-core/tasks.md). How it runs: one service with seven timed jobs (mentions
 and lock every minute, expire every 10 min, resolve hourly, verdicts and their corrections every 5 min,
-reconcile every other hour, a Monday recheck of the last week's verdicts), and five feed jobs on systemd
+reconcile every other hour, a Monday recheck of the last week's verdicts), and six feed jobs on systemd
 timers of their own, so the feed keeps going when the bot is down ([docs/server.md](docs/server.md)).
 A follower-count prediction is decided by reading the account's count from X at the deadline.
 
@@ -30,9 +30,9 @@ A follower-count prediction is decided by reading the account's count from X at 
 Live on the server. Once a day it reposts the most-liked announcement of an upcoming event people bet on, found by one X
 search over that weekday's group of event accounts, then the next group, until one has an event. Every day the queue leaves free, it posts an event of its own, with a
 poster, once two sites confirm it. Every weekend's biggest Hong Kong race goes out on Friday (Saturday if
-Friday found none): the race, day and course, the five shortest prices and a range for the rest, on a poster. Monday: the predictions coming due this week, only from authors on the
-owner's list; Friday: the week's record in counts. The owner can queue own posts on a date. Once a day it reposts one fresh verdict reply
-of an author on that list, hits and misses alike; anyone else's verdict is told once, in their own thread. `ENABLE_FEED` switches it on;
+Friday found none): the race, day and course, the five shortest prices and a range for the rest, on a poster. Friday: the
+week's record in counts. The owner can queue own posts on a date. Once a day it reposts one fresh verdict reply
+of an author on the owner's list, hits and misses alike; anyone else's verdict is told once, in their own thread. `ENABLE_FEED` switches it on;
 `FEED_DRY_RUN=true` (the default) records the picks and posts nothing.
 
 **Wagers in real money (spec 003, Stages 2 and 4):** [spec](specs/003-python-platform/spec.md),
@@ -71,7 +71,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | Sports: the event and its competitor must exist (web search), competition filled in, a match or fight names both sides, recordable until the start | |
 | Database: lock and verdict rules enforced by Postgres, locally and on Supabase | Backups: scripts in `deploy/`, not installed (owner's call) |
 | Verdicts after the deadline: Coinbase daily close, the account's follower count from X, or AI reading web pages behind code gates; human review; a per-claim spending ceiling with an alert | |
-| Own feed (specs 002, 005), live: one event repost a day found by search, own event posts with a poster every free day (about three in four on sport: topics are drawn by weight), the weekend's Hong Kong race with its odds on Fridays, the Monday list and the Friday record, one verdict reply of a listed author reposted a day, the owner's dated queue; caps and "never twice" enforced by Postgres; run by systemd timers | |
+| Own feed (specs 002, 005), live: one event repost a day found by search, own event posts with a poster every free day (about three in four on sport: topics are drawn by weight), the weekend's Hong Kong race with its odds on Fridays, the Friday record, one verdict reply of a listed author reposted a day, the owner's dated queue; caps and "never twice" enforced by Postgres; run by systemd timers | |
 | Site visits counted with Cloudflare Web Analytics, cookie-free (spec 005) | |
 | Claim and author pages, public on [vaticeno.n30sk.cc](https://vaticeno.n30sk.cc) at `/claim/<slug>` (old `/c/` links forward) | |
 | Testnet wagers (spec 003): escrow contract on Base Sepolia, source verified; the worker that signs and settles; `wager` on X → one link per claim → a page where your own wallet offers, accepts, pays out or refunds; a browser wager settled and paid out (2026-10-26) | |
@@ -80,7 +80,7 @@ the model may look, so it would save nothing (spec SC-006). It runs as a private
 | Reports in PDF are read (spec 009): a PDF is judged like a page, and when the contract's own source page has no answer, up to two reports it links on the same site are read too; fetches go only to public addresses | |
 | A verdict that was wrong is corrected (spec 004): the original is never edited, the correction is a separate record posted once in the claim's thread on its own; the Monday recheck writes one when today's rules decide a HIT or MISS differently; a match nobody can place in time is refused rather than recorded | |
 | Local verifier (spec 003): our own model, published on Hugging Face, reads each web verdict's pages in shadow and records what it would conclude; person-confirmed outcomes counted on the status page | Parked: going live saves no paid call |
-| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; an answer counts when two bookmakers price it (the search lists no pages, so none is required); a card with no fight named gets its main event; each lookup's prices logged | Cost per reply measured after a week (T609a) |
+| `odds` on X (spec 006), live: the range of up to three bookmakers per outcome, fractional with decimals beside it, nothing else; a race's five favourites and a range for the rest; an event already under way gets "It's live now — I don't give in-play odds."; an answer counts when a web search stands behind it and two bookmakers price it, or for a Hong Kong race on the Jockey Club's card, one source; twice no search gets "Couldn't check the bookmakers just now"; a card with no fight named gets its main event; each lookup's prices logged | Cost per reply measured after a week (T609a) |
 | Capacity and scaling (spec 012): each claim's history in Postgres, also in production; in a local cluster, Kafka, RabbitMQ and Redis, autoscaling and measured numbers, the status page live, statistics rebuilt from the history; the verdict history as one download | Production stays on the droplet: moving it onto the cluster's design is not planned |
 | Error tracking, logs and alerts (Sentry, production only); an email when a scheduled job fails, with the reason, and a warning when one finds nothing to do; tests on every pull request | |
 
@@ -145,7 +145,7 @@ the lite model that parses predictions; everything else stays on the lite model.
 | `npm run poc:whoami` / `poc:auth` | bot user ID / one-time browser login for posting |
 | `npm run dev` | public pages on `PORT` (default 3000): `/claim/<slug>`, `/claim/<slug>/wager`, `/u/<x_user_id>`, `/healthz` |
 | `npm run db:migrate` | apply database migrations (uses `DATABASE_URL`) |
-| `npm run content:tick -- pool\|original\|digest\|record\|event` | run one feed job by hand (`content:job` is what the timers run) |
+| `npm run content:tick -- pool\|original\|record\|event\|race\|verdict` | run one feed job by hand (`content:job` is what the timers run) |
 | `npm run content:queue -- add "…" [--on YYYY-MM-DD] [--source https://… --checked YYYY-MM-DD]` / `list` / `remove <id>` | the owner's queue of own posts, optionally on a date (spec 005) |
 | `npm run content:topic [-- --last <id>]` | draw an event topic: by weight (sport first), in season, never the last |
 | `npm run growth:week [-- --quotes N]` | the Friday review from the database: claims, active and first-time authors, posts by kind (free) |
@@ -299,7 +299,7 @@ scan, and five review rounds, the last an independent read of the settlement wor
 src/
   web/server.ts  the service entry point: pages + scheduler
   jobs/       scheduler (mentions, lock, expire, resolve, verdicts, reconcile, recheck) and the job lock
-  content/    the own feed: event reposts, event posts and posters, the queue, Monday list, Friday record, verdict reposts
+  content/    the own feed: event reposts, event posts and posters, the queue, the Friday record, verdict reposts
   bot/        X intake: mentions → route → one reply; X post reader
   lifecycle/  record, fix, lock, expire a claim
   contract/   contract schema, checks, statement template, slugs (pure)

@@ -2173,23 +2173,32 @@ describe('a refusal is not a dead end (FR-033)', () => {
 describe('odds', () => {
   const answering = (
     deps: BotDeps,
-    answer: () => Promise<{ text: string; urls?: string[] }>,
+    answer: (
+      input: Record<string, unknown>,
+    ) => Promise<{ text: string; urls?: string[]; searched?: boolean }>,
   ) => {
     deps.llm = {
       ...deps.llm,
-      groundedAnswer: async () => ({
-        urls: ['https://odds.example/fight'],
-        ...(await answer()),
-        costs: [
-          { provider: 'gemini', operation: 'search', units: 1, usdCost: 0.01 },
-          {
-            provider: 'google_search',
-            operation: 'search',
-            units: 1,
-            usdCost: 0.014,
-          },
-        ],
-      }),
+      groundedAnswer: async (call: { input: string }) => {
+        const given = await answer(
+          JSON.parse(call.input) as Record<string, unknown>,
+        );
+        return {
+          // No search lists no pages, as in production.
+          urls: given.searched === false ? [] : ['https://odds.example/fight'],
+          searched: true,
+          ...given,
+          costs: [
+            { provider: 'gemini', operation: 'search', units: 1, usdCost: 0.01 },
+            {
+              provider: 'google_search',
+              operation: 'search',
+              units: 1,
+              usdCost: 0.014,
+            },
+          ],
+        };
+      },
     } as unknown as BotDeps['llm'];
   };
 
@@ -2344,6 +2353,236 @@ describe('odds', () => {
     const [odds] =
       await t.sql`select count(*)::int as n from cost_events where operation = 'odds'`;
     assert.equal(odds!.n, 2, 'the first search, model and search rows');
+  });
+
+  // Live 2026-12-25: "Erica Handicap" from memory (no search), the named search timed out, and "no odds" was posted.
+  const memory = (status: string) =>
+    `{"found": true, "event": "Erica Handicap", "status": "${status}", "outcomes": []}`;
+  const priced = JSON.stringify({
+    found: true,
+    event: 'Erica Handicap',
+    status: 'upcoming',
+    outcomes: [
+      { name: 'Win A', prices: [2.5, 2.5] },
+      { name: 'Win B', prices: [3.0, 3.0] },
+    ],
+  });
+  const oddsCosts = async () =>
+    (
+      await t.sql`select count(*)::int as n from cost_events where operation = 'odds'`
+    )[0]!.n as number;
+
+  test('an answer with no search behind it is asked again by name, told to search, with today', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const { deps, replies } = await bot([[mention('149', '@vaticeno odds')]]);
+    answering(deps, async (input) => {
+      inputs.push(input);
+      return inputs.length === 1
+        ? { searched: false, text: memory('finished') }
+        : { text: priced };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(inputs.length, 2, 'asked once more');
+    assert.equal(inputs[0]!.today, NOW.toISOString().slice(0, 10));
+    assert.equal(inputs[1]!.searchFor, 'Erica Handicap odds');
+    assert.equal(inputs[1]!.again, true);
+    assert.match(replies[0]!.text, /^Erica Handicap: /);
+    assert.equal(await oddsCosts(), 4, 'both calls recorded');
+  });
+
+  test('twice no search gets the honest reply at once: no "no odds", no retry, both calls recorded', async () => {
+    const { deps, replies } = await bot([[mention('150', '@vaticeno odds')]]);
+    answering(deps, async () => ({ searched: false, text: memory('upcoming') }));
+    await pollMentions(deps, NOW);
+    assert.deepEqual(
+      replies.map((r) => r.text),
+      [
+        "Couldn't check the bookmakers just now — tag me with odds again in a few minutes.",
+      ],
+    );
+    assert.equal(await oddsCosts(), 4);
+  });
+
+  test('an outage after an answer with no search is retried, never answered, and the first call is recorded', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('151', '@vaticeno odds')]]);
+    answering(deps, async () => {
+      if (++calls === 2) throw new LlmUnavailable('search timed out');
+      return { searched: false, text: memory('upcoming') };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(replies.length, 0, 'no "no odds" from a memory answer');
+    assert.equal(await oddsCosts(), 2, "the first call's model and search rows");
+  });
+
+  test('a searched first answer stands over a second with no search, and both calls are recorded', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('153', '@vaticeno odds')]]);
+    answering(deps, async () =>
+      ++calls === 1
+        ? { text: memory('upcoming') }
+        : { searched: false, text: priced },
+    );
+    await pollMentions(deps, NOW);
+    assert.equal(
+      replies[0]!.text,
+      'No odds for this one — finished, too far off, or nobody prices it.',
+      'searched, and nobody priced it: no prices from memory',
+    );
+    assert.equal(await oddsCosts(), 4);
+  });
+
+  test('"no event" after an answer that named one is not "Which event?"; twice "no event" is', async () => {
+    let calls = 0;
+    const named = await bot([[mention('154', '@vaticeno odds')]]);
+    answering(named.deps, async () =>
+      ++calls === 1
+        ? { searched: false, text: memory('upcoming') }
+        : { text: '{"found": false}' },
+    );
+    await pollMentions(named.deps, NOW);
+    assert.match(named.replies[0]!.text, /^Couldn't check the bookmakers/);
+
+    const none = await bot([[mention('155', '@vaticeno what are the odds')]]);
+    answering(none.deps, async () => ({
+      searched: false,
+      text: '{"found": false}',
+    }));
+    await pollMentions(none.deps, NOW);
+    assert.match(none.replies[0]!.text, /^Which event\?/);
+  });
+
+  // Live 2026-12-25: the odds search found no bookmakers for the Erica Handicap while the race post priced it.
+  const ericaCard =
+    '<td>Race 3 - ERICA HANDICAP</td> <td>Thursday, October 1, 2026, Sha Tin, 13:30</td>' +
+    '<td>Prize Money: $3,120,000</td><a href="Horse.aspx?horseid=HK_1">SERAPH GABRIEL</a>' +
+    '<a href="Horse.aspx?horseid=HK_2">ENSUED</a><a href="Horse.aspx?horseid=HK_3">BRAVEFIELD</a>';
+  const cardReader = async (url: string) => {
+    if (url.includes('2026/10/01') && url.includes('Racecourse=ST'))
+      return ericaCard;
+    throw new Error('HTTP 404');
+  };
+
+  test("a Hong Kong race on the card is priced from the card, one source, the race post's way", async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const { deps, replies } = await bot([[mention('191', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async (input) => {
+      inputs.push(input);
+      return inputs.length === 1
+        ? { text: memory('upcoming') }
+        : {
+            text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Seraph Gabriel", "odds": "1.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
+          };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(inputs.length, 2, 'the odds search, then the card');
+    assert.deepEqual(inputs[1]!.horses, ['Seraph Gabriel', 'Ensued', 'Bravefield']);
+    assert.equal(inputs[1]!.race_no, 3);
+    assert.equal(
+      replies[0]!.text,
+      'Erica Handicap: Seraph Gabriel 1:2 (1.50) · Bravefield 32:5 (7.40) · Ensued 17:2 (9.50)',
+    );
+    assert.equal(await oddsCosts(), 4, 'both calls recorded');
+  });
+
+  test('a card race priced with no search behind it falls back to the named search, never memory prices', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const { deps, replies } = await bot([[mention('192', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async (input) => {
+      inputs.push(input);
+      if (inputs.length === 1) return { text: memory('upcoming') };
+      if (inputs.length === 2)
+        return {
+          searched: false,
+          text: '{"runners": [{"horse": "Ensued", "odds": "9.5"}, {"horse": "Bravefield", "odds": "7.4"}]}',
+        };
+      return { text: memory('upcoming') };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(inputs.length, 3);
+    assert.equal(inputs[2]!.searchFor, 'Erica Handicap odds');
+    assert.match(replies[0]!.text, /^No odds/);
+    assert.equal(await oddsCosts(), 6, 'all three calls recorded');
+  });
+
+  test('a race past its post time on the card is never priced: live for a while, then over', async () => {
+    const at = (time: string) => async (url: string) => {
+      if (!url.includes('2026/09/30') || !url.includes('Racecourse=HV'))
+        throw new Error('HTTP 404');
+      return ericaCard.replace(
+        'Thursday, October 1, 2026, Sha Tin, 13:30',
+        `Wednesday, September 30, 2026, Happy Valley, ${time}`,
+      );
+    };
+    for (const [id, time, reply] of [
+      ['194', '19:55', /^It's live now/], // 11:55 UTC, five minutes before NOW
+      ['195', '13:30', /^No odds/], // 05:30 UTC, long over
+    ] as const) {
+      let calls = 0;
+      const { deps, replies } = await bot([[mention(id, '@vaticeno odds')]]);
+      deps.readHtml = at(time);
+      answering(deps, async () => {
+        calls++;
+        return { searched: false, text: memory('upcoming') };
+      });
+      await pollMentions(deps, NOW);
+      assert.equal(calls, 1, 'the card says it is off: no more calls');
+      assert.match(replies[0]!.text, reply);
+    }
+  });
+
+  test('a card call that is down after a searched first answer leaves that answer standing', async () => {
+    let calls = 0;
+    const { deps, replies } = await bot([[mention('196', '@vaticeno odds')]]);
+    deps.readHtml = cardReader;
+    answering(deps, async () => {
+      if (++calls === 2) throw new LlmUnavailable('search timed out');
+      return { text: memory('upcoming') };
+    });
+    await pollMentions(deps, NOW);
+    assert.match(replies[0]!.text, /^No odds/);
+    assert.equal(await oddsCosts(), 2);
+  });
+
+  test('a match between two sides never reads the race cards', async () => {
+    let read = 0;
+    const { deps, replies } = await bot([[mention('193', '@vaticeno odds')]]);
+    deps.readHtml = async () => {
+      read++;
+      return '';
+    };
+    answering(deps, async () => ({
+      text: '{"found": true, "event": "Erica v Handicap", "status": "upcoming", "outcomes": []}',
+    }));
+    await pollMentions(deps, NOW);
+    assert.equal(read, 0);
+    assert.match(replies[0]!.text, /^No odds/);
+  });
+
+  test('an unreadable answer is asked again and told to search, not answered "no odds"', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const { deps, replies } = await bot([[mention('152', '@vaticeno odds')]]);
+    answering(deps, async (input) => {
+      inputs.push(input);
+      return inputs.length === 1
+        ? { text: 'Sorry, I could not find that.' }
+        : {
+            text: JSON.stringify({
+              found: true,
+              event: 'X v Y',
+              outcomes: [
+                { name: 'X', prices: [1.5, 1.5] },
+                { name: 'Y', prices: [2.5, 2.5] },
+              ],
+            }),
+          };
+    });
+    await pollMentions(deps, NOW);
+    assert.equal(inputs.length, 2);
+    assert.equal(inputs[1]!.again, true);
+    assert.match(replies[0]!.text, /^X v Y: /);
   });
 
   test('under a recorded prediction its contract names the event: no posts are read', async () => {

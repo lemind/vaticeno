@@ -4,6 +4,18 @@ What changed for people using Vaticeno, newest first. The version on the site's 
 A new feature raises the middle number, a fix the last one. One entry per pull request: the changes that matter,
 then the small ones together in one line; versions deployed while it was open share its entry.
 
+## 1.18.1 — 2026-12-25
+
+- `odds` no longer answers "no odds" from the model's memory: an answer counts only when a web search stands behind
+  it. One without a search, or one that can't be read, is searched again, by the event's name when it has one. If
+  that fails too, the bot says it couldn't check the bookmakers and asks to be tagged again, instead of "no odds".
+- `odds` judges whether an event is upcoming or finished against today's date.
+- `odds` on a Hong Kong race finds the race on the Jockey Club's card and prices its horses the way the Friday race
+  post does, with the same prices as the poster; a race already off gets "it's live" or "no odds", never prices.
+- The Friday race post skips prices that no search stands behind, and its poster is read back before it goes out:
+  a poster with a wrong title or odds board is drawn again once, then the odds go out as text.
+- Smaller fixes: the README and the deploy script no longer mention the withdrawn Monday post.
+
 ## 1.18.0 — 2026-12-15
 
 Groundwork for running Vaticeno on more than one server; how the bot answers does not change.

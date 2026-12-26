@@ -1,5 +1,6 @@
 // The weekly Hong Kong race post (spec 005 FR-025): the weekend's main race, its date and course, the five shortest
 // prices as quoted and one range for the rest. A fixed template; the model fills slots, never writes the sentence.
+import { oddsRatio } from '../feeds/hkjc.js';
 import {
   hasTagsOrLinks,
   weightedLength,
@@ -15,6 +16,7 @@ export type FoundRace = {
 };
 export type PricedRunner = { horse: string; ratio: number; odds: string };
 
+export { oddsRatio }; // the race post's tests and callers read prices through here
 export const TOP = 5;
 
 // "13/8" → "13:8": a quoted fraction is shown as quoted, never rounded into a price no source gave (FR-025).
@@ -23,19 +25,6 @@ export function quotedFraction(odds: string): string | null {
   return fraction && Number(fraction[2]) > 0
     ? `${fraction[1]}:${fraction[2]}`
     : null;
-}
-
-// "5/1", "9-2", "5:1", "evens", or a decimal price ("6.0", the pool's way) → the profit per unit staked.
-export function oddsRatio(odds: string): number | null {
-  const text = odds.trim().toLowerCase();
-  if (/^(evs|evens|even)$/.test(text)) return 1;
-  const fraction = text.match(/^(\d+(?:\.\d+)?)\s*[/:-]\s*(\d+(?:\.\d+)?)$/);
-  if (fraction) {
-    const ratio = Number(fraction[1]) / Number(fraction[2]);
-    return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
-  }
-  const decimal = Number(text);
-  return Number.isFinite(decimal) && decimal > 1 ? decimal - 1 : null;
 }
 
 // A decimal price's ratio: 5 → "5:1", 3.5 → "7:2", 2.7 → "27:10"; anything finer to the nearest whole "N:1".
@@ -109,4 +98,29 @@ export function racePostText(
   for (const text of [withClosing, bare])
     if (weightedLength(text) <= X_MAX_CHARS && !hasTagsOrLinks(text)) return text;
   return null;
+}
+
+// The text a race poster must carry (FR-025a): the title lines (race, day, course) and the odds board's rows.
+export type PosterText = { title: string[]; board: string[] };
+
+// "Rest 16:1–38:1", "rest 16:1 - 38:1" and "Rest 16/1-38/1" read the same: case, spaces, quote marks, and the
+// kind of dash or colon aside (the poster prompt drops quote marks too).
+const posterRow = (row: string) =>
+  row
+    .toLowerCase()
+    .replace(/[‐-―−~]/g, '-')
+    .replace(/[：∶/]/g, ':')
+    .replace(/["'`´‘’“”]/g, '')
+    .replace(/\s+/g, '');
+
+// The poster as read back says what we asked: the title lines in order (however they are broken), and every board
+// row once, nothing missing, repeated or misspelt; a board in two columns may read in another order.
+export function posterMatches(drawn: PosterText, expected: PosterText): boolean {
+  const joined = (lines: readonly string[]) => lines.map(posterRow).join('');
+  const rows = (lines: readonly string[]) => lines.map(posterRow).sort().join('\n');
+  return (
+    joined(drawn.title) === joined(expected.title) &&
+    drawn.board.length === expected.board.length &&
+    rows(drawn.board) === rows(expected.board)
+  );
 }

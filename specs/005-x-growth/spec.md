@@ -307,6 +307,14 @@ best — and changes next week's mix from it.
   our own. The post's text names the race, day and course; the odds are told once, on the poster, and in the
   text only when no poster came back. Friday, with Saturday as the retry; once a weekend, after the owner's queued post, in a second slot when
   that one is taken.
+- **FR-025a**: The poster's text is read back before posting (owner, 2026-12-25: the Erica Handicap poster drew
+  one horse twice and garbled the rest's range). The title lines must read as the race, day and course, and the
+  board as our rows, each once, in any order (a board in two columns), case, spaces, quote marks and the kind of
+  dash or colon aside. A wrong poster is drawn once more; a second wrong one, or one that cannot be read, sends the
+  post as text with the odds in it, and when those don't fit, no post. An upload that fails sends the odds in the
+  text too. Every read is costed with the feed's model spend. The reader is a model and may tidy a single misspelt
+  letter: the check is sure of repeats, missing rows and garbles, not of every letter (UNRECONCILED until the
+  mismatch logs show it).
 
 - **FR-018**: A weekly review from three sources: X's own dashboard (read by the owner; no paid API read), the
   site report (US1), and the database (claims recorded; distinct authors who tagged the bot, owner excluded).

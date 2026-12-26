@@ -97,6 +97,10 @@ export const ODDS_NO_PRICES_REPLY = assertReplyFits(
 export const ODDS_LIVE_REPLY = assertReplyFits(
   "It's live now — I don't give in-play odds.",
 );
+// Twice no web search behind the answer (T620): said plainly, never "no odds" from the model's memory.
+export const ODDS_UNCHECKED_REPLY = assertReplyFits(
+  "Couldn't check the bookmakers just now — tag me with odds again in a few minutes.",
+);
 export const ODDS_NO_EVENT_REPLY = assertReplyFits(
   'Which event? Tag me with odds under a post that names the match or race.',
 );
